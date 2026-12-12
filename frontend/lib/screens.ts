@@ -40,6 +40,10 @@ export const ADMIN_SCREENS = [
   { segment: "indexing-settings", title: "Indexing settings", icon: "tune", group: "Settings" },
   { segment: "assistant", title: "Assistant", icon: "smart_toy", group: "Settings" },
   { segment: "usage-limits", title: "Usage limits", icon: "speed", group: "Settings" },
+  { segment: "lockout", title: "Lockout", icon: "lock_clock", group: "Settings" },
+  { segment: "password-rule", title: "Password rule", icon: "password", group: "Settings" },
+  { segment: "request-limit", title: "Request limit", icon: "speed", group: "Settings" },
+  { segment: "link-interval", title: "Link interval", icon: "schedule_send", group: "Settings" },
 ] as const satisfies readonly AdminScreen[];
 
 export type AdminSegment = (typeof ADMIN_SCREENS)[number]["segment"];

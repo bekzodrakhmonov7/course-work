@@ -45,6 +45,10 @@ import type {
   IndexingSettings,
   AssistantSettings,
   UsageLimits,
+  Lockout,
+  PasswordRule,
+  RequestLimit,
+  LinkInterval,
   Me,
   MyHubRole,
   NeedsAttentionEntry,
@@ -339,6 +343,14 @@ export interface ApiClient {
     /** Sets them all, for questions from now on. Resolves with them as they are now. */
     set(limits: UsageLimits): Promise<UsageLimits>;
   };
+  /** The lockout, for system administrators only; `set` resolves with it as it is now. */
+  lockout: { get(): Promise<Lockout>; set(lockout: Lockout): Promise<Lockout> };
+  /** The shortest and longest password, for system administrators only; `set` resolves with them as they are now. */
+  passwordRule: { get(): Promise<PasswordRule>; set(rule: PasswordRule): Promise<PasswordRule> };
+  /** The requests one address may send a minute, for system administrators only. */
+  requestLimit: { get(): Promise<RequestLimit>; set(limit: RequestLimit): Promise<RequestLimit> };
+  /** The shortest time between two emailed links, for system administrators only. */
+  linkInterval: { get(): Promise<LinkInterval>; set(interval: LinkInterval): Promise<LinkInterval> };
   securityEvents: {
     /** The security events, newest first, 50 a page, filtered; for system administrators only. */
     list(filters?: SecurityEventFilters): Promise<SecurityEventsPage>;
@@ -704,6 +716,22 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
     usageLimits: {
       get: () => request<UsageLimits>("/admin/usage-limits"),
       set: (limits) => request<UsageLimits>("/admin/usage-limits", { method: "PUT", body: json(limits) }),
+    },
+    lockout: {
+      get: () => request<Lockout>("/admin/lockout"),
+      set: (lockout) => request<Lockout>("/admin/lockout", { method: "PUT", body: json(lockout) }),
+    },
+    passwordRule: {
+      get: () => request<PasswordRule>("/admin/password-rule"),
+      set: (rule) => request<PasswordRule>("/admin/password-rule", { method: "PUT", body: json(rule) }),
+    },
+    requestLimit: {
+      get: () => request<RequestLimit>("/admin/request-limit"),
+      set: (limit) => request<RequestLimit>("/admin/request-limit", { method: "PUT", body: json(limit) }),
+    },
+    linkInterval: {
+      get: () => request<LinkInterval>("/admin/link-interval"),
+      set: (interval) => request<LinkInterval>("/admin/link-interval", { method: "PUT", body: json(interval) }),
     },
     securityEvents: {
       list: (filters = {}) => {

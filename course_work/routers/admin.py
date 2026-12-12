@@ -20,7 +20,8 @@ from course_work.hub_administrators import (
     make_hub_administrator,
 )
 from course_work.models import Hub, HubMembership, User
-from course_work.rate_limit import limiter
+from course_work.password_rule import PASSWORD_RULE
+from course_work.rate_limit import REQUEST_LIMIT, limiter
 from course_work.schemas import (
     HubAdministratorNomination,
     HubDirectoryEntry,
@@ -36,6 +37,10 @@ from course_work.schemas import (
     IndexingSettingsPublic,
     AssistantSettingsPublic,
     UsageLimitsPublic,
+    LockoutPublic,
+    PasswordRulePublic,
+    RequestLimitPublic,
+    LinkIntervalPublic,
     ModelChoice,
     PeriodOfRestoringPublic,
     ProviderModelPublic,
@@ -55,6 +60,7 @@ from course_work.services.ai.model_giver import (
     switched_off,
 )
 from course_work.services.ai.providers import Provider
+from course_work.services.email_links import LINK_INTERVAL
 from course_work.services.indexing import (
     HubIndexing,
     delayed_too_long,
@@ -68,6 +74,7 @@ from course_work.services.assistant_settings import ASSISTANT
 from course_work.services.usage_limits import USAGE_LIMITS
 from course_work.services.link_lifetimes import LinkLifetimes, link_lifetimes, set_link_lifetimes
 from course_work.services.session_times import SessionTimes, session_times, set_session_times
+from course_work.services.lockouts import LOCKOUT
 from course_work.services.pages import restorable_days, set_restorable_days
 from course_work.services.question_records import kept_days, set_kept_days
 from course_work.services.switching_providers import hubs_by_provider, switch_off, switch_on
@@ -612,3 +619,72 @@ async def set_usage_limits(
     question."""
     await USAGE_LIMITS.set(session, payload.model_dump(), by=current_user)
     return UsageLimitsPublic(**await USAGE_LIMITS.get(session))
+
+
+@router.get("/admin/lockout", response_model=LockoutPublic)
+async def read_lockout(_: User = Depends(require_admin), session: AsyncSession = Depends(get_db)) -> LockoutPublic:
+    """How many failed sign-ins in a row, inside which window, close sign-in for an address, for how long, and how
+    many unlock links one lockout allows."""
+    return LockoutPublic(**await LOCKOUT.get(session))
+
+
+@router.put("/admin/lockout", response_model=LockoutPublic)
+async def change_lockout(
+    payload: LockoutPublic, current_user: User = Depends(require_admin), session: AsyncSession = Depends(get_db)
+) -> LockoutPublic:
+    """Sets the lockout: 3 to 20 failed sign-ins inside 1 to 1440 minutes close sign-in for 1 to 1440 minutes, with 1
+    to 10 unlock links. A lockout already started keeps its end."""
+    await LOCKOUT.set(session, payload.model_dump(), by=current_user)
+    return LockoutPublic(**await LOCKOUT.get(session))
+
+
+@router.get("/admin/password-rule", response_model=PasswordRulePublic)
+async def read_password_rule(
+    _: User = Depends(require_admin), session: AsyncSession = Depends(get_db)
+) -> PasswordRulePublic:
+    """The shortest and the longest password that may be set, in characters."""
+    return PasswordRulePublic(**await PASSWORD_RULE.get(session))
+
+
+@router.put("/admin/password-rule", response_model=PasswordRulePublic)
+async def change_password_rule(
+    payload: PasswordRulePublic, current_user: User = Depends(require_admin), session: AsyncSession = Depends(get_db)
+) -> PasswordRulePublic:
+    """Sets the shortest (8 to 64 characters) and the longest (64 to 1024) password that may be set. They apply when a
+    password is set from now on: a password set before keeps signing in."""
+    await PASSWORD_RULE.set(session, payload.model_dump(), by=current_user)
+    return PasswordRulePublic(**await PASSWORD_RULE.get(session))
+
+
+@router.get("/admin/request-limit", response_model=RequestLimitPublic)
+async def read_request_limit(
+    _: User = Depends(require_admin), session: AsyncSession = Depends(get_db)
+) -> RequestLimitPublic:
+    """How many requests one network address may send a minute."""
+    return RequestLimitPublic(**await REQUEST_LIMIT.get(session))
+
+
+@router.put("/admin/request-limit", response_model=RequestLimitPublic)
+async def change_request_limit(
+    payload: RequestLimitPublic, current_user: User = Depends(require_admin), session: AsyncSession = Depends(get_db)
+) -> RequestLimitPublic:
+    """Sets how many requests one network address may send a minute, 10 to 10000; it holds from the next request."""
+    await REQUEST_LIMIT.set(session, payload.model_dump(), by=current_user)
+    return RequestLimitPublic(**await REQUEST_LIMIT.get(session))
+
+
+@router.get("/admin/link-interval", response_model=LinkIntervalPublic)
+async def read_link_interval(
+    _: User = Depends(require_admin), session: AsyncSession = Depends(get_db)
+) -> LinkIntervalPublic:
+    """The shortest time, in minutes, between two reset links or two unlock links emailed to one user."""
+    return LinkIntervalPublic(**await LINK_INTERVAL.get(session))
+
+
+@router.put("/admin/link-interval", response_model=LinkIntervalPublic)
+async def change_link_interval(
+    payload: LinkIntervalPublic, current_user: User = Depends(require_admin), session: AsyncSession = Depends(get_db)
+) -> LinkIntervalPublic:
+    """Sets the shortest time between two reset links or two unlock links emailed to one user, 1 to 60 minutes."""
+    await LINK_INTERVAL.set(session, payload.model_dump(), by=current_user)
+    return LinkIntervalPublic(**await LINK_INTERVAL.get(session))

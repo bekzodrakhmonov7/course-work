@@ -79,6 +79,7 @@ async def client(sessions, search_index, storage):
     app.dependency_overrides[get_storage] = lambda: storage
     # The registry of the test's database.
     app.state.model_giver = ModelGiver(sessions)
+    app.state.sessions = sessions
     app.state.limiter.reset()
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test", headers=OWN_ORIGIN) as test_client:
         yield test_client

@@ -239,7 +239,7 @@ The temporary closing of sign-in for an email address after several failed sign-
 _Avoid_: blocked user, locked account, locked user, suspension, ban
 
 **Email link**:
-A single-use link that reaches a person only by email: the wiki never shows it and keeps only a hash of its token. An unlock link and a reset link are email links of a user, one of each at a time: a new one voids the one before, and none is sent within a minute of the last. An invitation is one too, held by the invitation rather than by a user. An email link that has expired, was used or replaced, or whose user is no longer active, is refused with one answer, whatever the reason.
+A single-use link that reaches a person only by email: the wiki never shows it and keeps only a hash of its token. An unlock link and a reset link are email links of a user, one of each at a time: a new one voids the one before, and none is sent within the link interval (a wiki-wide setting, a minute until set) of the last. An invitation is one too, held by the invitation rather than by a user. An email link that has expired, was used or replaced, or whose user is no longer active, is refused with one answer, whatever the reason.
 _Avoid_: magic link, token link, one-time link
 
 **Unlock link**:
@@ -247,7 +247,7 @@ A single-use link emailed to a user at their own request during a lockout of the
 _Avoid_: reset link (that one sets a new password), activation link, magic link
 
 **Reset link**:
-A single-use link emailed to a user who asked to reset their forgotten password. Opening it lets them choose a new password, and ends a lockout of their address; it does not sign them in. Asking again replaces it, at most once a minute.
+A single-use link emailed to a user who asked to reset their forgotten password. Opening it lets them choose a new password, and ends a lockout of their address; it does not sign them in. Asking again replaces it, at most once per link interval.
 _Avoid_: unlock link (that one only ends a lockout), password link, magic link
 
 **Link lifetime**:

@@ -196,6 +196,51 @@ class UsageLimits(Base):
     hub_daily_tokens: Mapped[int] = mapped_column(Integer)
 
 
+class LockoutSettings(Base):
+    """How many failed sign-ins in a row, inside how many minutes, close sign-in for an address, for how many minutes,
+    and how many unlock links one lockout allows, wiki-wide. One row at most, with id 1; none means they were never
+    set."""
+
+    __tablename__ = "lockout_settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    failed_sign_ins: Mapped[int] = mapped_column(Integer)
+    window_minutes: Mapped[int] = mapped_column(Integer)
+    lockout_minutes: Mapped[int] = mapped_column(Integer)
+    unlock_links_per_lockout: Mapped[int] = mapped_column(Integer)
+
+
+class PasswordRuleSettings(Base):
+    """The shortest and longest password that may be set, in characters, wiki-wide. One row at most, with id 1; none
+    means they were never set."""
+
+    __tablename__ = "password_rule_settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    shortest: Mapped[int] = mapped_column(Integer)
+    longest: Mapped[int] = mapped_column(Integer)
+
+
+class RequestLimit(Base):
+    """How many requests one network address may send a minute, wiki-wide. One row at most, with id 1; none means it
+    was never set."""
+
+    __tablename__ = "request_limit"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    per_minute: Mapped[int] = mapped_column(Integer)
+
+
+class LinkInterval(Base):
+    """The shortest time, in minutes, between two emailed links of a kind to one user, wiki-wide. One row at most,
+    with id 1; none means it was never set."""
+
+    __tablename__ = "link_interval"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    minutes: Mapped[int] = mapped_column(Integer)
+
+
 class FailedSignIns(Base):
     """The failed sign-ins in a row for one email address, whether or not a user has it, and its lockout if any."""
 
@@ -1158,6 +1203,10 @@ class SecurityEventType(str, enum.Enum):
     indexing_settings_set = "indexing_settings_set"
     assistant_set = "assistant_set"
     usage_limits_set = "usage_limits_set"
+    lockout_set = "lockout_set"
+    password_rule_set = "password_rule_set"
+    request_limit_set = "request_limit_set"
+    link_interval_set = "link_interval_set"
     # A hub administrator reading the hub's question records.
     question_records_viewed = "question_records_viewed"
     # A hub administrator downloading the hub's question records.

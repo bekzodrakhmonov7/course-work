@@ -1,0 +1,49 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, screen } from "@testing-library/react";
+import { ApiError } from "@/lib/api/errors";
+import { fakeUser } from "@/lib/api/fake";
+import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
+import LinkIntervalPage from "./page";
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn() }),
+}));
+
+afterEach(() => {
+  cleanup();
+  localStorage.clear();
+});
+
+const MINUTES = "Minutes between two emailed links";
+const input = async () => (await screen.findByLabelText(MINUTES)) as HTMLInputElement;
+const save = () => fireEvent.click(screen.getByRole("button", { name: "Save" }));
+const systemAdministrator = () => fakeUser({ email: "root@example.com", role: "admin" });
+
+describe("LinkIntervalPage", () => {
+  it("shows the interval in force and saves another", async () => {
+    const { api } = signedInFakeApi({ currentUser: systemAdministrator() });
+    renderWithApi(<LinkIntervalPage />, api);
+
+    expect((await input()).value).toBe("1");
+    fireEvent.change(await input(), { target: { value: "10" } });
+    save();
+
+    expect(
+      await screen.findByText("From now on a user is emailed at most one reset link and one unlock link in 10 minutes.")
+    ).toBeTruthy();
+    expect(api.state.linkInterval).toEqual({ minutes: 10 });
+  });
+
+  it("shows the server's sentence when it refuses the interval, and changes nothing", async () => {
+    const { api } = signedInFakeApi({ currentUser: systemAdministrator() });
+    const sentence = "The minutes between two emailed links must be a whole number from 1 to 60.";
+    api.refuse("linkInterval.set", new ApiError(sentence, 422));
+    renderWithApi(<LinkIntervalPage />, api);
+
+    fireEvent.change(await input(), { target: { value: "61" } });
+    save();
+
+    expect(await screen.findByText(sentence)).toBeTruthy();
+    expect(api.state.linkInterval).toEqual({ minutes: 1 });
+  });
+});

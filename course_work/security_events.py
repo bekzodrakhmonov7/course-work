@@ -156,6 +156,12 @@ DETAILS: dict[EventType, dict[str, type]] = {
         answer_between_tokens_wait_seconds=int,
     ),
     EventType.usage_limits_set: changed(questions_per_minute=int, user_daily_tokens=int, hub_daily_tokens=int),
+    EventType.lockout_set: changed(
+        failed_sign_ins=int, window_minutes=int, lockout_minutes=int, unlock_links_per_lockout=int
+    ),
+    EventType.password_rule_set: changed(shortest=int, longest=int),
+    EventType.request_limit_set: changed(per_minute=int),
+    EventType.link_interval_set: changed(minutes=int),
     # The filters of the page read, never more.
     EventType.question_records_viewed: {"end": QuestionEnd, "from": date, "to": date, "page": int},
     EventType.question_records_exported: {"format": ExportFormat},
