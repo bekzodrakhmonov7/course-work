@@ -15,8 +15,13 @@
         the account the file names (injection.toml: newcomer, or --as), with the answering model the hub administrator
         sets first ("default" or <provider>/<model>); every answer is a line of answers.jsonl in a new run folder,
         beside run.toml, ask.log and summary.json (ends, errors, missing records, limits waited out, questions left
-        out) and, where a chat session was asked again, asked_again.jsonl. `ask --resume <that folder>` goes on with
-        it.
+        out) and, where a chat session was asked again, asked_again.jsonl. With `--in-force <the file of settings
+        --out>`, run.toml keeps the settings the run named, every wiki-wide setting in force and the two limits
+        (named_settings, wiki_wide_settings, limits). Once the questions are asked it keeps where each model ran, on
+        the GPU or on the processor (where_models_ran), by what three commands print: ollama_ps.txt,
+        gpu_processes.txt and model_processes.txt beside it (where_models_ran.py). `ask --resume <that folder>` goes
+        on with it; where run.toml says what was in force, only with `--in-force`, the file of `settings` run again,
+        and only if that is in force still.
 
     uv run python -m evaluation.harness volume --seed 1 (--dry-run | --run D7)
         fills an installation with the generated test volume of run D7 (volume.py), loaded as the fixture is
@@ -43,6 +48,16 @@
 
     uv run python -m evaluation.harness summary <quotes run folder> [...] --out summary.md
         compares the models of several quotes runs in one markdown table, H6 apart (summary.py)
+
+    uv run python -m evaluation.harness settings --relevance-limit 0.31 --checking-limit 0.62
+            [--setting <name>=<value> ...] --out in_force.json
+        sets a run's wiki-wide settings, each by its name, and its two limits as a system administrator, and writes
+        what is then in force, every group of wiki-wide settings of the administration page and both limits;
+        `ask --in-force in_force.json` keeps it in the run folder (in_force.py)
+
+    evaluation/harness/run.sh --name <run> --load <the load's folder> --questions <question file> ...
+        a whole run on Linux by one command: the installation brought to the commit, settings, ask, passages,
+        sentences-given, quotes and summary in turn (run.sh; --dry-run prints the chain)
 """
 
 from __future__ import annotations
@@ -55,7 +70,7 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
-from evaluation.harness import asking, expected_quotes, sentences_given, summary
+from evaluation.harness import asking, expected_quotes, in_force, sentences_given, summary
 from evaluation.harness.cli import add_connection, admin_password, wiki_of
 from evaluation.harness.fixture import check_layer, load_fixture, load_injection_layer
 from evaluation.harness.loader import Loader, LoadRefused
@@ -103,6 +118,7 @@ def main(argv: list[str] | None = None) -> int:
     load.add_argument("--injection", default=str(EVALUATION / "injection" / "injection.toml"))
     load.add_argument("--runs", default=str(EVALUATION / "runs"), help="where run folders are made")
     asking.add_command(commands, EVALUATION)
+    in_force.add_command(commands, root=ROOT, evaluation=EVALUATION)
     expected_quotes.add_command(commands, evaluation=EVALUATION)
     sentences_given.add_command(commands)
     summary.add_command(commands)
