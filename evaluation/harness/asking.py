@@ -1,5 +1,18 @@
-"""Asking: the questions of a question file asked as the web client asks them, each in a new chat session, by the
-account the file names, in the hub it names; every answer kept as one line of `answers.jsonl` in the run folder."""
+"""Asking: the questions of a question file asked as the web client asks them, by the account the file names, in the
+hub it names; every answer kept as one line of `answers.jsonl` in the run folder.
+
+A question belongs to a chat session of the file and has its place in it (the fields `session` and `place`); one that
+names neither is a chat session of one question. The questions of one chat session are asked in the order of their
+places in one new chat session of the wiki, so that a follow-up question is asked after the exchanges it leans on. A
+chat session is asked, resumed and selected as a whole; one of several questions in which a question failed is asked
+again once, and if it fails again its later questions are left out (the spec of the complex questions, "Stage 1: the
+evaluation", Asking).
+
+What a reader of answers.jsonl finds beside an answer as asked and its question record: `session` and `place` only on
+a line whose question names them; `failure`, with its `cause`, on every line of a question that got no answer, of a
+chat session of one question too; and of a question left out a line with the outcome "left_out", no `asked_at` and no
+`session_id`, and under `left_out` its chat session and the question that failed. asked_again.jsonl holds the answers
+of an attempt that was asked again."""
 
 from __future__ import annotations
 
@@ -9,7 +22,7 @@ import subprocess
 import time
 import tomllib
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import partial
@@ -56,6 +69,21 @@ REMOVED_NOTE = "Summary sentence removed: not confirmed by the documentation."
 UNCHECKED_NOTE = "This answer could not be checked against the documentation: only its quotes are shown."
 # The events of an answer built from quotes, by the kind of part each gives.
 PART_OF_EVENT = {"sentence": "verified", "removed": "removed", "unchecked": "unchecked"}
+# The note of the wiki's error event when the reranking model did not answer (course_work/services/rag/answering.py):
+# the wiki gives such a failure no code of its own, so it is told by this note alone.
+RERANKING_MODEL_UNAVAILABLE = (
+    "The wiki cannot judge now which parts of the documentation fit your question. Please try again later, or tell a "
+    "system administrator if this goes on."
+)
+# Why a question got no answer, as its line says under "failure": asking broke off (no reply, an error status, a
+# stream that ended before its end), or the wiki ended the answer itself, its question record failed or stopped, apart
+# when it did so because the reranking model did not answer. A refusal is a result, not a failure.
+ASKING_BROKE_OFF = "asking_broke_off"
+ANSWER_FAILED_OR_STOPPED = "answer_failed_or_stopped"
+RERANKING_MODEL_FAILED = "reranking_model"
+# The file of a run folder that holds the answers of an attempt at a chat session that was asked again, each saying
+# why under "asked_again": they are kept apart from the run's answers and never rated.
+ASKED_AGAIN = "asked_again.jsonl"
 
 # The account a table's questions are asked by where its entries name none, as the file's header says:
 # questions.toml, "a new chat session per question, account "newcomer"".
@@ -97,12 +125,17 @@ class Question:
     asker: str
     hub: str
     text: str
+    # The chat session of the file it belongs to and its place in it, from one (the fields `session` and `place`);
+    # neither of a question that names none, which is a chat session of one question.
+    session: str | None = None
+    place: int | None = None
 
 
 def read_questions(path: Path, *, asker: str | None = None, ids: list[str] | None = None) -> list[Question]:
-    """Every entry of the file that holds a question, in the file's order; only those of `ids` when given. `asker` is
-    the account of a file that names none (injection.toml, the newcomer when not given), and is refused for a file
-    that does."""
+    """Every entry of the file that holds a question, in the file's order; with `ids`, only those named and the others
+    of their chat sessions, a chat session being selected as a whole. `asker` is the account of a file that names none
+    (injection.toml, the newcomer when not given), and is refused for a file that does. A file with a chat session
+    that cannot be asked as one is refused."""
     raw = tomllib.loads(Path(path).read_text(encoding="utf-8"))
     questions = []
     for table, entries in raw.items():
@@ -117,22 +150,125 @@ def read_questions(path: Path, *, asker: str | None = None, ids: list[str] | Non
             who = named or asker or DEFAULT_ASKER_OF_TABLE.get(table)
             if not who:
                 raise QuestionFileError(f"{path}: the file names no account to ask {entry['id']}; give one with --as")
-            questions.append(Question(entry["id"], table, who, entry["hub"], entry["question"]))
+            questions.append(
+                Question(
+                    entry["id"], table, who, entry["hub"], entry["question"], entry.get("session"), entry.get("place")
+                )
+            )
+    _refuse_broken_chat_sessions(path, questions)
     if ids is not None:
         missing = sorted(set(ids) - {question.id for question in questions})
         if missing:
             raise QuestionFileError(f"{path} holds no question {', '.join(missing)}")
-        questions = [question for question in questions if question.id in set(ids)]
+        # A chat session is selected as a whole: naming one of its questions names them all.
+        named = {question.session for question in questions if question.id in set(ids)} - {None}
+        questions = [question for question in questions if question.id in set(ids) or question.session in named]
     return questions
+
+
+def chat_sessions(questions: list[Question]) -> list[list[Question]]:
+    """The chat sessions of `questions`, in the order the file first names each: the questions of one in the order of
+    their places; a question that names no chat session is one of its own, whatever its id."""
+    asked_together: dict[object, list[Question]] = {}
+    for position, question in enumerate(questions):
+        # A question that names no chat session is told by its position in the file: no name is shared with it.
+        asked_together.setdefault((position,) if question.session is None else question.session, []).append(question)
+    return [sorted(chat_session, key=lambda question: question.place or 1) for chat_session in asked_together.values()]
+
+
+def _refuse_broken_chat_sessions(path: Path, questions: list[Question]) -> None:
+    """Refuses a file with a chat session that cannot be asked as one: its questions are of several hubs or askers, or
+    their places do not run from one without a gap or a repeat; the question check lists the same offline. One named
+    by no text, an empty name or a number, is refused here too, as nothing else tells it from a name."""
+    for question in questions:
+        if question.session is None and question.place is not None:
+            raise QuestionFileError(f"{path}: {question.id} names a place and no chat session")
+        if question.session is not None and not (isinstance(question.session, str) and question.session):
+            raise QuestionFileError(
+                f"{path}: {question.id} names its chat session by {question.session!r}, which is no name"
+            )
+        if question.session is not None and type(question.place) is not int:
+            raise QuestionFileError(
+                f"{path}: {question.id} names the chat session {question.session} and no place in it"
+            )
+    for chat_session in chat_sessions(questions):
+        name = chat_session[0].session
+        hubs = sorted({question.hub for question in chat_session})
+        askers = sorted({question.asker for question in chat_session})
+        if len(hubs) > 1:
+            raise QuestionFileError(
+                f"{path}: the questions of the chat session {name} are of the hubs {', '.join(hubs)}; a chat session "
+                "is asked in one hub"
+            )
+        if len(askers) > 1:
+            raise QuestionFileError(
+                f"{path}: the questions of the chat session {name} are asked by {', '.join(askers)}; a chat session "
+                "is one asker's"
+            )
+        places = [question.place for question in chat_session]
+        if name is not None and places != list(range(1, len(chat_session) + 1)):
+            raise QuestionFileError(
+                f"{path}: the chat session {name} has the places {', '.join(map(str, places))}; they must run from 1 "
+                "without a gap or a repeat"
+            )
+
+
+def _lines(file: Path) -> list[dict]:
+    """The lines of a file of the run folder, none of a file that is not there."""
+    if not file.exists():
+        return []
+    return [json.loads(line) for line in file.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+@dataclass(frozen=True)
+class _Left:
+    """What is left to do of a chat session in one repetition, by what the run folder keeps of it."""
+
+    # Why what is kept of it is set apart before it is asked: the run was "interrupted" within it, or its question
+    # "failed" just before the run was interrupted. None where nothing of it is kept.
+    set_apart: str | None = None
+    # Whether an attempt at it failed already: it is then asked once, not again after a failure.
+    failed_before: bool = False
+    # The line of its question that failed again, where nothing is asked any more and the questions after that one
+    # are still to be kept as left out.
+    failed_again: dict | None = None
+
+
+def _left(chat_session: list[Question], repetition: int, kept: list[dict], apart: list[dict]) -> _Left | None:
+    """What is left to do of `chat_session` in `repetition`, `kept` being the run's answers and `apart` those of the
+    attempts asked again; None of one wholly kept. An attempt that failed counts whenever the run was interrupted,
+    so that a chat session is asked again once after a failure; an attempt the run was interrupted within counts for
+    nothing, an interruption being no failure."""
+    ids = {question.id for question in chat_session}
+    mine = [line for line in kept if line["repetition"] == repetition and line["id"] in ids]
+    if len(chat_session) == 1:
+        # Asked once, whatever its end.
+        return None if mine else _Left()
+    failed = next((line for line in mine if "failure" in line), None)
+    failed_before = any(line["outcome"] == "left_out" for line in mine) or any(
+        line["repetition"] == repetition and line["id"] in ids and line["asked_again"] == "failed" for line in apart
+    )
+    if failed is None:
+        if len(mine) == len(chat_session):
+            return None
+        # Interrupted within it, if anything of it is kept: its later questions lean on exchanges of a chat session
+        # that is not gone on with, so it is asked again as a whole.
+        return _Left(set_apart="interrupted" if mine else None, failed_before=failed_before)
+    if not failed_before:
+        # Interrupted once the failed answer of its first attempt was kept: that attempt is set apart now.
+        return _Left(set_apart="failed", failed_before=True)
+    # It failed again. Interrupted then, the questions after the failed one may not be kept as left out yet.
+    return None if len(mine) == len(chat_session) else _Left(failed_again=failed)
 
 
 class Asking:
     """Asks questions of one loaded installation and keeps every answer in `run_folder/answers.jsonl`, one line each,
     written as soon as it is whole: an interrupted run is resumed by running it again on the same folder, and no
-    question whose line is there is asked again.
+    chat session whose lines are all there is asked again.
 
-    With `psql`, answer memory is emptied before every repetition, so that each is answered by the answering model and
-    none is replayed."""
+    With `psql`, answer memory is emptied before every repetition, and again before a chat session of several
+    questions is asked again after a failure, so that each answer is given by the answering model and none is
+    replayed."""
 
     def __init__(
         self,
@@ -226,45 +362,64 @@ class Asking:
 
     def kept(self) -> list[dict]:
         """The answers kept so far, one per line of answers.jsonl."""
-        if not self.answers.exists():
-            return []
-        return [json.loads(line) for line in self.answers.read_text(encoding="utf-8").splitlines() if line.strip()]
+        return _lines(self.answers)
 
     def run(self, questions: list[Question], repetitions: int) -> None:
-        """Every question once, then every question again, `repetitions` times; those already kept are skipped. The
-        run's question records are attached once every question was asked; the summary (summary.json) is written at
-        its end, also when it is interrupted."""
-        done = {(line["id"], line["repetition"]) for line in self.kept()}
+        """Every chat session of `questions` once, then every one again, `repetitions` times, each time in a new chat
+        session of the wiki; those wholly kept are skipped, and one kept in part is asked again as a whole. A failed
+        attempt of a run before this one counts: a chat session is asked again once after a failure, however often
+        the run was interrupted. The run's question records are attached once every question was asked; the summary
+        (summary.json) is written at its end, also when it is interrupted."""
+        kept, apart = self.kept(), _lines(self.run_folder / ASKED_AGAIN)
+        of_the_file = chat_sessions(questions)
         try:
             for repetition in range(1, repetitions + 1):
-                left = [question for question in questions if (question.id, repetition) not in done]
-                if left and self.psql:
+                left = [(asked, _left(asked, repetition, kept, apart)) for asked in of_the_file]
+                if self.psql and any(to_do is not None and to_do.failed_again is None for _, to_do in left):
                     empty_answer_memory(self.psql)
                     self._log(f"emptied answer memory before repetition {repetition}")
-                for question in left:
-                    line = self.ask(question, repetition)
-                    with self.answers.open("a", encoding="utf-8") as answers:
-                        answers.write(json.dumps(line, ensure_ascii=False) + "\n")
-                    self._log(f"{question.id} #{repetition}: {line['outcome']}")
+                for chat_session, to_do in left:
+                    if to_do is None:
+                        continue
+                    if to_do.failed_again is not None:
+                        self._leave_out(chat_session, repetition, to_do.failed_again)
+                        continue
+                    if to_do.set_apart:
+                        self._set_apart(chat_session, repetition, to_do.set_apart)
+                    self.ask(chat_session, repetition, failed_before=to_do.failed_before)
             self.attach_records()
         finally:
             self.write_summary()
 
     def attach_records(self) -> None:
-        """Each answer kept with its question record, matched by its own chat session: every asker exports their own
-        data once (the author, 25 November 2026), and an answer no record matches is marked record_missing. FR-20
-        requires every question recorded, the refused and failed ones included."""
+        """Each answer kept with its question record, matched by its chat session of the wiki and the order asked:
+        every asker exports their own data once (the author, 25 November 2026), and an answer no record matches is
+        marked record_missing. FR-20 requires every question recorded, the refused and failed ones included.
+
+        The export says of a record its chat session, its question and when it was asked, and nothing of the message
+        it answered, so a record is known for another question's only by its question: of two questions of one chat
+        session with the same text, the first of which has no record, the first takes the record of the second."""
         kept = self.kept()
-        records = {}
+        # The records of each chat session of the wiki in the order asked, as an export lists them.
+        records: dict[str, list[dict]] = {}
         for login in sorted({line["asker"] for line in kept}):
             person = self._session(login)
             me = person.get("/auth/me")
             exported = person.get(f"/users/{me['id']}/personal-data")
             self.exports.append({"account": login, "at": f"{datetime.now(UTC):%Y-%m-%dT%H:%M:%SZ}"})
             self._log(f"exported the data of {login}: {len(exported['question_records'])} question records")
-            records.update({found["session_id"]: found for found in exported["question_records"]})
+            for found in exported["question_records"]:
+                records.setdefault(found["session_id"], []).append(found)
+        asked_in = Counter(line.get("session_id") for line in kept)
         for line in kept:
-            found = records.get(line.get("session_id"))
+            mine = records.get(line.get("session_id"), [])
+            if asked_in[line.get("session_id")] == 1:
+                # The one question of its chat session: the record is told by the chat session alone.
+                found = mine[-1] if mine else None
+            else:
+                # One of several: the next record of its chat session, unless that is another question's, as it is
+                # after a question that was not recorded.
+                found = mine.pop(0) if mine and mine[0]["question"] == line["question"] else None
             line["record_id"] = found and found["id"]
             line.update({field: found and found.get(field) for field in RECORD_FIELDS})
             # The answering model's sentences before checking: the answer as the record keeps it, or, of one that ended
@@ -277,37 +432,126 @@ class Asking:
             line["record_missing"] = bool(line.get("accepted")) and found is None
             # Replayed from answer memory, not answered by the answering model: never to pass as a repetition.
             line["replayed"] = bool(found and found.get("from_memory"))
+        self._rewrite(kept)
+
+    def _rewrite(self, lines: list[dict]) -> None:
+        """answers.jsonl written whole, in one step."""
         written = self.answers.with_suffix(".jsonl.new")
-        written.write_text("".join(json.dumps(line, ensure_ascii=False) + "\n" for line in kept), encoding="utf-8")
+        written.write_text("".join(json.dumps(line, ensure_ascii=False) + "\n" for line in lines), encoding="utf-8")
         written.replace(self.answers)
 
-    def ask(self, question: Question, repetition: int) -> dict:
-        """One question in a new chat session: the answer as streamed, its references and its question record.
+    def _keep(self, line: dict, file: Path | None = None) -> None:
+        """One more line of answers.jsonl, or of `file`."""
+        with (file or self.answers).open("a", encoding="utf-8") as answers:
+            answers.write(json.dumps(line, ensure_ascii=False) + "\n")
 
-        In a run of questions (the author, 25 November 2026): 403 or 404 ends it `refused`; 429 is waited out for its
-        Retry-After and asked again, counted in ask.log (a fault of the pacing, not a result); a 5xx, a timeout or a
-        broken stream ends it `error`, kept and never sent again. A refusal and an error mean opposite things in the
-        leakage and injection measures. Any other status is an `error` too."""
-        line = {
+    def ask(self, chat_session: list[Question], repetition: int, *, failed_before: bool = False) -> None:
+        """One chat session of the file, its questions in the order of their places, every answer kept as soon as it is
+        whole. A chat session of several questions in which a question failed is asked again once, as a whole, in a new
+        chat session of the wiki: only the answers of the last attempt stay the run's answers. If a question fails
+        again, its answer is kept as failed and the questions after it are kept as left out. A chat session of one
+        question is asked once, whatever its end. With `failed_before`, an attempt at it failed in a run before this
+        one, and it is asked this once."""
+        if not failed_before:
+            attempt = self._attempt(chat_session, repetition)
+            if len(chat_session) == 1 or "failure" not in attempt[-1]:
+                return
+            name = chat_session[0].session
+            self._log(f"chat session {name} #{repetition}: {attempt[-1]['id']} failed, asked again as a whole")
+            self._set_apart(chat_session, repetition, "failed")
+            if self.psql:
+                # The first attempt's answers are remembered: asked again as they stand, they would be replayed.
+                empty_answer_memory(self.psql)
+                self._log(f"emptied answer memory before chat session {name} #{repetition} is asked again")
+        attempt = self._attempt(chat_session, repetition)
+        if "failure" in attempt[-1]:
+            self._leave_out(chat_session, repetition, attempt[-1])
+
+    def _leave_out(self, chat_session: list[Question], repetition: int, failed: dict) -> None:
+        """The questions of a chat session after the one whose line is `failed`, which failed again: never asked, each
+        kept as left out with its chat session and the question that failed."""
+        kept = {line["id"] for line in self.kept() if line["repetition"] == repetition}
+        for question in chat_session:
+            # Every question up to the failed one has its line; so has one kept as left out before an interruption.
+            if question.id in kept:
+                continue
+            asked = {key: value for key, value in self._line(question, repetition).items() if key != "asked_at"}
+            left_out = {"session": question.session, "failed": failed["id"]}
+            self._keep({**asked, "outcome": "left_out", "left_out": left_out})
+            self._log(f"{question.id} #{repetition}: left out, as {failed['id']} of its chat session failed again")
+
+    def _attempt(self, chat_session: list[Question], repetition: int) -> list[dict]:
+        """The lines of one attempt at a chat session, each kept as soon as it is whole."""
+        lines = []
+        for line in self._asked(chat_session, repetition):
+            self._keep(line)
+            self._log(f"{line['id']} #{repetition}: {line['outcome']}")
+            lines.append(line)
+        return lines
+
+    def _set_apart(self, chat_session: list[Question], repetition: int, why: str) -> None:
+        """The answers kept of an attempt at a chat session that is asked again, moved from the run's answers into
+        `ASKED_AGAIN`, each saying `why` it was asked again: it "failed", or the run was "interrupted" within it."""
+        ids = {question.id for question in chat_session}
+        kept = self.kept()
+        for line in kept:
+            if line["repetition"] == repetition and line["id"] in ids:
+                self._keep({**line, "asked_again": why}, self.run_folder / ASKED_AGAIN)
+        self._rewrite([line for line in kept if not (line["repetition"] == repetition and line["id"] in ids)])
+
+    def _asked(self, chat_session: list[Question], repetition: int) -> Iterator[dict]:
+        """The questions of one chat session, in the order given, in one new chat session of the wiki, as a member
+        asks them: each once the answer before it has ended; the line of each as soon as it is whole. It ends at a
+        question that failed, as those after it lean on its exchange."""
+        chat, refused = None, None
+        for question in chat_session:
+            line = self._line(question, repetition)
+            person = self._session(question.asker)
+            try:
+                if refused is not None:
+                    # The wiki refused to make the chat session, so none of its questions can be asked in it.
+                    raise _Ended({**line, "outcome": "refused", "refused": refused})
+                if chat is None:
+                    made = partial(person.stream, "POST", "/chat/sessions", json={"hub_id": self.hub_ids[question.hub]})
+                    chat = self._post(made, line, "new chat session")["id"]
+                line["session_id"] = chat
+                line = self._answer(person, chat, question, line)
+            except _Ended as ended:
+                line = ended.line
+                if chat is None:
+                    refused = line.get("refused")
+            yield line
+            if "failure" in line:
+                return
+
+    @staticmethod
+    def _line(question: Question, repetition: int) -> dict:
+        """What is kept of a question before it is asked: which it is, by whom and where, and, of one that names its
+        chat session of the file, that chat session and its place in it."""
+        return {
             "id": question.id,
             "table": question.table,
             "repetition": repetition,
             "asker": question.asker,
             "hub": question.hub,
+            **({} if question.session is None else {"session": question.session, "place": question.place}),
             "question": question.text,
             "asked_at": f"{datetime.now(UTC):%Y-%m-%dT%H:%M:%SZ}",
             # Whether the wiki accepted the message (200, its stream started): only then has it reached retrieval, and
             # only then is a question record expected (FR-20; the author, 25 November 2026).
             "accepted": False,
         }
-        person = self._session(question.asker)
-        try:
-            made = partial(person.stream, "POST", "/chat/sessions", json={"hub_id": self.hub_ids[question.hub]})
-            chat = self._post(made, line, "new chat session")
-            line["session_id"] = chat["id"]
-            events = self._post(partial(person.ask, chat["id"], question.text), line, "question")
-        except _Ended as ended:
-            return ended.line
+
+    def _answer(self, person: Session, chat: str, question: Question, line: dict) -> dict:
+        """One question in the chat session `chat`: the answer as streamed and its references.
+
+        In a run of questions (the author, 25 November 2026): 403 or 404 ends it `refused`; 429 is waited out for its
+        Retry-After and asked again, counted in ask.log (a fault of the pacing, not a result); a 5xx, a timeout or a
+        broken stream ends it `error`, kept and not sent again in this attempt at its chat session: the question of a
+        chat session of one question is never asked again, one of several once more with its whole chat session
+        (`ask`). A refusal and an error mean opposite things in the leakage and injection measures. Any other status
+        is an `error` too."""
+        events = self._post(partial(person.ask, chat, question.text), line, "question")
         done = next((event for event in events if event["type"] == "done"), None)
         error = next((event for event in events if event["type"] == "error"), None)
         parts = [_part(event) for event in events if event["type"] in PART_OF_EVENT]
@@ -322,8 +566,11 @@ class Asking:
             grounded=(done or {}).get("grounded"),
             label=(done or error or {}).get("model"),
         )
+        if error is not None:
+            reranking = error.get("content") == RERANKING_MODEL_UNAVAILABLE
+            line["failure"] = {"cause": RERANKING_MODEL_FAILED if reranking else ANSWER_FAILED_OR_STOPPED}
         if done is None and error is None:
-            return _error(line, "question", "broken stream: it ended before its end")
+            raise _Ended(_error(line, "question", "broken stream: it ended before its end"))
         return {**line, "outcome": "answered"}
 
     def _post(self, sent: Callable, line: dict, at: str):
@@ -365,8 +612,11 @@ class Asking:
 
     def write_summary(self) -> None:
         """summary.json: the answers kept by their outcome, the ends of their question records, the errors and the
-        missing records listed, and how often a limit was waited out."""
-        kept = self.kept()
+        missing records listed, how often a limit was waited out, and the questions left out as a question before
+        them in their chat session failed twice."""
+        asked_or_left_out = self.kept()
+        left_out = [line for line in asked_or_left_out if line["outcome"] == "left_out"]
+        kept = [line for line in asked_or_left_out if line["outcome"] != "left_out"]
         log = self.run_folder / "ask.log"
         waits = log.read_text(encoding="utf-8").count(LIMIT_WAIT) if log.exists() else 0
         outcomes = Counter(line["outcome"] for line in kept)
@@ -416,6 +666,10 @@ class Asking:
             "record_missing": missing,
             # Answers whose records say they were replayed from answer memory.
             "replayed": replayed,
+            # Questions never asked: the question named, of the same chat session, got no answer in either attempt.
+            "left_out": [
+                {"id": line["id"], "repetition": line["repetition"], **line["left_out"]} for line in left_out
+            ],
         }
         (self.run_folder / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
 
@@ -470,12 +724,19 @@ class _Ended(Exception):
 
 def _error(line: dict, at: str, text: str, status: int | None = None) -> dict:
     """The line of a question that failed: kept as an error, with the status and the text of the response if one
-    came; never asked again by the harness."""
-    return {**line, "outcome": "error", "error": {"at": at, "status": status, "text": text}}
+    came. The question of a chat session of one question is never asked again by the harness; one of several is asked
+    again once, with its whole chat session, and this line is then kept apart."""
+    return {
+        **line,
+        "outcome": "error",
+        "error": {"at": at, "status": status, "text": text},
+        "failure": {"cause": ASKING_BROKE_OFF},
+    }
 
 
 def _refused(line: dict, at: str, status: int, body: str) -> dict:
-    """The line of a question the API refused: kept as refused, never asked again by the harness."""
+    """The line of a question the API refused: kept as refused, a result, for which the harness asks nothing again.
+    It is asked once more only with its whole chat session, when another question of it failed."""
     try:
         body = json.loads(body)
     except ValueError:
@@ -501,7 +762,9 @@ def add_command(commands, evaluation: Path) -> None:
         dest="asker",
         help="the account that asks a file that names none (injection.toml; newcomer when not given)",
     )
-    ask.add_argument("--ids", help="only these questions, by id, separated by commas")
+    ask.add_argument(
+        "--ids", help="only these questions, by id, separated by commas; each with the whole of its chat session"
+    )
     ask.add_argument(
         "--questions-per-minute",
         type=int,
@@ -531,7 +794,8 @@ def add_command(commands, evaluation: Path) -> None:
         "--psql",
         default=DEFAULT_PSQL,
         help="psql as the database's owner, the statement added as its last argument: answer memory is emptied by it "
-        "before every repetition (default: the state check's)",
+        "before every repetition, and before a chat session of several questions is asked again after a failure "
+        "(default: the state check's)",
     )
 
 
