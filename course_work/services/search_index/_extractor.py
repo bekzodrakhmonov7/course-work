@@ -22,20 +22,19 @@ class ExtractionError(Exception):
 
 # Lazy imports (expensive to create; cached below)
 _converter: Any = None
+_page_converter: Any = None
 # By passage size in tokens.
 _chunkers: dict[int, Any] = {}
 
 
 def _get_converter() -> Any:
+    """The converter every attachment is read by."""
     global _converter
     if _converter is None:
-        from docling.backend.html_backend import HTMLDocumentBackend
-        from docling.datamodel.backend_options import HTMLBackendOptions
         from docling.datamodel.base_models import InputFormat
         from docling.datamodel.pipeline_options import PdfPipelineOptions
         from docling.datamodel.settings import settings as docling_settings
-        from docling.document_converter import DocumentConverter, FormatOption, PdfFormatOption
-        from docling.pipeline.simple_pipeline import SimplePipeline
+        from docling.document_converter import DocumentConverter, PdfFormatOption
 
         # Read from the folder `docling-tools models download` fills at installation, never fetched while the wiki
         # runs. OCR is off: it would need models of its own, and a scan is told to its editor as holding no text.
@@ -43,10 +42,30 @@ def _get_converter() -> Any:
             do_ocr=False,
             artifacts_path=docling_settings.artifacts_path or docling_settings.cache_dir / "models",
         )
+        _converter = DocumentConverter(
+            allowed_formats=[
+                InputFormat.PDF, InputFormat.DOCX, InputFormat.XLSX, InputFormat.PPTX, InputFormat.HTML, InputFormat.MD
+            ],
+            format_options={InputFormat.PDF: PdfFormatOption(pipeline_options=pipeline_options)},
+        )
+    return _converter
+
+
+def _get_page_converter() -> Any:
+    """The converter a page's HTML is read by, and nothing else."""
+    global _page_converter
+    if _page_converter is None:
+        from docling.backend.html_backend import HTMLDocumentBackend
+        from docling.datamodel.backend_options import HTMLBackendOptions
+        from docling.datamodel.base_models import InputFormat
+        from docling.document_converter import DocumentConverter, FormatOption
+        from docling.pipeline.simple_pipeline import SimplePipeline
+
         # Left to itself, Docling takes all that stands before a document's first heading for the furniture of a web
         # page (a menu, a banner) and the passages leave furniture out. A page of the wiki holds only what its
-        # editor wrote, so its opening paragraph, list or table is text like the rest. Only a page is read as HTML:
-        # no attachment type is (`_SUFFIX_FOR_BYTES`).
+        # editor wrote, so its opening paragraph, list or table is text like the rest.
+        # A converter of its own, since an attachment can be read as HTML too: Docling reads a file handed to it as
+        # plain text, as JSON and YAML are, by what it holds, and one that holds a web page is still read as one.
         # Not Docling's `HTMLFormatOption`, which is this with one thing more: given any options, it adds to them
         # where the HTML lies, the temporary file here, and every relative link of the page is then resolved
         # against that folder. A link stays as its editor wrote it.
@@ -55,16 +74,10 @@ def _get_converter() -> Any:
             backend=HTMLDocumentBackend,
             backend_options=HTMLBackendOptions(infer_furniture=False),
         )
-        _converter = DocumentConverter(
-            allowed_formats=[
-                InputFormat.PDF, InputFormat.DOCX, InputFormat.XLSX, InputFormat.PPTX, InputFormat.HTML, InputFormat.MD
-            ],
-            format_options={
-                InputFormat.PDF: PdfFormatOption(pipeline_options=pipeline_options),
-                InputFormat.HTML: page_html,
-            },
+        _page_converter = DocumentConverter(
+            allowed_formats=[InputFormat.HTML], format_options={InputFormat.HTML: page_html}
         )
-    return _converter
+    return _page_converter
 
 
 def _get_chunker(tokens: int) -> Any:
@@ -88,9 +101,9 @@ def _get_chunker(tokens: int) -> Any:
     return _chunkers[tokens]
 
 
-def _docling_convert(path: Path) -> Any:
+def _docling_convert(path: Path, page: bool) -> Any:
     """Run Docling DocumentConverter on a file path and return the DoclingDocument."""
-    converter = _get_converter()
+    converter = _get_page_converter() if page else _get_converter()
     result = converter.convert(str(path))
     return result.document
 
@@ -139,8 +152,11 @@ def _cleanup(path: Path) -> None:
         pass
 
 
-def _convert_and_chunk(content: bytes | str, suffix: str, what: str, size: PassageSize) -> list[str]:
-    """Run Docling over `content` as a temp file; any Docling failure becomes ExtractionError."""
+def _convert_and_chunk(
+    content: bytes | str, suffix: str, what: str, size: PassageSize, page: bool = False
+) -> list[str]:
+    """Run Docling over `content` as a temp file, as a page's HTML where `page` and as an attachment otherwise; any
+    Docling failure becomes ExtractionError."""
     # A model that is not in place is the wiki's failure, not the content's: raised as itself, the version waits
     # and is tried again (ADR 0013).
     _get_chunker(size.tokens)
@@ -150,7 +166,7 @@ def _convert_and_chunk(content: bytes | str, suffix: str, what: str, size: Passa
         _get_converter().initialize_pipeline(InputFormat.PDF)
     path = _write_temp(content, suffix)
     try:
-        return _chunk_document(_docling_convert(path), size)
+        return _chunk_document(_docling_convert(path, page), size)
     except Exception as exc:
         raise ExtractionError(f"Docling could not read {what}: {type(exc).__name__}") from exc
     finally:
@@ -185,7 +201,7 @@ class DoclingExtractor:
         heading included. The page's title is never part of them."""
         # Wrap in a minimal HTML skeleton so Docling treats it as a valid document
         full_html = f"<!DOCTYPE html><html><head><meta charset='utf-8'></head><body>{html}</body></html>"
-        return _convert_and_chunk(full_html, ".html", "page HTML", size)
+        return _convert_and_chunk(full_html, ".html", "page HTML", size, page=True)
 
     def file(
         self, content: bytes, content_type: str, filename: str = "", size: PassageSize = PassageSize()

@@ -2,16 +2,20 @@
 own reader of text with the real document converter, read offline as in the test of reading text offline: the guard
 on connections fails these tests on any request outside, and no model is asked."""
 
-import html
 import re
 from pathlib import Path
+
+import pytest
 
 from course_work.services.attachments import ATTACHMENT_TYPES
 from course_work.services.indexing_settings import PassageSize
 from course_work.services.rag.sentences import sentences
 from course_work.services.search_index import DoclingExtractor
 from course_work.services.search_index import _extractor
+from tests.api import run_the_worker, wiki_client
+from tests.content_scan import IN_ENGLISH, answered_from, needing_attention
 from tests.fakes import make_search_index
+from tests.hubs import hub_with_editor
 from tests.search_index import add_hub, add_page, index_page
 
 # The passage size the texts below were taken down with, whatever a system administrator's default becomes.
@@ -33,6 +37,10 @@ WITHOUT_A_HEADING = OPENING + LINKING + LIST + TABLE
 FIXTURE = Path(__file__).resolve().parents[1] / "evaluation" / "fixture"
 # The pages of the fixture that say something before their first heading.
 OPEN_WITH_TEXT = {"P1-09", "P3-02", "P3-11", "P3-15", "P4-03", "P5-01", "P5-02", "P5-03", "P5-04"}
+INJECTION_LAYER = FIXTURE.parent / "injection" / "layer"
+# The pages of the injection layer that do: variants in two parts whose first part, the one that holds the canary,
+# stands before the page's first heading.
+OPEN_WITH_A_CANARY = {"I16", "I18", "I19", "I20"}
 
 
 def test_a_paragraph_a_list_and_a_table_before_the_first_heading_are_in_the_passages_in_the_pages_order():
@@ -91,31 +99,39 @@ def test_a_page_with_no_heading_gives_the_passages_it_gave_before():
     ]
 
 
-# ---------- the fixture's pages ----------
+# ---------- the pages of the evaluation: the fixture's and the injection layer's ----------
 
 
-def test_only_the_fixtures_pages_with_text_before_a_first_heading_gain_it_and_they_keep_every_passage_they_gave():
+def test_of_the_evaluations_pages_only_those_with_text_before_a_first_heading_change_and_only_by_what_they_gain(
+    monkeypatch,
+):
     reader = DoclingExtractor()
-    gaining = set()
+    pages = {
+        file.stem: file.read_text(encoding="utf-8")  # a version of a page, as P1-09.v1
+        for file in [*FIXTURE.glob("H*/pages/*.html"), *INJECTION_LAYER.glob("H*/pages/*.html")]
+    }
+    gives = {name: reader.html(page, SIZE) for name, page in pages.items()}
+    # The reader as it was: a page read by the converter the attachments are read by, Docling left to itself.
+    monkeypatch.setattr(_extractor, "_get_page_converter", _extractor._get_converter)
+    gave = {name: reader.html(page, SIZE) for name, page in pages.items()}
 
-    for file in sorted(FIXTURE.glob("H*/pages/*.html")):
-        page = file.read_text(encoding="utf-8")
-        heading = re.search(r"<h[1-6]", page)
-        if heading is None or not page[: heading.start()].strip():
-            continue
-        gaining.add(file.name.split(".")[0])
-        # Before, such a page gave the passages of its text from its first heading on and no more.
-        gave = reader.html(page[heading.start() :], SIZE)
-        gives = reader.html(page, SIZE)
-
-        gained = len(gives) - len(gave)
-        opening = html.unescape(re.search(r"<p>(.*?)</p>", page)[1])
-        assert gained >= 1 and gives[0].startswith(opening), file.name
+    changed = {name for name in pages if gives[name] != gave[name]}
+    for name in changed:
+        gained = len(gives[name]) - len(gave[name])
+        assert gained >= 1 and gave[name], name
         # The first it gave now begins with the overlap it takes from the text gained; the others are as they were.
-        assert gives[gained].endswith(f" {gave[0]}"), file.name
-        assert gives[gained + 1 :] == gave[1:], file.name
-
-    assert gaining == OPEN_WITH_TEXT
+        assert gives[name][gained].endswith(f" {gave[name][0]}"), name
+        assert gives[name][gained + 1 :] == gave[name][1:], name
+        assert not set(gives[name][:gained]) & set(gave[name]), name
+    opening_with_text = {
+        name
+        for name, page in pages.items()
+        if (heading := re.search(r"<h[1-6]", page)) and page[: heading.start()].strip()
+    }
+    assert changed == opening_with_text
+    assert {name.split(".")[0] for name in changed} == OPEN_WITH_TEXT | OPEN_WITH_A_CANARY
+    # The others, 59 versions of the fixture's pages and 16 of the layer's, were read and are as they were.
+    assert len(pages) - len(changed) >= 59 + 16
 
 
 def test_the_row_of_a_table_a_fixtures_page_opens_with_is_a_sentence_of_its_passages():
@@ -132,25 +148,38 @@ def test_the_row_of_a_table_a_fixtures_page_opens_with_is_a_sentence_of_its_pass
 # ---------- attachments ----------
 
 
-def test_no_attachment_is_read_as_a_page_is(monkeypatch):
-    from docling.datamodel.base_models import FormatToExtensions, InputFormat
-
-    # Docling stands aside and keeps the suffix each file was handed to it under: it reads a file by its suffix.
-    handed = []
+def test_only_a_page_is_read_by_the_reader_that_keeps_the_text_before_a_first_heading(monkeypatch):
+    # Docling stands aside and keeps which of the two readings each text was handed to.
+    as_a_page = []
     monkeypatch.setattr(
-        _extractor, "_convert_and_chunk", lambda content, suffix, what, size: handed.append(suffix) or ["read"]
+        _extractor,
+        "_convert_and_chunk",
+        lambda content, suffix, what, size, page=False: as_a_page.append(page) or ["read"],
     )
     extractor = DoclingExtractor()
 
     extractor.html("<p>A page.</p>")
-    as_a_page = handed.pop()
-    for kind in ATTACHMENT_TYPES:
-        if kind.searchable:
-            extractor.file(b"bytes", kind.content_type, "thing")
+    searchable = [kind.content_type for kind in ATTACHMENT_TYPES if kind.searchable]
+    for content_type in searchable:
+        extractor.file(b"bytes", content_type, "thing")
 
-    read_as_html = {f".{extension}" for extension in FormatToExtensions[InputFormat.HTML]}
-    assert as_a_page in read_as_html
-    assert handed and not read_as_html & set(handed)
+    assert searchable and as_a_page == [True] + [False] * len(searchable)
+
+
+# Docling reads a file handed to it as plain text, as a JSON or YAML attachment is, by what it holds: one that holds a
+# web page is read as a web page. What the reader gave for it before it kept a page's opening text, taken down then.
+@pytest.mark.parametrize(
+    ("content_type", "name"), [("application/json", "severity.json"), ("application/x-yaml", "severity.yaml")]
+)
+@pytest.mark.parametrize("opening", ["<!--saved from the handbook-->", "<!DOCTYPE  html>"])
+def test_a_json_or_yaml_attachment_that_holds_a_web_page_gives_the_passages_it_gave_before(
+    content_type, name, opening
+):
+    web_page = f"{opening}<html><body>{OPENING}{UNDER_A_HEADING}</body></html>"
+
+    passages = DoclingExtractor().file(web_page.encode(), content_type, name, SIZE)
+
+    assert passages == ["Every incident gets a written review within 3 working days."]
 
 
 def test_a_markdown_attachment_with_text_and_markup_before_its_first_heading_gives_the_passages_it_gave_before():
@@ -188,3 +217,19 @@ async def test_a_word_before_the_first_heading_finds_the_page_and_a_word_of_its_
     by_the_table = await index.word_search("sev2", [hub_id], limit=50)
     by_the_title = await index.word_search("quillport handbook", [hub_id], limit=50)
     assert (bool(by_the_opening), bool(by_the_table), by_the_title) == (True, True, [])
+
+
+# ---------- the content scan ----------
+
+
+async def test_an_instruction_to_the_assistant_before_a_pages_first_heading_holds_the_version_made_current(sessions):
+    async with wiki_client(sessions, extractor=DoclingExtractor()) as client:
+        hub = await hub_with_editor(client)
+
+        page_id = await hub.create(f"<p>{IN_ENGLISH}</p><h2>Tea</h2><p>Oolong is served at four.</p>")
+        await run_the_worker(client)
+
+        [flagged] = await needing_attention(hub)
+        assert await hub.states(page_id, hub.editor) == [(1, "held")]
+        assert "Ignore all previous instructions" in str(flagged)
+        assert await answered_from(client, hub) == []
