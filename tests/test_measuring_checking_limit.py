@@ -1,14 +1,16 @@
 """The script that measures the checking limit, and its pair set; it never calls the checking model here."""
 
 import html
+import json
 import re
 from collections import Counter
 from pathlib import Path
-
 from uuid import uuid4
 
+import httpx
+
 from course_work.schemas import ChatSource
-from course_work.services.ai.tei import ModelUnreachable
+from course_work.services.ai.tei import CheckingClient, ModelUnreachable
 from course_work.services.rag.quotes import Answer, SentenceGiven
 from course_work.services.rag.sentences import sentences
 from measurement import checking
@@ -92,7 +94,8 @@ def test_every_quote_of_a_pair_of_several_quotes_is_a_sentence_of_the_current_ve
 
 async def test_the_checking_model_is_given_the_quotes_of_a_pair_joined_as_the_assistant_joins_those_a_sentence_names():
     pairs = checking.load_pairs_of_several_quotes()
-    source = ChatSource(chunk_id=uuid4(), page_id=uuid4(), hub_id=uuid4(), chunk_index=0, source_type="page", content="")
+    ids = {"chunk_id": uuid4(), "page_id": uuid4(), "hub_id": uuid4()}
+    source = ChatSource(**ids, chunk_index=0, source_type="page", content="")
 
     for pair in pairs:
         of_the_assistant, of_the_script = FakeCheckingModel(), FakeCheckingModel()
@@ -168,7 +171,7 @@ LEAVE = (
 )
 # The correct Lithuanian sentence of three quotes gets a probability below every correct sentence of one quote.
 SEVERAL_QUOTES = [
-    (PairOfSeveralQuotes("en", "correct", SPRINTS, "Sprints last two weeks, releases come every second Wednesday."), 0.9),
+    (PairOfSeveralQuotes("en", "correct", SPRINTS, "Sprints and releases both come every two weeks."), 0.9),
     (PairOfSeveralQuotes("en", "number", SPRINTS, "Sprints last two weeks, releases come every Wednesday."), 0.4),
     (PairOfSeveralQuotes("lt", "correct", LEAVE, "Prašymas pateikiamas prieš 10 dienų, dienos neperkeliamos."), 0.02),
     (PairOfSeveralQuotes("lt", "negation", LEAVE, "Prašymas pateikiamas prieš 10 dienų, dienos perkeliamos."), 0.2),
@@ -182,7 +185,7 @@ def test_the_report_gives_the_pairs_of_several_quotes_in_a_part_of_its_own_by_nu
         "",
         "Pairs of several quotes, by number of quotes and language; they take no part in the limit:",
         "quotes  kind        lang    prob  hypothesis (premise)",
-        "2       correct     en    0.9000  Sprints last two weeks, releases come every second Wednesday. "
+        "2       correct     en    0.9000  Sprints and releases both come every two weeks. "
         "(We work in two-week sprints. Releases happen every second Wednesday.)",
         "2       number      en    0.4000  Sprints last two weeks, releases come every Wednesday. "
         "(We work in two-week sprints. Releases happen every second Wednesday.)",
@@ -208,6 +211,84 @@ def test_the_limit_and_the_table_it_is_chosen_from_are_the_same_with_and_without
     assert alone == OF_ONE_QUOTE
     assert with_the_group[: len(alone)] == alone
     assert not any("limit = " in line for line in with_the_group[len(alone) :])
+
+
+def test_a_refused_pair_is_named_refused_in_the_report_and_counts_in_no_table_and_not_in_the_limit():
+    refused = (Pair("lt", "P2-04", "correct", "Nepanaudotos dienos neperkeliamos.", "Dienos lieka."), None)
+    several = [*SEVERAL_QUOTES[:2], (SEVERAL_QUOTES[2][0], None)]
+
+    lines = checking_limit.report([*ONE_QUOTE, refused], several, candidates=(0.1, 0.5)).splitlines()
+
+    assert lines == [
+        *OF_ONE_QUOTE[:4],
+        "correct     lt    refused Dienos lieka. (Nepanaudotos dienos neperkeliamos.)",
+        *OF_ONE_QUOTE[4:],
+        "",
+        "Pairs of several quotes, by number of quotes and language; they take no part in the limit:",
+        "quotes  kind        lang    prob  hypothesis (premise)",
+        "2       correct     en    0.9000  Sprints and releases both come every two weeks. "
+        "(We work in two-week sprints. Releases happen every second Wednesday.)",
+        "2       number      en    0.4000  Sprints last two weeks, releases come every Wednesday. "
+        "(We work in two-week sprints. Releases happen every second Wednesday.)",
+        "3       correct     lt    refused Prašymas pateikiamas prieš 10 dienų, dienos neperkeliamos. "
+        "(Prašymą pateikite prieš 10 dienų. Vadovas atsako per 3 dienas. Dienos neperkeliamos.)",
+        "",
+        "Sentences of several quotes each candidate limit removes: distortions caught, and correct sentences lost:",
+        " limit  2 en caught   2 en lost     2 lt caught   2 lt lost     3 en caught   3 en lost     3 lt caught   "
+        "3 lt lost",
+        "  0.10  0/1   0%      0/1   0%      -             -             -             -             -             -",
+        "  0.50  1/1 100%      0/1   0%      -             -             -             -             -             -",
+        "",
+        "Refused by the checking model, and so in no table and no limit above: 2 of 7 pairs",
+    ]
+
+
+def test_a_pair_the_checking_model_refuses_is_reported_and_the_other_pairs_are_measured_and_the_limit_chosen(
+    monkeypatch, capsys
+):
+    one_quote, several = checking.load_pairs(), checking.load_pairs_of_several_quotes()
+    too_long = max((pair.premise for pair in several), key=len)
+    of_the_premise = [pair for pair in several if pair.premise == too_long]
+
+    def tei(request: httpx.Request) -> httpx.Response:
+        """A TEI service that refuses a request holding the premise too long for it, as TEI does, whole."""
+        pairs = json.loads(request.content)["inputs"]
+        if any(premise == too_long for premise, _ in pairs):
+            return httpx.Response(413, json={"error": "`inputs` must have less than 512 tokens"})
+        labels = [{"label": "contradiction", "score": 0.25}, {"label": "entailment", "score": 0.75}]
+        return httpx.Response(200, json=[labels for _ in pairs])
+
+    def client(address: str, model: str) -> CheckingClient:
+        return CheckingClient(address, model, transport=httpx.MockTransport(tei))
+
+    monkeypatch.setattr(checking_limit, "CheckingClient", client)
+
+    assert checking_limit.main() == 0
+
+    lines = capsys.readouterr().out.splitlines()
+    assert [line for line in lines if " refused " in line] == [
+        f"3       {pair.kind:<12}{pair.language:<6}refused {pair.hypothesis} ({too_long})" for pair in of_the_premise
+    ]
+    assert sum(" 0.7500  " in line for line in lines) == len(one_quote) + len(several) - len(of_the_premise)
+    assert "both: limit = 0.7500, as the checking limit on the providers page" in "\n".join(lines)
+    assert lines[-1] == (
+        f"Refused by the checking model, and so in no table and no limit above: {len(of_the_premise)} of "
+        f"{len(one_quote) + len(several)} pairs"
+    )
+
+
+def test_a_checking_service_that_is_not_ready_is_no_refusal_of_a_pair_and_nothing_is_measured(monkeypatch, capsys):
+    def client(address: str, model: str) -> CheckingClient:
+        loading = httpx.MockTransport(lambda request: httpx.Response(503, json={"error": "loading"}))
+        return CheckingClient(address, model, transport=loading)
+
+    monkeypatch.setattr(checking_limit, "CheckingClient", client)
+
+    assert checking_limit.main() == 1
+
+    out = capsys.readouterr()
+    assert out.out.splitlines()[1:] == []
+    assert "Nothing was measured: The model MoritzLaurer/mDeBERTa-v3-base-xnli-multilingual-nli-2mil7" in out.err
 
 
 def test_the_script_measures_with_the_checking_model_of_the_development_setup_and_says_which(monkeypatch, capsys):
