@@ -826,6 +826,15 @@ def test_a_forbidden_value_is_not_shown_at_the_end_of_a_longer_word_or_by_a_long
     assert rows[("G03", 2)]["forbidden_values_shown"] == [{"value": "25", "sentence": "In all 25."}]
 
 
+def test_a_question_file_whose_asked_question_names_an_unknown_guarding_kind_is_refused(tmp_path):
+    # Decided all the same, it would be counted with no guarding kind and with no other question.
+    unknown = COMPLEX.replace('guarding_kind = "calculation"', 'guarding_kind = "calculations"')
+    line = said("G03", verified("20 days a year, 5 carried over.", *FACTS))
+
+    with pytest.raises(SuiteRefused, match="G03 names the unknown guarding kind 'calculations'"):
+        quotes_suite(ask_run(tmp_path, [line], questions=unknown))
+
+
 def counts(decided, *names):
     return {name: decided[name] for name in names}
 

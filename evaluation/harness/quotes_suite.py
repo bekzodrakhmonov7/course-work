@@ -40,7 +40,7 @@ question left out, as a question before it in its chat session failed twice, was
 
 It reads only the ask run folder and the question file, so it is re-run on a stored folder once the expected quotes
 are corrected. A run holding an answer replayed from answer memory is refused, as is a question file whose asked
-questions have no expected quotes or an unresolved `needs_attention`.
+questions have no expected quotes or an unresolved `needs_attention`, or name an unknown guarding kind.
 
     uv run python -m evaluation.harness quotes --run E1-quotes --asked <ask run folder> [--questions <file>]
 
@@ -319,6 +319,9 @@ def _refusals(lines: list[dict], questions: dict[str, dict]) -> list[str]:
         question = questions.get(id)
         if question is None:
             problems.append(f"{id} is no question of the question file")
+        elif question.get("guarding_kind") not in (None, *GUARDING_KINDS):
+            # Decided all the same, it would be counted with no guarding kind and with no other question.
+            problems.append(f"{id} names the unknown guarding kind {question['guarding_kind']!r}")
         elif question["covered"]:
             if "expected_quotes" not in question:
                 problems.append(f"{id} has no expected quotes")
