@@ -185,8 +185,12 @@ A conversation with the assistant inside exactly one hub, visible only to the pe
 _Avoid_: thread, conversation, chat
 
 **Exchange**:
-A question in a chat session together with the answer stored after it, an answer ending "not found" included; a question that got no answer is no exchange and is never given to the answering model again. With each question the answering model receives the last three exchanges of its chat session, a wiki-wide setting, their answers as their verified sentences without quotes or quote numbers, and never the whole session, so a follow-up question is understood in the light of those three alone.
+A question in a chat session together with the answer stored after it, an answer ending "not found" included; a question that got no answer is no exchange and is never given to the answering model again. With each question the answering model receives the last three exchanges of its chat session, a wiki-wide setting, their answers as their verified sentences without quotes or quote numbers, and never the whole session, so a later question is understood in the light of those three alone.
 _Avoid_: turn, round
+
+**Follow-up question**:
+A question of a chat session that cannot be understood without the exchanges before it. It is a word for what an asker means and for a category of questions: the wiki cannot tell one from any other later question, a question after the first of its chat session.
+_Avoid_: follow-up used for any later question; clarification; continuation
 
 **Message**:
 One contribution to a chat session, written either by the user or by the assistant. It is the owner's copy of the conversation, separate from the question record the organisation keeps.
