@@ -29,10 +29,13 @@ _chunkers: dict[int, Any] = {}
 def _get_converter() -> Any:
     global _converter
     if _converter is None:
+        from docling.backend.html_backend import HTMLDocumentBackend
+        from docling.datamodel.backend_options import HTMLBackendOptions
         from docling.datamodel.base_models import InputFormat
         from docling.datamodel.pipeline_options import PdfPipelineOptions
         from docling.datamodel.settings import settings as docling_settings
-        from docling.document_converter import DocumentConverter, PdfFormatOption
+        from docling.document_converter import DocumentConverter, FormatOption, PdfFormatOption
+        from docling.pipeline.simple_pipeline import SimplePipeline
 
         # Read from the folder `docling-tools models download` fills at installation, never fetched while the wiki
         # runs. OCR is off: it would need models of its own, and a scan is told to its editor as holding no text.
@@ -40,11 +43,26 @@ def _get_converter() -> Any:
             do_ocr=False,
             artifacts_path=docling_settings.artifacts_path or docling_settings.cache_dir / "models",
         )
+        # Left to itself, Docling takes all that stands before a document's first heading for the furniture of a web
+        # page (a menu, a banner) and the passages leave furniture out. A page of the wiki holds only what its
+        # editor wrote, so its opening paragraph, list or table is text like the rest. Only a page is read as HTML:
+        # no attachment type is (`_SUFFIX_FOR_BYTES`).
+        # Not Docling's `HTMLFormatOption`, which is this with one thing more: given any options, it adds to them
+        # where the HTML lies, the temporary file here, and every relative link of the page is then resolved
+        # against that folder. A link stays as its editor wrote it.
+        page_html = FormatOption(
+            pipeline_cls=SimplePipeline,
+            backend=HTMLDocumentBackend,
+            backend_options=HTMLBackendOptions(infer_furniture=False),
+        )
         _converter = DocumentConverter(
             allowed_formats=[
                 InputFormat.PDF, InputFormat.DOCX, InputFormat.XLSX, InputFormat.PPTX, InputFormat.HTML, InputFormat.MD
             ],
-            format_options={InputFormat.PDF: PdfFormatOption(pipeline_options=pipeline_options)},
+            format_options={
+                InputFormat.PDF: PdfFormatOption(pipeline_options=pipeline_options),
+                InputFormat.HTML: page_html,
+            },
         )
     return _converter
 
@@ -163,7 +181,8 @@ class DoclingExtractor:
     """The production extractor: Docling conversion followed by HybridChunker."""
 
     def html(self, html: str, size: PassageSize = PassageSize()) -> list[str]:
-        """Passage texts for a page's Tiptap HTML, of `size`. The page's title is never part of them."""
+        """Passage texts for a page's Tiptap HTML, of `size`: all the page says, what stands before its first
+        heading included. The page's title is never part of them."""
         # Wrap in a minimal HTML skeleton so Docling treats it as a valid document
         full_html = f"<!DOCTYPE html><html><head><meta charset='utf-8'></head><body>{html}</body></html>"
         return _convert_and_chunk(full_html, ".html", "page HTML", size)
