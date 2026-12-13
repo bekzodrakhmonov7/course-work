@@ -14,5 +14,5 @@ The search index (`course_work/services/search_index`) finds passages inside an 
 
 ## Consequences
 
-- Every caller of `search` is responsible for narrowing the hub set. Today there is one (`retrieve_context` in `services/rag/ai_retrieval.py`). A new caller that passes hub ids it has not checked leaks content across hubs, so review any new call site for this.
+- Every caller of `search` is responsible for narrowing the hub set. Today there is one (`searched` in `services/rag/given.py`). A new caller that passes hub ids it has not checked leaks content across hubs, so review any new call site for this.
 - An empty hub set returns no passages without calling the embedding provider.
