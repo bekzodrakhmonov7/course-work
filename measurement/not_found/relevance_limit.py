@@ -22,11 +22,9 @@ from __future__ import annotations
 import asyncio
 import math
 import sys
-from itertools import repeat
 
-from course_work.services.assistant_settings import SENTENCES_GIVEN
 from course_work.services.rag.ai_retrieval import below_the_relevance_limit
-from course_work.services.rag.quotes import sentences_given
+from course_work.services.rag.given import Numbers, given_for
 from measurement.not_found import Question, load_questions
 from measurement.word_search import TEI_PROVIDERS, Unusable, embedding_model, indexed_corpus
 
@@ -77,18 +75,20 @@ def report(results: list[tuple[Question, float | None]], candidates: tuple[float
 
 
 async def _measure(model, questions: list[Question]) -> list[tuple[Question, float | None]]:
-    """Each of `questions` with the best score of the sentences found for it, as for the first question of a chat
-    session (`answer_question`); None when none was found."""
-    # The wiki's default: the scratch database sets none.
-    count = SENTENCES_GIVEN
+    """Each of `questions` with the score the relevance limit reads for it, as for the first question of a chat
+    session: the best score of the sentences found, None when none was found. The assistant's own module is asked what
+    the answering model would be given (`given.given_for`), so nothing of its steps is repeated here."""
+    # The wiki's defaults: the scratch database sets none.
+    numbers = Numbers()
     async with indexed_corpus(model, SCRATCH_DATABASE) as (index, model_giver, _, hub, _):
         reranking = model_giver.reranking_model().model
         results = []
         for question in questions:
-            found = await index.search(question.question, [hub.id])
-            # The sources go only with the quotes, which nothing here shows.
-            given = await sentences_given(reranking, question.question, found, repeat(None), count)
-            results.append((question, given[0].score if given else None))
+            # Nobody asks and in no chat session: the scratch database has no asker, and no rule that needs one.
+            given = await given_for(
+                index, reranking, question=question.question, earlier_questions=[], hub=hub.id, numbers=numbers
+            )
+            results.append((question, given.best_score))
         return results
 
 

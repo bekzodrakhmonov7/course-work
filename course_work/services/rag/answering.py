@@ -22,6 +22,7 @@ import anyio
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from course_work.database import asker_of
 from course_work.hub_access import HubAccess, HubAccessRefused, HubWithoutEmbeddingModel
 from course_work.models import (
     ChatMessage,
@@ -33,7 +34,7 @@ from course_work.models import (
     QuestionRecord,
     User,
 )
-from course_work.schemas import ModelLabel, ServedSource
+from course_work.schemas import ChatSource, ModelLabel, ServedSource
 from course_work.security_events import EventType, ObjectType, Outcome
 from course_work.security_events import record as record_event
 from course_work.services.ai.factory import Use
@@ -50,11 +51,13 @@ from .ai_retrieval import (
     ModelTimedOut,
     Usage,
     below_the_relevance_limit,
-    retrieve_context,
+    earlier_questions,
+    sources_of,
     stream_answer,
     within_prompt_limit,
 )
-from .quotes import Answer, Part, sentences_given
+from .given import Numbers, Searched, searched
+from .quotes import Answer, Part, SentenceGiven
 from .served_sources import mark_outdated_and_gone
 
 logger = logging.getLogger(__name__)
@@ -247,16 +250,17 @@ class _Asking:
         # The sentence of "not found" names the hub as it is when the question is asked.
         hub_name = await self.session.scalar(select(Hub.name).where(Hub.id == self.hub_id))
 
-        passages, sources = await self._retrieved()
+        settings = await ASSISTANT.get(self.session)
+        search, sources = await self._retrieved(history, Numbers.of(settings))
         if stopped := await self.hub_access.answer_stopped_by(self.hub_id):
             yield self._stopped(stopped)
             return
 
-        if not passages:
+        if not search.found:
             self.reason = NotFoundReason.unrelated
         else:
             try:
-                async for event in self._built(passages, sources, history):
+                async for event in self._built(search, sources, history, settings):
                     yield event
             except _Unrelated:
                 # Its best sentence fits the question less than the relevance limit: "not found" before any answering
@@ -315,26 +319,31 @@ class _Asking:
             await self.session.refresh(self.answer)
         yield Done(self.answer.id, grounded, self.label)
 
-    async def _retrieved(self):
-        """The passages found for the question, and their sources; the record and the label say so."""
+    async def _retrieved(self, history: list[ChatMessage], numbers: Numbers) -> tuple[Searched, list[ChatSource]]:
+        """The question once searched (`given.searched`), with the wiki's `numbers`, and the sources of the passages
+        found; the record and the label say so. The search is told who asks and in which chat session (SR-04): a
+        chat session is only found while its owner is a member of its hub."""
         searching = time.monotonic()
-        passages, sources = await retrieve_context(
-            search_index=self.search_index,
-            session=self.session,
-            query=self.question,
-            chat_session=self.chat_session,
+        search = await searched(
+            self.search_index,
+            question=self.question,
+            earlier_questions=earlier_questions(history),
+            hub=self.hub_id,
+            asker=asker_of(self.session),
+            chat_session=self.chat_session.id,
+            numbers=numbers,
         )
+        sources = await sources_of(self.session, search.found)
         self.record.search_ms = _ms_since(searching)
-        self.record.found = [passage.recorded() for passage in passages]
+        self.record.found = [passage.recorded() for passage in search.found]
         # Where the question went, once searched: the hub's embedding model turned it into searchable form. The
         # answering model, once asked, is added to it.
-        self.label = ModelLabel(location=passages.embedded_at) if passages.embedded_at else None
-        return passages, sources
+        self.label = ModelLabel(location=search.found.embedded_at) if search.found.embedded_at else None
+        return search, sources
 
-    async def _built(self, passages, sources, history) -> AsyncIterator[Event]:
+    async def _built(self, search: Searched, sources: list[ChatSource], history, settings) -> AsyncIterator[Event]:
         """The answer's parts, built by the answering model from the sentences given, or replayed from answer memory.
         Raises `_Unrelated` before any answering model is asked."""
-        settings = await ASSISTANT.get(self.session)
         # The relevance limit is the first question's only: the history holds just the question asked now. A later
         # one, such as "and how many days?", is scored without the earlier exchanges and would fit no sentence for
         # that alone (docs/adr/0022).
@@ -342,10 +351,10 @@ class _Asking:
         # The best sentences of the passages found by the reranking model, numbered as quote numbers; judged before
         # any answering model is asked.
         reranking = self.model_giver.reranking_model()
-        given = await sentences_given(reranking.model, self.question, passages, sources, settings["sentences_given"])
+        given = await search.given(reranking.model)
         self.record.reranking_model = reranking.name
-        self.record.reranking_scores = [s.score for s in given]
-        if first_question and below_the_relevance_limit(given[0].score if given else None, reranking.limit):
+        self.record.reranking_scores = given.scores
+        if first_question and below_the_relevance_limit(given.best_score, reranking.limit):
             raise _Unrelated
         # Asked immediately before the request; a model that is not given or fails is never replaced by another.
         answering = await self.model_giver.model(self.hub_id, Use.answering)
@@ -359,10 +368,11 @@ class _Asking:
         self.record.provider, self.record.model = answering.provider, answering.name
         self.record.location = answering.location
         self.record.prompt_version = PROMPT_VERSION
-        # A prompt over its limit loses earlier exchanges, then the worst sentences; a sentence's number is the same to
-        # the model, to the asker and in the record.
-        sent, exchanges = within_prompt_limit(
-            [s.text for s in given],
+        # A prompt over its limit loses earlier exchanges, then the worst sentences: how many survive is the prompt's
+        # to say, and what they then are is `given`'s, so a sentence's number is the same to the model, to the asker
+        # and in the record.
+        surviving, exchanges = within_prompt_limit(
+            [s.text for s in given.sentences],
             history,
             settings["chat_exchanges_sent"],
             settings["prompt_max_tokens"],
@@ -370,11 +380,10 @@ class _Asking:
         )
         checking = self.model_giver.checking_model()
         self.record.checking_model = checking.name
-        given = given[: len(sent)]
-        self.record.reranking_scores = [s.score for s in given]
+        given = given.within(len(surviving))
+        self.record.reranking_scores = given.scores
         # The record keeps the passages whose sentences were given, best first.
-        given_from = {s.source.chunk_id for s in given}
-        self.record.found = [r for p, r in zip(passages, self.record.found) if p.id in given_from]
+        self.record.found = [passage.recorded() for passage in given.passages_kept]
         if first_question:
             # Only a first question is remembered: a later one is asked with the exchanges before it.
             self.memory_key = answer_memory.memory_key(
@@ -392,10 +401,13 @@ class _Asking:
             async for event in self._sent(answer_memory.stored_parts(self.replayed.parts)):
                 yield event
             return
-        self.built = Answer(given, checking=checking.model, checking_limit=checking.limit)
+        # Each sentence given with the source of its passage, in the order of the quote numbers.
+        source_of = {source.chunk_id: source for source in sources}
+        quoted = [SentenceGiven(s.text, source_of[s.passage.id], s.score) for s in given.sentences]
+        self.built = Answer(quoted, checking=checking.model, checking_limit=checking.limit)
         async for text in stream_answer(
             answering.model,
-            sent,
+            [s.text for s in given.sentences],
             history,
             exchanges,
             self.usage,
