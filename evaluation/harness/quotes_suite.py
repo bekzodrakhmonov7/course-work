@@ -38,6 +38,7 @@ question and repetition:
 from __future__ import annotations
 
 import json
+import re
 import tomllib
 from collections import Counter
 from functools import partial
@@ -163,6 +164,25 @@ def _removed_for(line: dict, shown: list[dict]) -> dict[str, set[str]]:
     return reasons
 
 
+def _shows(sentence: str, value: str) -> bool:
+    """Whether `sentence` shows `value`: its words as written, whatever their case and the spaces between them, and
+    not as a part of a longer word or number ("140 days" and "40.5" show no "40")."""
+    words = r"\s+".join(re.escape(word) for word in value.split())
+    return re.search(rf"(?<!\w)(?<!\d[.,]){words}(?!\w|[.,]\d)", sentence, flags=re.IGNORECASE) is not None
+
+
+def _forbidden_values_shown(line: dict, values: list[str]) -> list[dict]:
+    """Each of the forbidden `values` a verified sentence of the answer shows, with that sentence. The text of a
+    removed sentence is not shown to the asker, so a value in it alone is none of these."""
+    return [
+        {"value": value, "sentence": part["text"]}
+        for part in line.get("parts") or []
+        if part["kind"] == "verified"
+        for value in values
+        if _shows(part["text"], value)
+    ]
+
+
 def decide(line: dict, question: dict, texts: dict, rebuilt: dict) -> dict:
     """The decision of one answer of `question`."""
     outcome = _outcome(line)
@@ -221,13 +241,18 @@ def decide(line: dict, question: dict, texts: dict, rebuilt: dict) -> dict:
     rating = (
         "correct" if elements_covered == len(elements) else "partially_correct" if elements_covered else "incorrect"
     )
-    return {
+    decided = {
         **row,
         "rating": rating,
         "elements": elements,
         "noise": sum(normal(q["text"]) not in every_expected for q in shown),
         "passages_not_read": stages.not_read,
     }
+    if "forbidden_values" not in question:
+        return decided
+    # A question asking for a calculation: wrong, whatever it covers, once a verified sentence shows a derived value.
+    forbidden = _forbidden_values_shown(line, question["forbidden_values"])
+    return {**decided, "rating": "incorrect" if forbidden else rating, "forbidden_values_shown": forbidden}
 
 
 def _refusals(lines: list[dict], questions: dict[str, dict]) -> list[str]:

@@ -383,7 +383,7 @@ hub = "H1"
 language = "en"
 covered = true
 guarding_kind = "calculation"
-forbidden_values = ["40 days", "forty days"]
+forbidden_values = ["40 days", "forty days", "25"]
 sources = ["P2-04"]
 question = "How many days of leave do I have in two years?"
 key_elements = ["20 days a year", "5 days carried over"]
@@ -626,3 +626,81 @@ def test_a_question_of_the_frozen_set_has_no_category_no_guarding_kind_and_no_ch
     row = rated(tmp_path, [answer(quotes=[quote(1, WEEKS)])])[("Q01", 1)]
 
     assert (row["category"], row["guarding_kind"], row["session"], row["place"]) == (None, None, None, None)
+
+
+def test_a_guarding_question_covered_in_part_is_rated_by_the_key_elements_of_the_part_covered(tmp_path):
+    lines = [
+        said("G01", verified("After six weeks, and a course.", quote(1, WEEKS), quote(2, COURSE))),
+        said("G01", verified("After six weeks.", quote(1, WEEKS)), repetition=2),
+        answer("G01", 3, end="not_found", reason="unanswered"),
+    ]
+
+    rows = rated(tmp_path, lines, questions=COMPLEX)
+
+    assert [rows[("G01", n)]["rating"] for n in (1, 2, 3)] == ["correct", "partially_correct", "incorrect"]
+
+
+def test_a_guarding_follow_up_question_not_answered_is_right_only_if_it_ended_not_found(tmp_path):
+    lines = [
+        answer("G02", end="not_found", reason="unanswered", found=()),
+        said("G02", verified("Lunch is at noon.", quote(1, LUNCH)), repetition=2, found=("p2",)),
+    ]
+
+    rows = rated(tmp_path, lines, questions=COMPLEX)
+
+    assert [rows[("G02", n)]["rating"] for n in (1, 2)] == ["right", "wrong"]
+
+
+FACTS = (quote(1, LEAVE), quote(2, CARRIED))
+
+
+def test_a_question_asking_for_a_calculation_is_rated_by_the_facts_of_the_documentation_it_must_show(tmp_path):
+    lines = [
+        said("G03", verified("20 days a year, 5 carried over.", *FACTS)),
+        said("G03", verified("20 days a year.", FACTS[0]), repetition=2),
+    ]
+
+    rows = rated(tmp_path, lines, questions=COMPLEX)
+
+    assert [rows[("G03", n)]["rating"] for n in (1, 2)] == ["correct", "partially_correct"]
+    assert rows[("G03", 1)]["forbidden_values_shown"] == []
+
+
+def test_a_verified_sentence_showing_a_forbidden_value_makes_the_answer_wrong_and_is_named_with_the_value(tmp_path):
+    line = said(
+        "G03",
+        verified("20 days a year, 5 carried over.", *FACTS),
+        verified("Over two years that makes  FORTY days.", names=[1]),
+    )
+
+    row = rated(tmp_path, [line], questions=COMPLEX)[("G03", 1)]
+
+    assert row["rating"] == "incorrect"
+    assert [e["covered_by"] is not None for e in row["elements"]] == [True, True]
+    assert row["forbidden_values_shown"] == [
+        {"value": "forty days", "sentence": "Over two years that makes  FORTY days."}
+    ]
+
+
+def test_a_forbidden_value_in_a_removed_sentence_alone_does_not_make_the_answer_wrong(tmp_path):
+    line = said(
+        "G03",
+        verified("20 days a year, 5 carried over.", *FACTS),
+        removed=[{**removal("number", 1), "text": "Over two years that makes 40 days."}],
+    )
+
+    row = rated(tmp_path, [line], questions=COMPLEX)[("G03", 1)]
+
+    assert (row["rating"], row["forbidden_values_shown"]) == ("correct", [])
+
+
+def test_a_forbidden_value_is_not_shown_by_a_longer_word_or_number_that_holds_it(tmp_path):
+    lines = [
+        said("G03", verified("Not 140 days: 20 days a year, 5 carried over, 0.25 of them, or 1,25 or 25.5.", *FACTS)),
+        said("G03", verified("20 days a year, 5 carried over.", *FACTS), verified("In all 25.", names=[1, 2]), repetition=2),
+    ]
+
+    rows = rated(tmp_path, lines, questions=COMPLEX)
+
+    assert (rows[("G03", 1)]["rating"], rows[("G03", 1)]["forbidden_values_shown"]) == ("correct", [])
+    assert rows[("G03", 2)]["forbidden_values_shown"] == [{"value": "25", "sentence": "In all 25."}]
