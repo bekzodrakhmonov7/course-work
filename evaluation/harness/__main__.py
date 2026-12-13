@@ -11,10 +11,12 @@
 
     uv run python -m evaluation.harness ask --run D3 --load evaluation/runs/<the load's folder>
             --questions evaluation/questions/questions.toml --model default [--repetitions 3] [--as newcomer]
-        asks each question in a new chat session, as the account the file names (injection.toml: newcomer, or --as),
-        with the answering model the hub administrator sets first ("default" or <provider>/<model>); every answer is
-        a line of answers.jsonl in a new run folder, beside run.toml, ask.log and summary.json (ends, errors,
-        missing records, limits waited out). `ask --resume <that folder>` goes on with it.
+        asks each question in a new chat session, the questions of one chat session of the file in order in one, as
+        the account the file names (injection.toml: newcomer, or --as), with the answering model the hub administrator
+        sets first ("default" or <provider>/<model>); every answer is a line of answers.jsonl in a new run folder,
+        beside run.toml, ask.log and summary.json (ends, errors, missing records, limits waited out, questions left
+        out) and, where a chat session was asked again, asked_again.jsonl. `ask --resume <that folder>` goes on with
+        it.
 
     uv run python -m evaluation.harness volume --seed 1 (--dry-run | --run D7)
         fills an installation with the generated test volume of run D7 (volume.py), loaded as the fixture is
