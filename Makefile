@@ -21,7 +21,8 @@
 #   make scan      before a release: build the images, then look for known vulnerabilities in the libraries and images
 #
 # GPU=1 gives the local model runtime the machine's NVIDIA GPUs (compose.gpu.yaml): `make up GPU=1`,
-# `make demo GPU=1`. Without it the runtime works on the processor.
+# `make demo GPU=1`. Without it the runtime works on the processor. GPU=runtime gives them to the runtime alone, with
+# its settings for a GPU of 8 GB (compose.gpu-runtime.yaml): `make up GPU=runtime`, `make demo GPU=runtime`.
 #
 # Ordinary settings are in production.env, made from production.env.example when missing; providers.toml (from
 # providers.example.toml) registers the providers of models.
@@ -41,6 +42,9 @@ COMPOSE_FILES := -f compose.production.yaml
 ifeq ($(GPU),1)
 COMPOSE_FILES += -f compose.gpu.yaml
 endif
+ifeq ($(GPU),runtime)
+COMPOSE_FILES += -f compose.gpu-runtime.yaml
+endif
 # Where `make trust` writes the reverse proxy's root certificate.
 ROOT_CERTIFICATE := wiki-root.crt
 COMPOSE = docker compose --env-file $(ENV_FILE) $(COMPOSE_FILES)
@@ -52,7 +56,7 @@ SECRET_FILES := data_keys postgres_password database_url_superuser database_url_
 .PHONY: help secrets files models setup admin up down logs upgrade demo trust test-build scan backup recipient restore data-key
 
 help:
-	@sed -n '3,24p' Makefile | sed 's/^# \{0,1\}//'
+	@sed -n '3,25p' Makefile | sed 's/^# \{0,1\}//'
 
 $(ENV_FILE):
 	cp production.env.example $@

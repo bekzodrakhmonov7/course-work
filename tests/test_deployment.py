@@ -621,3 +621,33 @@ def test_either_way_of_giving_the_gpu_is_put_on_the_development_project_too(over
     services = render(DEVELOPMENT, overlay)["services"]
 
     assert given_the_gpu(services) == given
+
+
+# ---------- the Makefile ----------
+
+needs_make = pytest.mark.skipif(shutil.which("make") is None, reason="The Makefile's commands need make")
+
+
+def files_make_names(*arguments: str) -> list[str]:
+    """The Compose files `make` would start the wiki from, in order. Nothing is run: make only says what it would."""
+    environment = {name: value for name, value in os.environ.items() if name not in ("GPU", "MAKEFLAGS")}
+    result = subprocess.run(
+        ["make", "--dry-run", *arguments], cwd=ROOT, env=environment, capture_output=True, text=True, encoding="utf-8"
+    )
+    assert result.returncode == 0, result.stderr
+    [starting] = [line for line in result.stdout.splitlines() if line.startswith("docker compose") and " up " in line]
+    return re.findall(r"-f (\S+)", starting)
+
+
+@needs_make
+@pytest.mark.parametrize(("command", "its_own"), [("up", []), ("demo", [DEMONSTRATION])])
+def test_make_gives_the_gpu_to_all_three_to_the_runtime_alone_or_to_none_as_the_operator_says(
+    command: str, its_own: list[str]
+) -> None:
+    named = {gpu: files_make_names(command, *gpu) for gpu in [(), ("GPU=1",), ("GPU=runtime",)]}
+
+    assert named == {
+        (): [PRODUCTION, *its_own],
+        ("GPU=1",): [PRODUCTION, GPU_TO_ALL_THREE, *its_own],
+        ("GPU=runtime",): [PRODUCTION, GPU_TO_THE_RUNTIME, *its_own],
+    }
