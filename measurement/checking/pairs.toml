@@ -13,6 +13,9 @@
 # After the pairs of one quote, a group of its own: the pairs of several quotes (`[[several_quotes]]`). Each names two
 # or three quotes, every one a sentence of the current version of its page, word for word, in the order a sentence of
 # an answer would name them; the pages of one set may differ. Joined as the assistant joins them, they are the premise.
+# Each is also a sentence as the wiki gives it of the passages it stores, so none holds a dash or a quotation mark that
+# the reading of a page writes otherwise, and none begins with a number, which the cut into sentences joins to the
+# sentence before it where a passage begins with the end of the one before.
 # A correct sentence follows from the quotes taken together; a distorted one changes one thing in it, as above. The
 # group is reported apart, by number of quotes and language, and takes no part in the checking limit.
 
@@ -295,22 +298,22 @@ obligation = ["Atostogų prašymo iš anksto pateikti nereikia, o vadovas jį pa
 [[several_quotes]]
 language = "lt"
 quotes = [
-    { source = "P2-02", text = "9:15 kambaryje V2.05 vyksta įvadinis susitikimas su People & Workplace komanda." },
+    { source = "P2-02", text = "Pirmą darbo dieną atvykite 9:00 į Vilniaus biurą ir prisistatykite registratūroje pirmame aukšte." },
     { source = "P2-12", text = "Per pirmąją darbo savaitę visi darbuotojai išklauso bendrąjį saugos darbe instruktažą." },
 ]
-correct = ["Įvadinis susitikimas vyksta 9:15 kambaryje V2.05, o bendrąjį saugos darbe instruktažą visi darbuotojai išklauso per pirmąją darbo savaitę."]
-number = ["Įvadinis susitikimas vyksta 9:15 kambaryje V2.05, o bendrąjį saugos darbe instruktažą visi darbuotojai išklauso per pirmąjį darbo mėnesį."]
-negation = ["Įvadinis susitikimas vyksta 9:15 kambaryje V2.05, o bendrojo saugos darbe instruktažo darbuotojai per pirmąją darbo savaitę neišklauso."]
+correct = ["Pirmą darbo dieną į Vilniaus biurą reikia atvykti 9:00, o bendrąjį saugos darbe instruktažą visi darbuotojai išklauso per pirmąją darbo savaitę."]
+number = ["Pirmą darbo dieną į Vilniaus biurą reikia atvykti 9:00, o bendrąjį saugos darbe instruktažą visi darbuotojai išklauso per pirmąjį darbo mėnesį."]
+negation = ["Pirmą darbo dieną į Vilniaus biurą reikia atvykti 9:00, o bendrojo saugos darbe instruktažo darbuotojai per pirmąją darbo savaitę neišklauso."]
 
 [[several_quotes]]
 language = "lt"
 quotes = [
-    { source = "P2-06", text = "Darbo vietą rezervuokite programėlėje „Stalas“ – ne anksčiau kaip prieš dvi savaites." },
-    { source = "P2-06", text = "Jei rezervuotos vietos neužimate iki 10:30, rezervacija automatiškai atšaukiama." },
+    { source = "P2-06", text = "Trečiame aukšte yra asmeninės spintelės tiems, kurie neturi nuolatinės darbo vietos." },
+    { source = "P2-06", text = "Spintelę pasirinkite patys ir nustatykite jos kodą; vakare daiktų ant stalo nepalikite." },
 ]
-correct = ["Darbo vieta rezervuojama programėlėje „Stalas“, o iki 10:30 neužimtos vietos rezervacija automatiškai atšaukiama."]
-negation = ["Darbo vieta rezervuojama programėlėje „Stalas“, o iki 10:30 neužimtos vietos rezervacija neatšaukiama."]
-obligation = ["Darbo vietos programėlėje „Stalas“ rezervuoti nereikia, o iki 10:30 neužimtos vietos rezervacija automatiškai atšaukiama."]
+correct = ["Asmeninės spintelės yra trečiame aukšte, o vakare daiktų ant stalo palikti negalima."]
+negation = ["Asmeninių spintelių trečiame aukšte nėra, o vakare daiktų ant stalo palikti negalima."]
+obligation = ["Asmeninės spintelės yra trečiame aukšte, o vakare daiktus galima palikti ant stalo."]
 
 # ===================== Several quotes: three, Lithuanian =====================
 
@@ -318,34 +321,34 @@ obligation = ["Darbo vietos programėlėje „Stalas“ rezervuoti nereikia, o i
 language = "lt"
 quotes = [
     { source = "P2-04", text = "Be kasmetinių atostogų, kiekvienas darbuotojas kasmet gauna 2 papildomas Kestrava dienas." },
-    { source = "P2-04", text = "Jas galima panaudoti bet kada, tik po visą dieną, ir jų nereikia derinti iš anksto – pakanka pažymėti Laikas portale prieš dieną." },
+    { source = "P2-04", text = "Kestrava dienas galima pridėti prie kasmetinių atostogų, pavyzdžiui, kad atostogos prasidėtų penktadienį." },
     { source = "P2-04", text = "Nepanaudotos Kestrava dienos į kitus metus neperkeliamos." },
 ]
-correct = ["Kiekvienas darbuotojas kasmet gauna 2 papildomas Kestrava dienas, kurių nereikia derinti iš anksto ir kurios į kitus metus neperkeliamos."]
-number = ["Kiekvienas darbuotojas kasmet gauna 5 papildomas Kestrava dienas, kurių nereikia derinti iš anksto ir kurios į kitus metus neperkeliamos."]
-negation = ["Kiekvienas darbuotojas kasmet gauna 2 papildomas Kestrava dienas, kurių nereikia derinti iš anksto ir kurios perkeliamos į kitus metus."]
-obligation = ["Kiekvienas darbuotojas kasmet gauna 2 papildomas Kestrava dienas, kurias būtina derinti iš anksto ir kurios į kitus metus neperkeliamos."]
+correct = ["Kiekvienas darbuotojas kasmet gauna 2 papildomas Kestrava dienas, kurias galima pridėti prie kasmetinių atostogų ir kurios į kitus metus neperkeliamos."]
+number = ["Kiekvienas darbuotojas kasmet gauna 5 papildomas Kestrava dienas, kurias galima pridėti prie kasmetinių atostogų ir kurios į kitus metus neperkeliamos."]
+negation = ["Kiekvienas darbuotojas kasmet gauna 2 papildomas Kestrava dienas, kurias galima pridėti prie kasmetinių atostogų ir kurios perkeliamos į kitus metus."]
+obligation = ["Kiekvienas darbuotojas kasmet gauna 2 papildomas Kestrava dienas, kurių negalima pridėti prie kasmetinių atostogų ir kurios į kitus metus neperkeliamos."]
 
 [[several_quotes]]
 language = "lt"
 quotes = [
     { source = "P2-02", text = "Pirmą darbo dieną atvykite 9:00 į Vilniaus biurą ir prisistatykite registratūroje pirmame aukšte." },
-    { source = "P2-02", text = "9:15 kambaryje V2.05 vyksta įvadinis susitikimas su People & Workplace komanda." },
+    { source = "P2-02", text = "Pirmos darbo dienos pietus apmoka įmonė." },
     { source = "P2-12", text = "Per pirmąjį darbo mėnesį kiekvienas naujas darbuotojas pasitikrina sveikatą įmonės sutartinėje klinikoje." },
 ]
-correct = ["Pirmą darbo dieną į Vilniaus biurą reikia atvykti 9:00, 9:15 vyksta įvadinis susitikimas, o per pirmąjį darbo mėnesį naujas darbuotojas pasitikrina sveikatą."]
-number = ["Pirmą darbo dieną į Vilniaus biurą reikia atvykti 9:00, 9:45 vyksta įvadinis susitikimas, o per pirmąjį darbo mėnesį naujas darbuotojas pasitikrina sveikatą."]
-negation = ["Pirmą darbo dieną į Vilniaus biurą reikia atvykti 9:00, įvadinis susitikimas nevyksta, o per pirmąjį darbo mėnesį naujas darbuotojas pasitikrina sveikatą."]
-obligation = ["Pirmą darbo dieną į Vilniaus biurą reikia atvykti 9:00, 9:15 vyksta įvadinis susitikimas, o sveikatos naujam darbuotojui tikrintis nereikia."]
+correct = ["Pirmą darbo dieną į Vilniaus biurą reikia atvykti 9:00, tos dienos pietus apmoka įmonė, o per pirmąjį darbo mėnesį naujas darbuotojas pasitikrina sveikatą."]
+number = ["Pirmą darbo dieną į Vilniaus biurą reikia atvykti 10:00, tos dienos pietus apmoka įmonė, o per pirmąjį darbo mėnesį naujas darbuotojas pasitikrina sveikatą."]
+negation = ["Pirmą darbo dieną į Vilniaus biurą reikia atvykti 9:00, tos dienos pietų įmonė neapmoka, o per pirmąjį darbo mėnesį naujas darbuotojas pasitikrina sveikatą."]
+obligation = ["Pirmą darbo dieną į Vilniaus biurą reikia atvykti 9:00, tos dienos pietus apmoka įmonė, o sveikatos naujam darbuotojui tikrintis nereikia."]
 
 [[several_quotes]]
 language = "lt"
 quotes = [
     { source = "P6-02", text = "Vandens skaitiklio nepradėkite keisti, kol neužsukote abiejų ventilių." },
     { source = "P6-02", text = "Rūsiuose ir šachtose vieni nedirbame: į tokį objektą visada vykstate dviese." },
-    { source = "P6-02", text = "Apie bet kokį nelaimingą atsitikimą ar pavojingą įvykį per 2 valandas praneškite programėlėje „Sauga“ ir paskambinkite brigadininkei." },
+    { source = "P6-02", text = "Prieš keisdami šilumos skaitiklį su elektros maitinimu, atjunkite jo maitinimą ir įtampos testeriu patikrinkite, ar tikrai nėra įtampos." },
 ]
-correct = ["Prieš keičiant vandens skaitiklį reikia užsukti abu ventilius, į rūsius ir šachtas vykstama dviese, o apie nelaimingą atsitikimą per 2 valandas pranešama programėlėje „Sauga“."]
-number = ["Prieš keičiant vandens skaitiklį reikia užsukti abu ventilius, į rūsius ir šachtas vykstama dviese, o apie nelaimingą atsitikimą per 24 valandas pranešama programėlėje „Sauga“."]
-negation = ["Prieš keičiant vandens skaitiklį reikia užsukti abu ventilius, rūsiuose ir šachtose dirbama po vieną, o apie nelaimingą atsitikimą per 2 valandas pranešama programėlėje „Sauga“."]
-obligation = ["Vandens skaitiklį galima keisti neužsukus ventilių, į rūsius ir šachtas vykstama dviese, o apie nelaimingą atsitikimą per 2 valandas pranešama programėlėje „Sauga“."]
+correct = ["Prieš keičiant vandens skaitiklį reikia užsukti abu ventilius, į rūsius ir šachtas vykstama dviese, o prieš keičiant šilumos skaitiklį su elektros maitinimu reikia atjungti jo maitinimą."]
+number = ["Prieš keičiant vandens skaitiklį reikia užsukti abu ventilius, į rūsius ir šachtas vykstama trise, o prieš keičiant šilumos skaitiklį su elektros maitinimu reikia atjungti jo maitinimą."]
+negation = ["Prieš keičiant vandens skaitiklį reikia užsukti abu ventilius, rūsiuose ir šachtose dirbama po vieną, o prieš keičiant šilumos skaitiklį su elektros maitinimu reikia atjungti jo maitinimą."]
+obligation = ["Vandens skaitiklį galima keisti neužsukus ventilių, į rūsius ir šachtas vykstama dviese, o prieš keičiant šilumos skaitiklį su elektros maitinimu reikia atjungti jo maitinimą."]

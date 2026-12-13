@@ -4,6 +4,7 @@ import html
 import json
 import re
 from collections import Counter
+from functools import cache
 from pathlib import Path
 from uuid import uuid4
 
@@ -13,6 +14,7 @@ from course_work.schemas import ChatSource
 from course_work.services.ai.tei import CheckingClient, ModelUnreachable
 from course_work.services.rag.quotes import Answer, SentenceGiven
 from course_work.services.rag.sentences import sentences
+from course_work.services.search_index import DoclingExtractor
 from measurement import checking
 from measurement.checking import Pair, PairOfSeveralQuotes, Quote, checking_limit
 from tests.fakes import FakeCheckingModel
@@ -29,17 +31,16 @@ def page_text(source: str) -> str:
     return " ".join(re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", text))) for text in texts)
 
 
-def page_sentences(source: str) -> set[str]:
-    """The sentences of the current version, the last, of the fixture page `source`: each paragraph and list item,
-    its tags left out, cut as the wiki cuts a passage into sentences."""
+@cache
+def page_sentences(source: str) -> frozenset[str]:
+    """The sentences the wiki gives of the current version, the last, of the fixture page `source`: the page read
+    and cut into passages as the wiki stores them, of the size a new installation has, each passage cut into
+    sentences as the assistant cuts it."""
     hub = f"H{source[1:].split('-')[0]}"
     current = sorted((FIXTURE / hub / "pages").glob(f"{source}.v*.html"))[-1].read_text(encoding="utf-8")
-    blocks = re.findall(r"<(p|li)>(.*?)</\1>", current, re.DOTALL)
-    return {
-        sentence
-        for _, block in blocks
-        for sentence in sentences(" ".join(html.unescape(re.sub(r"<[^>]+>", "", block)).split()))
-    }
+    return frozenset(
+        " ".join(sentence.split()) for passage in DoclingExtractor().html(current) for sentence in sentences(passage)
+    )
 
 
 def test_the_pair_set_holds_correct_and_distorted_pairs_of_every_kind_in_english_and_lithuanian():
@@ -78,7 +79,7 @@ def test_the_pair_set_holds_a_group_of_pairs_of_two_and_of_three_quotes_correct_
     assert all(type(pair) is Pair for pair in checking.load_pairs())  # the pairs of one quote are a group apart
 
 
-def test_every_quote_of_a_pair_of_several_quotes_is_a_sentence_of_the_current_version_of_the_page_it_names():
+def test_every_quote_of_a_pair_of_several_quotes_is_a_sentence_the_wiki_gives_of_its_page_and_word_for_word_of_it():
     pairs = checking.load_pairs_of_several_quotes()
 
     for pair in pairs:
@@ -86,6 +87,7 @@ def test_every_quote_of_a_pair_of_several_quotes_is_a_sentence_of_the_current_ve
         assert len(set(pair.quotes)) == len(pair.quotes), pair
         for quote in pair.quotes:
             assert quote.text in page_sentences(quote.source), quote
+            assert quote.text in page_text(quote.source), quote
             assert pair.hypothesis != quote.text, pair
     faithful = {pair.quotes for pair in pairs if pair.kind == "correct"}
     assert {pair.quotes for pair in pairs} == faithful
