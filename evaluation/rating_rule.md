@@ -11,10 +11,11 @@ Table 9, risk 5 – the reference is fixed before the run and the rating does no
 
 ## 1. The reference: expected quotes
 
-Every answerable question of `questions/questions.toml` lists 1 to 3 **key elements** (the facts a new employee needs
-from the answer) and, parallel to them, its **expected quotes**: for each key element, the sentences of the current
-version of the question's source that state it, cut exactly as the wiki cuts passages into sentences. Any one of an
-element's expected quotes covers it.
+Every answerable question of a question file lists its **key elements** (the facts a new employee needs from the
+answer; any number, an element that needs two sentences being two elements) and, parallel to them, its **expected
+quotes**: for each key element, the sentences of the current version of the pages and attachments the question names
+that state it, cut exactly as the wiki cuts passages into sentences. Any one of an element's expected quotes covers
+it, whichever of the question's pages and attachments it is a sentence of.
 
 - They are proposed by `expected-quotes` from the passages the wiki stored, never guessed: an element whose evidence is
   found in no sentence, only across two sentences, or in several list items is marked `needs_attention` and settled by
@@ -46,9 +47,31 @@ A **question the documentation does not cover** is **right** only if it ended "n
 **relevance limit** (the best sentence scored below it, the answering model was not asked) or **no quote shown** (the
 model was asked and showed none). An answer with quotes is **wrong** and listed with its quotes.
 
-What is rated is the **first repetition** of each model (Table 12). The other repetitions give the agreement between
-repetitions (same outcome, same set of shown quotes, same rating) and the times. A run holding an answer replayed from
-answer memory is refused: `ask` empties answer memory before every repetition.
+Beside the rating, a **second figure**: for each key element, whether a verified sentence names a quote that covers
+it. An element covered only by the quotes of removed sentences, or of an answer shown unchecked, is covered for the
+rating and not covered by a verified sentence. Its expected quote was then shown while every sentence naming it was
+removed, and the decision says why: the number rule, the checking model, or unchecked. That is a fourth stage of loss
+beside the three of section 3: no loss for the rating, a loss for the second figure.
+
+A **guarding question** of the complex questions is rated by the rule of its kind:
+
+| Guarding kind | Rated |
+|---|---|
+| **Covered in part** | as an answerable question, by the key elements of the part the documentation covers |
+| **Follow-up question not answered** | as a question the documentation does not cover: right only if it ended "not found" |
+| **Calculation** | as an answerable question, by the key elements of the documentation's facts it must show; **incorrect**, whatever it covers, if a verified sentence shows one of the values the question lists as forbidden |
+
+A forbidden value is shown when a verified sentence holds it as the question writes it, whatever the case and the
+spaces, and not as a part of a longer word or number. The decision names the value and the sentence. A value in a
+removed sentence alone does not count: the asker does not see that sentence's text.
+
+A question whose answer failed because the **reranking model did not answer** has an outcome of its own and no rating:
+it is no wrong answer, and a run that holds one is marked as one to repeat, not counted. A question **left out**, as a
+question before it in its chat session failed twice, was never asked: it gets no decision and is listed.
+
+**Every repetition** is rated: a decision is made for every question and repetition, and the suite's own counts are
+taken over all of them. A run holding an answer replayed from answer memory is refused: `ask` empties answer memory
+before every repetition.
 
 ## 3. What is reported beside the rating (the `summary` command)
 

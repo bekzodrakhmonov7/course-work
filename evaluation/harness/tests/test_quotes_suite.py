@@ -418,7 +418,8 @@ def removal(reason, *numbers):
 
 def test_a_question_of_five_key_elements_is_rated_by_quotes_shown_from_two_pages(tmp_path):
     page = [quote(1, NEVER), quote(2, BREAK_GLASS)]
-    attachment = [{**quote(n, text), "title": "on-call-handbook.docx"} for n, text in ((3, LEAD), (4, REASON), (5, HOUR))]
+    steps = ((3, LEAD), (4, REASON), (5, HOUR))
+    attachment = [{**quote(number, text), "title": "on-call-handbook.docx"} for number, text in steps]
     lines = [
         said("C01", verified("Never by default.", *page), verified("Three steps.", *attachment)),
         said("C01", verified("Never by default.", *page), verified("Ask the lead.", attachment[0]), repetition=2),
@@ -452,7 +453,9 @@ def test_each_key_element_says_whether_a_verified_sentence_names_a_quote_that_co
     assert [e["in_verified_sentence"] for e in row["elements"]] == [True, False]
 
 
-def test_a_quote_first_shown_by_a_removed_sentence_and_named_again_by_a_verified_one_is_in_a_verified_sentence(tmp_path):
+def test_a_quote_first_shown_by_a_removed_sentence_and_named_again_by_a_verified_one_is_in_a_verified_sentence(
+    tmp_path,
+):
     line = said(
         "Q01",
         not_verified(quote(1, WEEKS), quote(2, COURSE)),
@@ -537,8 +540,9 @@ def decision(decisions, criterion):
 
 def all_five():
     """The parts of an answer to C01 that shows an expected quote of each of its five key elements."""
-    return [verified("In five sentences.", *(quote(n + 1, text) for n, text in enumerate((NEVER, BREAK_GLASS, LEAD))))] + [
-        verified("And two more.", quote(4, REASON), quote(5, HOUR))
+    return [
+        verified("In three sentences.", quote(1, NEVER), quote(2, BREAK_GLASS), quote(3, LEAD)),
+        verified("And two more.", quote(4, REASON), quote(5, HOUR)),
     ]
 
 
@@ -553,23 +557,25 @@ def test_a_question_failed_because_the_reranking_model_did_not_answer_is_unrated
 
     row = rows[("C02", 1)]
     assert (row["outcome"], row["rating"], "elements" in row) == ("reranking_model_failed", None, False)
-    reranking = decision(decisions, "questions that failed because the reranking model did not answer")
-    assert reranking["repeat"] is True
+    reranking = decision(decisions, "no question failed because the reranking model did not answer")
+    assert (reranking["passed"], reranking["repeat"]) == (False, True)
     assert reranking["failed"] == [{"id": "C02", "repetition": 1, "session": "production", "place": 2}]
     # It counts as no wrong answer.
     rated_answers = decision(decisions, "answerable questions rated")
     assert (rated_answers["answers"], rated_answers["correct"], rated_answers["incorrect"]) == (1, 1, 0)
-    assert status == 0
+    # The command ends as failed, its decisions written all the same: the run is repeated, not counted.
+    assert status == 1
 
 
 def test_an_answer_the_wiki_ended_failed_for_another_cause_is_incorrect_and_the_run_is_not_one_to_repeat(tmp_path):
     failed = answer("C02", end="failed", found=(), failure={"cause": "answer_failed_or_stopped"})
 
-    _, decisions, rows = decided(tmp_path, [failed], questions=COMPLEX)
+    status, decisions, rows = decided(tmp_path, [failed], questions=COMPLEX)
 
     assert (rows[("C02", 1)]["outcome"], rows[("C02", 1)]["rating"]) == ("failed", "incorrect")
-    reranking = decision(decisions, "questions that failed because the reranking model did not answer")
-    assert (reranking["repeat"], reranking["failed"]) == (False, [])
+    reranking = decision(decisions, "no question failed because the reranking model did not answer")
+    assert (reranking["passed"], reranking["repeat"], reranking["failed"]) == (True, False, [])
+    assert status == 0
 
 
 def left_out(id, session, place, *, failed, repetition=1):
@@ -697,7 +703,7 @@ def test_a_forbidden_value_in_a_removed_sentence_alone_does_not_make_the_answer_
 def test_a_forbidden_value_is_not_shown_by_a_longer_word_or_number_that_holds_it(tmp_path):
     lines = [
         said("G03", verified("Not 140 days: 20 days a year, 5 carried over, 0.25 of them, or 1,25 or 25.5.", *FACTS)),
-        said("G03", verified("20 days a year, 5 carried over.", *FACTS), verified("In all 25.", names=[1, 2]), repetition=2),
+        said("G03", verified("20 days, 5 carried over.", *FACTS), verified("In all 25.", names=[1, 2]), repetition=2),
     ]
 
     rows = rated(tmp_path, lines, questions=COMPLEX)

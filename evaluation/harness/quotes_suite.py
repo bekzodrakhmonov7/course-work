@@ -3,9 +3,15 @@ against the expected quotes of its question, with no person reading it.
 
 An answerable question is correct when every key element is covered by a shown quote that is one of its expected
 quotes, partially correct when some are, incorrect when none are or it ended "not found", failed or was stopped (or
-was refused, failed to be asked, or has no record). A quote of a removed sentence counts like any shown quote; extra
-quotes never lower a rating. A question not covered is right only if it ended "not found"; one answered with quotes is
-listed with them. A shown quote matches an expected one when both are equal once their spaces are normalised.
+was refused, failed to be asked, or has no record). It has any number of key elements, and a shown quote covers an
+element whichever of the question's pages and attachments it is a sentence of. A quote of a removed sentence counts
+like any shown quote; extra quotes never lower a rating. A question not covered is right only if it ended "not
+found"; one answered with quotes is listed with them. A shown quote matches an expected one when both are equal once
+their spaces are normalised.
+
+The second figure (the spec of the complex questions, "Stage 1: the evaluation", Rating): each key element says
+whether a verified sentence names a quote that covers it. An element covered only by the quotes of removed sentences,
+or of an answer shown unchecked, is covered for the rating and in no verified sentence.
 
 Where an uncovered key element was lost, by the answer's rebuilt sentences given (sentences_given.json, written by
 `sentences-given`, sentences_given.py) when it matches the record: `not_in_found` when none of its expected quotes is
@@ -15,7 +21,20 @@ found passages' stored texts (passages.json, written by `passages` right after t
 asked the record keeps only the passages that gave a sentence, so the middle stage is unknown and the suite says
 `not_in_found_or_not_given` or `not_given_or_not_shown`; when it was not asked the record keeps every passage found
 and nothing was given, so `not_in_found` or `not_given`. A rebuild that differs from its record is not used, and
-listed with its mismatches.
+listed with its mismatches. A fourth stage is told of a covered element: `sentence_removed` when its expected quote
+was shown while every sentence naming it was removed, with why, by the removed sentences the question record keeps:
+the number rule, the checking model, or unchecked. It is no loss for the rating and a loss for the second figure.
+
+A guarding question is rated by the rule of its guarding kind: one covered in part by the key elements of the part
+the documentation covers, as any answerable question; a follow-up question not answered as any question not covered;
+one asking for a calculation by the key elements of the documentation's facts, and incorrect whatever it covers once
+a verified sentence shows one of the values its question lists as forbidden (`forbidden_values`), written as there,
+whatever the case and the spaces, and not as a part of a longer word or number. A value in a removed sentence alone,
+whose text the asker does not see, does not count.
+
+A question whose kept answer failed because the reranking model did not answer (the answer's `failure`, asking.py)
+has the outcome "reranking_model_failed" and no rating: it is no wrong answer, and the run is one to repeat. A
+question left out, as a question before it in its chat session failed twice, was never asked: it gets no decision.
 
 It reads only the ask run folder and the question file, so it is re-run on a stored folder once the expected quotes
 are corrected. A run holding an answer replayed from answer memory is refused, as is a question file whose asked
@@ -23,16 +42,32 @@ questions have no expected quotes or an unresolved `needs_attention`.
 
     uv run python -m evaluation.harness quotes --run E1-quotes --asked <ask run folder> [--questions <file>]
 
-Written into its own run folder: run.toml, decisions.json (the counts, reported) and quotes.jsonl, one line per
-question and repetition:
+Written into its own run folder: run.toml, decisions.json and quotes.jsonl.
 
-    id, repetition, hub, covered, outcome ("answered", "not_found", "failed", "stopped", "refused", "error",
-    "record_missing"), not_found_path ("relevance_limit", "no_quote_shown" or null), rating ("correct",
-    "partially_correct", "incorrect"; "right"/"wrong" for a question not covered), elements (per key element:
-    element, covered_by {number, text} or null, lost_in "not_in_found"/"not_given"/"not_shown", one of the two pairs
-    above, or null), shown (the shown quotes, {number, text}), noise (shown quotes not expected), removed {number,
-    checking, unchecked}, search_ms, first_words_ms, total_ms, from_memory, passages_not_read, sentences_given
-    ("rebuilt", "mismatched" or null), rebuild_mismatches
+decisions.json, every count over every repetition: the answerable questions by rating and the questions not covered
+that ended "not found", neither with the guarding questions (`questions`, how many questions, and `answers`, how many
+decisions of them); the guarding questions by guarding kind (`kinds`), with the forbidden values shown; the rebuilds
+that match their record; that no question failed because the reranking model did not answer, with those that did
+(`failed`, each with its chat session and place) and `repeat`, whether the run is one to repeat; the questions left
+out (`left_out`, each with its chat session, place, repetition and the question that failed). All are reported and
+neither passed nor failed, but the one of the reranking model: a run to repeat fails it, so the command ends with 1,
+its outputs written all the same.
+
+quotes.jsonl, one line, a decision, per question asked and repetition:
+
+    id, repetition, hub, category (null for a guarding question and in the frozen set), guarding_kind (null for a
+    question that is no guarding question), session and place (the chat session of the question file and the place
+    in it; null for a chat session of one question), covered, outcome ("answered", "not_found", "failed", "stopped",
+    "refused", "error", "record_missing", "reranking_model_failed"), not_found_path ("relevance_limit",
+    "no_quote_shown" or null), rating ("correct", "partially_correct", "incorrect"; "right"/"wrong" for a question
+    not covered; null for "reranking_model_failed", which has none of elements, noise, passages_not_read), elements
+    (per key element: element, covered_by {number, text} or null, in_verified_sentence, lost_in
+    "not_in_found"/"not_given"/"not_shown", one of the two pairs above, "sentence_removed" of a covered element, or
+    null, sentence_removed_for (of "sentence_removed": the reasons among "number", "checking", "unchecked")), shown
+    (the shown quotes, {number, text}), noise (shown quotes not expected), forbidden_values_shown (only of a question
+    that lists forbidden values: {value, sentence}), removed {number, checking, unchecked}, search_ms,
+    first_words_ms, total_ms, from_memory, passages_not_read, sentences_given ("rebuilt", "mismatched" or null),
+    rebuild_mismatches
 """
 
 from __future__ import annotations
@@ -371,9 +406,9 @@ def quotes_suite(asked: Path, *, questions_path: Path | None = None) -> tuple[di
             "failed": given["errors"] if given else {},
         },
         {
-            "criterion": "questions that failed because the reranking model did not answer (every repetition): a run "
+            "criterion": "no question failed because the reranking model did not answer (every repetition): a run "
             "that holds one is repeated, not counted",
-            "passed": None,
+            "passed": not reranking_failures,
             "repeat": bool(reranking_failures),
             "failed": [
                 {"id": r["id"], "repetition": r["repetition"], "session": r["session"], "place": r["place"]}
