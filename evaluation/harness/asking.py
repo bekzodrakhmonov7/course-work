@@ -12,7 +12,11 @@ What a reader of answers.jsonl finds beside an answer as asked and its question 
 a line whose question names them; `failure`, with its `cause`, on every line of a question that got no answer, of a
 chat session of one question too; and of a question left out a line with the outcome "left_out", no `asked_at` and no
 `session_id`, and under `left_out` its chat session and the question that failed. asked_again.jsonl holds the answers
-of an attempt that was asked again."""
+of an attempt that was asked again.
+
+The run's run.toml says what it was asked with: the commit, the installation's configuration, the models, and, given
+the file the `settings` command wrote (in_force.py), every wiki-wide setting in force and the two limits; once the
+questions are asked, where each model ran (where_models_ran.py)."""
 
 from __future__ import annotations
 
@@ -31,10 +35,17 @@ from pathlib import Path
 import httpx
 
 from course_work.config import SECRET_SETTINGS
+from evaluation.harness import in_force
 from evaluation.harness.api import ApiError, Session, Wiki, events_of
 from evaluation.harness.cli import add_connection, wiki_of
 from evaluation.harness.fixture import Fixture, load_fixture
 from evaluation.harness.state_check import DEFAULT_PSQL, PsqlFailed, run_psql
+from evaluation.harness.where_models_ran import (
+    DEFAULT_GPU_PROCESSES,
+    DEFAULT_OLLAMA_PS,
+    DEFAULT_PROCESSES,
+    where_models_ran,
+)
 
 REPOSITORY = Path(__file__).resolve().parents[2]
 # Below the default limit of questions per person, 20 a minute until set on the usage limits page.
@@ -797,6 +808,30 @@ def add_command(commands, evaluation: Path) -> None:
         "before every repetition, and before a chat session of several questions is asked again after a failure "
         "(default: the state check's)",
     )
+    ask.add_argument(
+        "--in-force",
+        help="the file `settings --out` wrote: the run's wiki-wide settings and its two limits as set before it, kept "
+        "in run.toml with every wiki-wide setting in force; with --resume, the file `settings` wrote when it set them "
+        "again, needed where run.toml says what was in force: the run goes on only if that is in force still",
+    )
+    ask.add_argument(
+        "--ollama-ps",
+        default=DEFAULT_OLLAMA_PS,
+        help="the command that prints the local model runtime's loaded models (`ollama ps`): once the questions are "
+        "asked, run.toml keeps where each model ran, on the GPU or on the processor",
+    )
+    ask.add_argument(
+        "--gpu-processes",
+        default=DEFAULT_GPU_PROCESSES,
+        help="the command that prints the command line of every process holding memory of the GPU: the reranking or "
+        "the checking model that one of them is started with ran on the GPU",
+    )
+    ask.add_argument(
+        "--processes",
+        default=DEFAULT_PROCESSES,
+        help="the command that prints the command line of every process of this computer: the reranking or the "
+        "checking model that one of them is started with, and none holding memory of the GPU, ran on the processor",
+    )
 
 
 def ask_command(args, *, at_commit: str, make_run_folder: Callable[[Path, str, str, datetime], Path]) -> int:
@@ -811,6 +846,7 @@ def ask_command(args, *, at_commit: str, make_run_folder: Callable[[Path, str, s
             raise AskingRefused(f"{folder} was asked at commit {description['commit']}, not {at_commit}")
         if (description["settings_for_tests"], description["configuration"]) != (settings_for_tests, configuration):
             raise AskingRefused(f"The installation's configuration is not the one {folder} was asked with")
+        _still_in_force(folder, description, args.in_force)
         description["resumed"] = [*description.get("resumed", []), f"{started:%Y-%m-%dT%H:%M:%SZ}"]
     else:
         for needed in ("run", "load", "questions", "model"):
@@ -831,6 +867,7 @@ def ask_command(args, *, at_commit: str, make_run_folder: Callable[[Path, str, s
             **({"ids": args.ids.split(",")} if args.ids else {}),
             "settings_for_tests": settings_for_tests,
             "configuration": configuration,
+            **_in_force(args.in_force),
         }
     questions = read_questions(Path(description["questions"]), asker=description.get("as"), ids=description.get("ids"))
     load = Path(description["load"])
@@ -857,12 +894,54 @@ def ask_command(args, *, at_commit: str, make_run_folder: Callable[[Path, str, s
     write_run_toml(folder, description, answers=asking.kept())
     try:
         asking.run(questions, description["repetitions"])
+        # Read at once, while the models that answered are still loaded.
+        description["where_models_ran"] = where_models_ran(
+            folder,
+            description["answering_models"],
+            asking.kept(),
+            ollama_ps=args.ollama_ps,
+            gpu_processes=args.gpu_processes,
+            processes=args.processes,
+            earlier=description.get("where_models_ran", []),
+        )
     finally:
         # Every export of the run's askers' own data, a resumed run's added to those before it.
         description["exports"] = [*description.get("exports", []), *asking.exports]
         write_run_toml(folder, description, answers=asking.kept())
     print(f"Asked. Outputs: {folder}")
     return 0
+
+
+def _in_force(file: str | None) -> dict:
+    """What run.toml keeps of the file `settings --out` wrote: the settings the run named, every wiki-wide setting in
+    force and the two limits; nothing for a run that names no such file."""
+    if not file:
+        return {}
+    try:
+        return in_force.kept(Path(file))
+    except (OSError, ValueError, KeyError) as unread:
+        raise AskingRefused(f"--in-force {file} is not a file `settings --out` wrote: {unread!r}") from unread
+
+
+def _still_in_force(folder: Path, description: dict, file: str | None) -> None:
+    """Refuses to go on with the run of `folder` unless every wiki-wide setting and both limits its run.toml says
+    were in force are in `file`, which `settings --out` wrote now: its answers are all asked under what the folder
+    says. A run.toml that says nothing of them, of a run asked without such a file, is gone on with as it was."""
+    then = {name: description[name] for name in in_force.COMPARED if name in description}
+    if not then and not file:
+        return
+    if not file:
+        raise AskingRefused(
+            f"{folder} says which wiki-wide settings and limits were in force. --in-force is needed: the file of "
+            "`settings --out`, run again with the run's settings and limits, so that the run goes on under them"
+        )
+    # As run.toml would keep them: what TOML cannot say (a setting that is null) reads there as it is written.
+    now = tomllib.loads(_toml({name: value for name, value in _in_force(file).items() if name in in_force.COMPARED}))
+    if differences := in_force.differences(then, now):
+        raise AskingRefused(
+            f"Other wiki-wide settings or limits are in force than {folder} says it was asked under: "
+            f"{'; '.join(differences)}. Set the run's own again (`settings`) before it goes on"
+        )
 
 
 # Answer memory --------------------------------------------------------------------------------------------------------
