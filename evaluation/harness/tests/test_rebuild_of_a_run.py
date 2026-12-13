@@ -37,7 +37,8 @@ def rebuilt_folder(tmp_path, monkeypatch, answers: list[dict], container: dict) 
     folder.mkdir()
     (folder / "run.toml").write_text(f"load = {json.dumps(str(load))}\n", encoding="utf-8")
     (folder / "answers.jsonl").write_text("".join(json.dumps(line) + "\n" for line in answers), encoding="utf-8")
-    monkeypatch.setattr(sentences_given, "obtain", lambda requests, command: {"database_account": "wiki_api", **container})
+    answered = {"database_account": "wiki_api", **container}
+    monkeypatch.setattr(sentences_given, "obtain", lambda requests, command: answered)
 
     assert main(["sentences-given", "--folder", str(folder), "--api-python", "the API container's python"]) == 0
 
@@ -45,18 +46,21 @@ def rebuilt_folder(tmp_path, monkeypatch, answers: list[dict], container: dict) 
 
 
 def test_a_rebuild_that_matches_every_record_is_written_as_such_into_the_run_folder(tmp_path, monkeypatch):
-    written = rebuilt_folder(
-        tmp_path, monkeypatch, [answer("Q01"), answer("Q02")], {"rebuilt": {"Q01#1": REBUILT, "Q02#1": REBUILT}, "errors": {}}
-    )
+    container = {"rebuilt": {"Q01#1": REBUILT, "Q02#1": REBUILT}, "errors": {}}
+
+    written = rebuilt_folder(tmp_path, monkeypatch, [answer("Q01"), answer("Q02")], container)
 
     assert written["matched_every_record"] is True
+
+
+ANOTHER_SCORE = {**REBUILT, "given": [{**REBUILT["given"][0], "score": 0.4}]}
 
 
 @pytest.mark.parametrize(
     "container",
     [
         # A score of Q02 differs from its record; its rebuild failed; the container gave nothing for it.
-        {"rebuilt": {"Q01#1": REBUILT, "Q02#1": {**REBUILT, "given": [{**REBUILT["given"][0], "score": 0.4}]}}, "errors": {}},
+        {"rebuilt": {"Q01#1": REBUILT, "Q02#1": ANOTHER_SCORE}, "errors": {}},
         {"rebuilt": {"Q01#1": REBUILT}, "errors": {"Q02#1": "RuntimeError: provider down"}},
         {"rebuilt": {"Q01#1": REBUILT}, "errors": {}},
     ],
@@ -71,7 +75,8 @@ def test_one_record_the_rebuild_does_not_match_or_did_not_reach_is_enough_for_th
 
 def test_an_answer_the_wiki_did_not_accept_has_no_record_to_match(tmp_path, monkeypatch):
     refused = answer("Q02", accepted=False, end=None)
+    container = {"rebuilt": {"Q01#1": REBUILT}, "errors": {}}
 
-    written = rebuilt_folder(tmp_path, monkeypatch, [answer("Q01"), refused], {"rebuilt": {"Q01#1": REBUILT}, "errors": {}})
+    written = rebuilt_folder(tmp_path, monkeypatch, [answer("Q01"), refused], container)
 
     assert written["matched_every_record"] is True

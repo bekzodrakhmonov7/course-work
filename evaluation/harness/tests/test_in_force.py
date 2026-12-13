@@ -94,10 +94,8 @@ class Installation:
                 "checking_model": CHECKING,
             }
             quote = {"number": 1, "content": "We release every two weeks.", "title": "Releases", "version": 3}
-            events = [
-                {"type": "sentence", "content": "We release every two weeks [1].", "quote_numbers": [1], "quotes": [quote]},
-                {"type": "done", "message_id": "message", "grounded": True},
-            ]
+            sentence = {"content": "We release every two weeks [1].", "quote_numbers": [1], "quotes": [quote]}
+            events = [{"type": "sentence", **sentence}, {"type": "done", "message_id": "message", "grounded": True}]
             body = "".join(f"data: {json.dumps(event)}\n\n" for event in events)
             return httpx.Response(200, text=body, headers={"content-type": "text/event-stream"})
         if (method, path) == ("GET", "/auth/me"):
@@ -125,9 +123,8 @@ def installation(monkeypatch) -> Installation:
     installation = Installation()
 
     def wiki_of(args, **kwargs) -> Wiki:
-        return Wiki(
-            "https://wiki.test/api", transport=httpx.MockTransport(installation), per_minute=60_000, sleep=lambda s: None
-        )
+        transport = httpx.MockTransport(installation)
+        return Wiki("https://wiki.test/api", transport=transport, per_minute=60_000, sleep=lambda s: None)
 
     monkeypatch.setattr(in_force, "wiki_of", wiki_of)
     monkeypatch.setattr(asking, "wiki_of", wiki_of)
@@ -166,9 +163,8 @@ class Containers:
             script.write_text(f"import sys\n{ending}\n", encoding="utf-8")
             given += [option, f'"{sys.executable}" "{script}"']
         psql = self.folder / "psql.py"
-        psql.write_text(
-            f"import sys\nprint(sys.argv[-1], file=open({str(self.given)!r}, 'a', encoding='utf-8'))\n", encoding="utf-8"
-        )
+        keeps = f"print(sys.argv[-1], file=open({str(self.given)!r}, 'a', encoding='utf-8'))"
+        psql.write_text(f"import sys\n{keeps}\n", encoding="utf-8")
         return [*given, "--psql", f'"{sys.executable}" "{psql}" -c']
 
     def statements(self) -> list[str]:
@@ -187,7 +183,8 @@ def asked(tmp_path, containers: Containers, *more: str, model: str = "default") 
     )
     (load / "identifiers.json").write_text(json.dumps({"hubs": {"H1": "hub-1"}}), encoding="utf-8")
     questions = tmp_path / "questions.toml"
-    questions.write_text('[[questions]]\nid = "Q01"\nhub = "H1"\nquestion = "How often do we release?"\n', encoding="utf-8")
+    question = '[[questions]]\nid = "Q01"\nhub = "H1"\nquestion = "How often do we release?"\n'
+    questions.write_text(question, encoding="utf-8")
 
     code = harness.main(
         ["ask", "--run", "B1local", "--load", str(load), "--questions", str(questions), "--model", model,
@@ -410,7 +407,7 @@ def test_a_model_shared_between_the_gpu_and_the_processor_or_not_loaded_is_writt
     assert run["where_models_ran"][:2] == [
         {"purpose": "answering", "model": "qwen3:8b", "ran_on": "GPU and processor", "as_listed": "41%/59% CPU/GPU"},
         {"purpose": "embedding", "model": "bge-m3", "ran_on": "not known",
-         "note": "the local runtime did not list it as loaded when the run ended"},
+         "note": "the local model runtime did not list it as loaded when the run ended"},
     ]
 
 
@@ -428,6 +425,14 @@ def test_a_command_that_cannot_say_where_models_ran_leaves_them_not_known_and_do
     ]
     assert "no such service: ollama" in run["where_models_ran"][0]["note"]
     assert "NVIDIA-SMI has failed" in run["where_models_ran"][3]["note"]
+
+
+def test_a_command_this_computer_does_not_have_leaves_its_models_not_known_too(tmp_path, installation):
+    code, run = asked(tmp_path, Containers(tmp_path), "--gpu-processes", "a-program-this-computer-does-not-have")
+
+    assert code == 0
+    assert [model["ran_on"] for model in run["where_models_ran"]] == ["GPU", "processor", "not known", "not known"]
+    assert "a-program-this-computer-does-not-have" in run["where_models_ran"][2]["note"]
 
 
 def test_what_the_two_commands_printed_is_kept_in_the_runs_folder_as_it_was(tmp_path, installation):

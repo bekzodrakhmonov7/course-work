@@ -4,8 +4,8 @@ folder, so that its times can be read rightly.
 
 No route of the wiki says where a model ran. Two commands do, each run from the repository's root and replaceable:
 
-- the local runtime's own list of the models it holds loaded (`ollama ps`), which names for each the share on the
-  GPU and on the processor: the answering and the embedding model of an on-premises provider;
+- the local model runtime's own list of the models it holds loaded (`ollama ps`), which names for each the share on
+  the GPU and on the processor: the answering and the embedding model of an on-premises provider;
 - the command line of every process that holds memory of the GPU: the reranking model and the checking model each
   run in a service of their own that is started with the model's name, so a model named there ran on the GPU, and
   one that is not ran on the processor.
@@ -22,7 +22,7 @@ import subprocess
 from pathlib import Path
 
 REPOSITORY = Path(__file__).resolve().parents[2]
-# The local runtime's list of loaded models, asked in its container.
+# The local model runtime's list of loaded models, asked in its container.
 DEFAULT_OLLAMA_PS = "docker compose --env-file production.env -f compose.production.yaml exec -T ollama ollama ps"
 # The command line of every process holding memory of the GPU, one a line, as this computer's NVIDIA driver lists
 # them: a container's processes are among them. It fails where there is no such driver.
@@ -31,7 +31,7 @@ DEFAULT_GPU_PROCESSES = (
     'for pid in $pids; do tr "\\0" " " < /proc/$pid/cmdline; echo; done\''
 )
 GPU, PROCESSOR, BOTH, CLOUD, NOT_KNOWN = "GPU", "processor", "GPU and processor", "cloud provider", "not known"
-NOT_LOADED = "the local runtime did not list it as loaded when the run ended"
+NOT_LOADED = "the local model runtime did not list it as loaded when the run ended"
 
 
 class CommandFailed(RuntimeError):
@@ -66,9 +66,12 @@ def loaded_models(listing: str) -> dict[str, str]:
 
 def _kept(file: Path, command: str) -> str | CommandFailed:
     """The output of `command`, written to `file` as it was; its failure when it failed."""
-    done = subprocess.run(
-        shlex.split(command), cwd=REPOSITORY, capture_output=True, text=True, encoding="utf-8", check=False
-    )
+    try:
+        done = subprocess.run(
+            shlex.split(command), cwd=REPOSITORY, capture_output=True, text=True, encoding="utf-8", check=False
+        )
+    except OSError as missing:
+        return CommandFailed(f"`{command}` could not be run: {missing}")
     if done.returncode != 0:
         return CommandFailed(f"`{command}` failed ({done.returncode}): {done.stderr.strip()[-500:]}")
     file.write_text(done.stdout, encoding="utf-8")
@@ -76,12 +79,13 @@ def _kept(file: Path, command: str) -> str | CommandFailed:
 
 
 def _of_the_runtime(purpose: str, name: str, location: str | None, listing: str | CommandFailed) -> dict:
-    """An answering or embedding model: as the local runtime lists it; else at its cloud provider, or not known."""
+    """An answering or embedding model: as the local model runtime lists it; else at its cloud provider, or not
+    known."""
     model = {"purpose": purpose, "model": name}
     try:
         loaded = {} if isinstance(listing, CommandFailed) else loaded_models(listing)
     except ValueError:
-        listing = CommandFailed("the local runtime's list of loaded models names no NAME or no PROCESSOR")
+        listing = CommandFailed("the local model runtime's list of loaded models names no NAME or no PROCESSOR")
         loaded = {}
     # A name without a tag is the runtime's ":latest".
     listed = loaded.get(name) or loaded.get(f"{name}:latest")

@@ -543,7 +543,8 @@ def add_command(commands, evaluation: Path) -> None:
     ask.add_argument(
         "--ollama-ps",
         default=DEFAULT_OLLAMA_PS,
-        help="the command that prints the local runtime's loaded models (`ollama ps`): once the questions are asked, "
+        help="the command that prints the local model runtime's loaded models (`ollama ps`): once the questions are "
+        "asked, "
         "run.toml keeps where each model ran, on the GPU or on the processor",
     )
     ask.add_argument(

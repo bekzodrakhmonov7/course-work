@@ -25,7 +25,10 @@ pytestmark = pytest.mark.skipif(BASH is None, reason="no bash")
 
 # An invented docker and an invented uv: each notes the command it was given, and fails when the command holds the
 # words of FAILING. The uv makes the run folder that the harness's `ask` or `quotes` would make.
-NOTED = 'echo "{tool} $*" >> "{ran}"\ncase "{tool} $*" in *"${{FAILING:-no command fails}}"*) echo "it failed" >&2; exit 1 ;; esac\n'
+NOTED = (
+    'echo "{tool} $*" >> "{ran}"\n'
+    'case "{tool} $*" in *"${{FAILING:-no command fails}}"*) echo "it failed" >&2; exit 1 ;; esac\n'
+)
 RUN_FOLDER = (
     'command=$5 run= runs=\n'
     'while [ $# -gt 0 ]; do case $1 in --run) run=$2 ;; --runs) runs=$2 ;; esac; shift; done\n'
