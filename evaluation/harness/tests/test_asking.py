@@ -1031,3 +1031,106 @@ def test_a_question_that_names_a_place_and_no_chat_session_is_refused_before_any
 
     assert re.search("C01.*no chat session", capsys.readouterr().err)
     assert command.installation.asked == []
+
+
+@pytest.mark.parametrize("failure", ["broken", "timeout", (500, {"detail": "Internal Server Error"}, {}), "answering"])
+def test_a_chat_session_in_which_a_question_failed_is_asked_again_once_as_a_whole_in_a_new_chat_session(
+    command, failure
+):
+    command.installation.answer_with[WHICH_DAY] = [failure]
+
+    assert command.ask() == 0
+
+    assert command.installation.asked == [
+        ("session-1", HOW_OFTEN),
+        ("session-1", WHICH_DAY),
+        ("session-2", HOW_OFTEN),
+        ("session-2", WHICH_DAY),
+        ("session-2", WHO_DECIDES),
+        ("session-3", WHO_APPROVES),
+    ]
+    # Only the answers of the last attempt are the run's answers, each with its own question record.
+    kept = command.lines()
+    assert [(line["id"], line["session_id"]) for line in kept] == [
+        ("C01", "session-2"),
+        ("C02", "session-2"),
+        ("C03", "session-2"),
+        ("C04", "session-3"),
+    ]
+    assert [(line["outcome"], line["end"]) for line in kept] == [("answered", "answered")] * 4
+    assert [line["record_id"] for line in kept] == ["record-3", "record-4", "record-5", "record-6"]
+    # The first attempt's answers are kept apart.
+    apart = command.lines("asked_again.jsonl")
+    assert [(line["id"], line["session_id"], line["asked_again"]) for line in apart] == [
+        ("C01", "session-1", "failed"),
+        ("C02", "session-1", "failed"),
+    ]
+    assert apart[0]["answer"].startswith("Answer 1 [1].\n")
+    assert command.summary()["answers"] == 4
+
+
+def test_answer_memory_is_emptied_before_a_chat_session_is_asked_again_so_that_no_answer_of_it_is_replayed(command):
+    command.installation.answer_with[WHICH_DAY] = ["broken"]
+
+    command.ask()
+
+    assert command.installation.statements() == ["DELETE FROM answer_memory"] * 2
+    # Before the repetition, and again before the second attempt at the chat session.
+    assert command.installation.emptied_when_asked == [1, 1, 2, 2, 2, 2]
+
+
+@pytest.mark.parametrize(
+    ("failure", "cause"),
+    [
+        ("reranking", "reranking_model"),
+        ("answering", "answer_failed_or_stopped"),
+        ("broken", "asking_broke_off"),
+        ((500, {"detail": "Internal Server Error"}, {}), "asking_broke_off"),
+    ],
+)
+def test_a_chat_session_that_fails_again_keeps_the_failed_answer_with_its_cause_and_leaves_out_the_questions_after_it(
+    command, failure, cause
+):
+    command.installation.answer_with[WHICH_DAY] = [failure, failure]
+
+    assert command.ask() == 0
+
+    # The question after the failed one is never asked; the run goes on with the next chat session.
+    assert command.installation.asked == [
+        ("session-1", HOW_OFTEN),
+        ("session-1", WHICH_DAY),
+        ("session-2", HOW_OFTEN),
+        ("session-2", WHICH_DAY),
+        ("session-3", WHO_APPROVES),
+    ]
+    answered, failed, left_out, alone = command.lines()
+    assert (answered["id"], answered["session_id"], answered["outcome"]) == ("C01", "session-2", "answered")
+    assert (failed["id"], failed["session_id"], failed["failure"]) == ("C02", "session-2", {"cause": cause})
+    assert (left_out["id"], left_out["outcome"]) == ("C03", "left_out")
+    assert (left_out["session"], left_out["place"], left_out["repetition"]) == ("releases", 3, 1)
+    assert left_out["left_out"] == {"session": "releases", "failed": "C02"}
+    assert (left_out["accepted"], left_out["record_id"], left_out["record_missing"]) == (False, None, False)
+    assert (alone["id"], alone["outcome"]) == ("C04", "answered")
+    assert "failure" not in answered and "failure" not in alone
+    # The run's own summary lists what was left out, and counts it as no answer.
+    kept = command.summary()
+    assert kept["left_out"] == [{"id": "C03", "repetition": 1, "session": "releases", "failed": "C02"}]
+    assert kept["answers"] == 3
+    assert sum(kept["outcomes"][outcome] for outcome in ("answered", "refused", "error")) == 3
+    # Both attempts' answers are there: the first apart, the second the run's.
+    assert [(line["id"], line["session_id"]) for line in command.lines("asked_again.jsonl")] == [
+        ("C01", "session-1"),
+        ("C02", "session-1"),
+    ]
+
+
+def test_a_failure_for_the_reranking_model_is_told_by_the_note_the_wiki_ends_such_an_answer_with(command):
+    from course_work.services.rag import answering
+
+    command.installation.answer_with[WHO_APPROVES] = ["reranking"]
+
+    command.ask()
+
+    failed = command.lines()[-1]
+    assert failed["error_event"] == answering.RERANKING_MODEL_UNAVAILABLE
+    assert (failed["outcome"], failed["end"], failed["failure"]) == ("answered", "failed", {"cause": "reranking_model"})

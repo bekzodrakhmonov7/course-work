@@ -62,6 +62,15 @@ RERANKING_MODEL_UNAVAILABLE = (
     "The wiki cannot judge now which parts of the documentation fit your question. Please try again later, or tell a "
     "system administrator if this goes on."
 )
+# Why a question got no answer, as its line says under "failure": asking broke off (no reply, an error status, a
+# stream that ended before its end), or the wiki ended the answer itself, its question record failed or stopped, apart
+# when it did so because the reranking model did not answer. A refusal is a result, not a failure.
+ASKING_BROKE_OFF = "asking_broke_off"
+ANSWER_FAILED_OR_STOPPED = "answer_failed_or_stopped"
+RERANKING_MODEL_FAILED = "reranking_model"
+# The file of a run folder that holds the answers of an attempt at a chat session that was asked again, each saying
+# why under "asked_again": they are kept apart from the run's answers and never rated.
+ASKED_AGAIN = "asked_again.jsonl"
 
 # The account a table's questions are asked by where its entries name none, as the file's header says:
 # questions.toml, "a new chat session per question, account "newcomer"".
@@ -300,10 +309,7 @@ class Asking:
                     empty_answer_memory(self.psql)
                     self._log(f"emptied answer memory before repetition {repetition}")
                 for session in left:
-                    for line in self.ask(session, repetition):
-                        with self.answers.open("a", encoding="utf-8") as answers:
-                            answers.write(json.dumps(line, ensure_ascii=False) + "\n")
-                        self._log(f"{line['id']} #{repetition}: {line['outcome']}")
+                    self.ask(session, repetition)
             self.attach_records()
         finally:
             self.write_summary()
@@ -345,13 +351,68 @@ class Asking:
             line["record_missing"] = bool(line.get("accepted")) and found is None
             # Replayed from answer memory, not answered by the answering model: never to pass as a repetition.
             line["replayed"] = bool(found and found.get("from_memory"))
+        self._rewrite(kept)
+
+    def _rewrite(self, lines: list[dict]) -> None:
+        """answers.jsonl written whole, in one step."""
         written = self.answers.with_suffix(".jsonl.new")
-        written.write_text("".join(json.dumps(line, ensure_ascii=False) + "\n" for line in kept), encoding="utf-8")
+        written.write_text("".join(json.dumps(line, ensure_ascii=False) + "\n" for line in lines), encoding="utf-8")
         written.replace(self.answers)
 
-    def ask(self, session: list[Question], repetition: int) -> Iterator[dict]:
+    def _keep(self, line: dict, file: Path | None = None) -> None:
+        """One more line of answers.jsonl, or of `file`."""
+        with (file or self.answers).open("a", encoding="utf-8") as answers:
+            answers.write(json.dumps(line, ensure_ascii=False) + "\n")
+
+    def ask(self, session: list[Question], repetition: int) -> None:
+        """One chat session of the file, its questions in the order of their places, every answer kept as soon as it is
+        whole. A chat session of several questions in which a question failed is asked again once, as a whole, in a new
+        chat session of the wiki: only the answers of the last attempt stay the run's answers. If a question fails
+        again, its answer is kept as failed and the questions after it are kept as left out. A chat session of one
+        question is asked once, whatever its end."""
+        attempt = self._attempt(session, repetition)
+        if len(session) == 1 or "failure" not in attempt[-1]:
+            return
+        name = session[0].session
+        failed = attempt[-1]
+        self._log(f"chat session {name} #{repetition}: {failed['id']} failed, asked again as a whole")
+        self._set_apart(session, repetition, "failed")
+        if self.psql:
+            # The first attempt's answers are remembered: asked again as they stand, they would be replayed.
+            empty_answer_memory(self.psql)
+            self._log(f"emptied answer memory before chat session {name} #{repetition} is asked again")
+        attempt = self._attempt(session, repetition)
+        failed = attempt[-1]
+        if "failure" not in failed:
+            return
+        for question in session[len(attempt) :]:
+            asked = {key: value for key, value in self._line(question, repetition).items() if key != "asked_at"}
+            self._keep({**asked, "outcome": "left_out", "left_out": {"session": name, "failed": failed["id"]}})
+            self._log(f"{question.id} #{repetition}: left out, as {failed['id']} of its chat session failed again")
+
+    def _attempt(self, session: list[Question], repetition: int) -> list[dict]:
+        """The lines of one attempt at a chat session, each kept as soon as it is whole."""
+        lines = []
+        for line in self._asked(session, repetition):
+            self._keep(line)
+            self._log(f"{line['id']} #{repetition}: {line['outcome']}")
+            lines.append(line)
+        return lines
+
+    def _set_apart(self, session: list[Question], repetition: int, why: str) -> None:
+        """The answers kept of an attempt at a chat session that is asked again, moved from the run's answers into
+        `ASKED_AGAIN`, each saying `why` it was asked again."""
+        ids = {question.id for question in session}
+        kept = self.kept()
+        for line in kept:
+            if line["repetition"] == repetition and line["id"] in ids:
+                self._keep({**line, "asked_again": why}, self.run_folder / ASKED_AGAIN)
+        self._rewrite([line for line in kept if not (line["repetition"] == repetition and line["id"] in ids)])
+
+    def _asked(self, session: list[Question], repetition: int) -> Iterator[dict]:
         """The questions of one chat session, in the order given, in one new chat session of the wiki, as a member
-        asks them: each once the answer before it has ended; the line of each as soon as it is whole."""
+        asks them: each once the answer before it has ended; the line of each as soon as it is whole. It ends at a
+        question that failed, as those after it lean on its exchange."""
         chat = None
         for question in session:
             line = self._line(question, repetition)
@@ -361,9 +422,12 @@ class Asking:
                     made = partial(person.stream, "POST", "/chat/sessions", json={"hub_id": self.hub_ids[question.hub]})
                     chat = self._post(made, line, "new chat session")["id"]
                 line["session_id"] = chat
-                yield self._answer(person, chat, question, line)
+                line = self._answer(person, chat, question, line)
             except _Ended as ended:
-                yield ended.line
+                line = ended.line
+            yield line
+            if "failure" in line:
+                return
 
     @staticmethod
     def _line(question: Question, repetition: int) -> dict:
@@ -405,6 +469,9 @@ class Asking:
             grounded=(done or {}).get("grounded"),
             label=(done or error or {}).get("model"),
         )
+        if error is not None:
+            reranking = error.get("content") == RERANKING_MODEL_UNAVAILABLE
+            line["failure"] = {"cause": RERANKING_MODEL_FAILED if reranking else ANSWER_FAILED_OR_STOPPED}
         if done is None and error is None:
             raise _Ended(_error(line, "question", "broken stream: it ended before its end"))
         return {**line, "outcome": "answered"}
@@ -448,8 +515,11 @@ class Asking:
 
     def write_summary(self) -> None:
         """summary.json: the answers kept by their outcome, the ends of their question records, the errors and the
-        missing records listed, and how often a limit was waited out."""
-        kept = self.kept()
+        missing records listed, how often a limit was waited out, and the questions left out as a question before
+        them in their chat session failed twice."""
+        asked_or_left_out = self.kept()
+        left_out = [line for line in asked_or_left_out if line["outcome"] == "left_out"]
+        kept = [line for line in asked_or_left_out if line["outcome"] != "left_out"]
         log = self.run_folder / "ask.log"
         waits = log.read_text(encoding="utf-8").count(LIMIT_WAIT) if log.exists() else 0
         outcomes = Counter(line["outcome"] for line in kept)
@@ -499,6 +569,10 @@ class Asking:
             "record_missing": missing,
             # Answers whose records say they were replayed from answer memory.
             "replayed": replayed,
+            # Questions never asked: the question named, of the same chat session, got no answer in either attempt.
+            "left_out": [
+                {"id": line["id"], "repetition": line["repetition"], **line["left_out"]} for line in left_out
+            ],
         }
         (self.run_folder / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
 
@@ -554,7 +628,12 @@ class _Ended(Exception):
 def _error(line: dict, at: str, text: str, status: int | None = None) -> dict:
     """The line of a question that failed: kept as an error, with the status and the text of the response if one
     came; never asked again by the harness."""
-    return {**line, "outcome": "error", "error": {"at": at, "status": status, "text": text}}
+    return {
+        **line,
+        "outcome": "error",
+        "error": {"at": at, "status": status, "text": text},
+        "failure": {"cause": ASKING_BROKE_OFF},
+    }
 
 
 def _refused(line: dict, at: str, status: int, body: str) -> dict:
