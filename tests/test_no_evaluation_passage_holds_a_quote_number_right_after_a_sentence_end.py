@@ -40,7 +40,13 @@ def test_no_passage_of_the_evaluations_pages_and_attachments_holds_a_number_in_b
         for name, texts in passages.items()
         if (found := [m[0] for text in texts for m in RIGHT_AFTER_A_MARK.finditer(text)])
     }
-    assert right_after_a_mark == {}
+    assert right_after_a_mark == {}, (
+        "A number in square brackets stands right after a mark in these pages or attachments. Each is a place to look "
+        "at, not yet a sentence cut otherwise: the cut keeps the number with the sentence before it only where that "
+        "sentence's end stands right before the bracket, and after a bracket, a quotation mark, a hyphen or another "
+        "number in square brackets with no sentence's end before it, nothing changes. Cut the passage into sentences "
+        "with and without the number in brackets and compare; where a sentence changed, so may an expected quote."
+    )
     # The 88 versions of pages and the 22 attachments were read, and the number in square brackets an instruction of
     # the injection layer holds, inside its sentence and after a space, was seen.
     assert len(passages) >= 88 + 22 and all(passages.values())

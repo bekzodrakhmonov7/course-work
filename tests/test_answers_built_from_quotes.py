@@ -99,10 +99,9 @@ async def test_an_answer_whose_quote_numbers_stand_right_after_each_full_stop_sh
 ):
     token, _, _, session_id = await handbook_with_page(client)
     ranked(client, "Parking is free for staff.", "The office opens at nine.")
+    as_it_arrives = ["Parking is free.[", "1] The office", " opens at nine.[2", "]"]
 
-    events, _ = await ask_writing_keeping_the_model(
-        client, token, session_id, "Parking and hours?", ["Parking is free.[", "1] The office", " opens at nine.[2", "]"]
-    )
+    events, _ = await ask_writing_keeping_the_model(client, token, session_id, "Parking and hours?", as_it_arrives)
 
     assert shown(events)[:-1] == [
         ("sentence", "Parking is free.", [1], [(1, "Parking is free for staff.")]),
