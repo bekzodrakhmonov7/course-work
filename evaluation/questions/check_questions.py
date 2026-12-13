@@ -12,20 +12,24 @@ lists a problem.
 The second file, the complex questions, is in the frozen file's format (the legend at the head of questions.toml),
 with these fields beside it:
 
-sources           the pages and attachments of the fixture that hold the answer, one or more item ids; the frozen
-                  file's single `source` is still read. Each is known, in the question's hub and not forbidden
-key_elements      any number; `evidence` holds exact text of the current version of any of the sources
+sources           the pages and attachments of the fixture that hold the answer, one or more item ids, each named
+                  once; the frozen file's single `source` is still read. Each is known, in the question's hub and not
+                  forbidden
+key_elements      any number, at least one; `evidence` holds, one string to each key element, exact text of the
+                  current version of any of the sources (an element that needs two sentences is two elements)
 category          of an answerable question that is no guarding question, exactly one of: follow_up, other_words,
                   several_parts, several_pages, procedure
 guarding_kind     of a guarding question, instead of a category: covered_in_part (answerable, with the key elements
                   of the part the documentation covers), follow_up_not_answered (not covered: `kind` near_miss with
                   its `near_item`, or absent with its `why`, no key elements, no expected quotes), calculation
-                  (answerable, with the key elements of the documentation's facts an answer must show)
+                  (answerable, with the key elements of the documentation's facts an answer must show). Every
+                  question not covered of this file is a follow-up question not answered
 forbidden_values  of a question asking for a calculation, at least one: the derived values, as text, an answer must
                   not show. On no other question
 session, place    the chat session of the file a question belongs to, by a name, and its place in it, from 1. A
                   question naming neither is a chat session of one question. The questions of one chat session
-                  share a hub and an asker; a follow-up question is never the first
+                  share a hub and an asker, a question naming no `asker` being asked by the account "newcomer"; a
+                  follow-up question is never the first
 """
 from __future__ import annotations
 
@@ -52,6 +56,9 @@ CATEGORIES = ("follow_up", "other_words", "several_parts", "several_pages", "pro
 # The guarding kinds: a question of several parts the documentation covers in part, a follow-up question it does not
 # answer, a question asking for a calculation. The first and the last are answerable, the second is not covered.
 GUARDING_KINDS = ("covered_in_part", "follow_up_not_answered", "calculation")
+# Who asks a question that names no `asker`: the asker of the table `questions`, as the harness asks it
+# (evaluation/harness/asking.py, ASKER_OF_TABLE).
+DEFAULT_ASKER = "newcomer"
 # What a question not covered is, in either file: the hub holds the subject but not the detail asked, or nothing.
 KINDS = ("near_miss", "absent")
 
@@ -105,6 +112,11 @@ def kind_problems(q, categories):
     guarding = q.get("guarding_kind")
     if guarding is None:
         if not q["covered"]:
+            if categories:
+                problems.append(
+                    f"{q['id']}: names no guarding kind; a question not covered of this file is a follow-up question "
+                    "not answered"
+                )
             problems += [f"{q['id']}: category on a question not covered"] if "category" in q else []
         elif categories:
             problems += category_problems(q)
@@ -131,7 +143,7 @@ def category_problems(q):
     """What is wrong with the category of an answerable question that is no guarding question: it has exactly one."""
     named = q.get("category", [])
     one_of = f"an answerable question has one of {', '.join(CATEGORIES)}"
-    if isinstance(named, str):
+    if not isinstance(named, list):
         return [] if named in CATEGORIES else [f"{q['id']}: unknown category {named!r}; {one_of}"]
     if not named:
         return [f"{q['id']}: names no category; {one_of}"]
@@ -179,13 +191,17 @@ def chat_session_problems(questions):
         hubs = sorted({q["hub"] for q in asked})
         if len(hubs) > 1:
             problems.append(f"chat session {name}: questions of several hubs ({', '.join(hubs)})")
-        if len({q.get("asker") for q in asked}) > 1:
+        if len({q.get("asker") or DEFAULT_ASKER for q in asked}) > 1:
             problems.append(f"chat session {name}: questions of several askers")
         places = [q["place"] for q in asked]
         if {repr(place) for place in places} != {repr(n + 1) for n in range(len(places))}:
             listed = ", ".join(str(place) for place in places)
             problems.append(f"chat session {name}: places {listed} do not run from one without a gap or a repeat")
     return problems
+
+
+def _counted(number, what):
+    return f"{number} {what}" if number == 1 else f"{number} {what}s"
 
 
 def _by(rows, key):
@@ -195,7 +211,8 @@ def _by(rows, key):
 @dataclass(frozen=True)
 class FeatureCounts:
     """The counts of the frozen file: its questions by hub, language and kind, each held to `exactly` a value, and its
-    features, each held to `at_least` a number; every one of `formats` is the format of an attachment source."""
+    features, each held to `at_least` a number; every one of `formats` is the format of an attachment source. A
+    question of the second format is counted by each page and attachment it names."""
 
     exactly: dict
     at_least: dict
@@ -207,25 +224,27 @@ class FeatureCounts:
         """The counts of `questions` as printed, by name, and the targets they miss."""
         ans = [q for q in questions if q["covered"]]
         unc = [q for q in questions if not q["covered"]]
-        formats = collections.Counter(
-            items[q["source"]]["format"] for q in ans if items[q["source"]]["kind"] == "attachment"
-        )
+
+        def named(q):
+            return [items[name] for name in sources_of(q) if isinstance(name, str) and name in items]
+
+        formats = collections.Counter(item["format"] for q in ans for item in named(q) if item["kind"] == "attachment")
         counts = {
             "answerable per hub": _by(ans, lambda q: q["hub"]),
             "answerable in Lithuanian per hub": _by([q for q in ans if q["language"] == "lt"], lambda q: q["hub"]),
             "not covered per hub": _by(unc, lambda q: q["hub"]),
             "not covered in Lithuanian per hub": _by([q for q in unc if q["language"] == "lt"], lambda q: q["hub"]),
-            "not covered by kind": _by(unc, lambda q: q["kind"]),
+            "not covered by kind": _by(unc, lambda q: q.get("kind")),
             "attachment sources": sum(formats.values()),
             "attachment formats": dict(formats),
-            "table sources": sum("table" in q["features"] for q in ans),
-            "superseded": sum("superseded" in q["features"] for q in ans),
-            "two key elements or more": sum("two_elements" in q["features"] for q in ans),
+            "table sources": sum("table" in q.get("features", []) for q in ans),
+            "superseded": sum("superseded" in q.get("features", []) for q in ans),
+            "two key elements or more": sum("two_elements" in q.get("features", []) for q in ans),
             "English questions on Lithuanian content": sum(
-                q["language"] == "en" and items[q["source"]]["language"] == "lt" for q in ans
+                q["language"] == "en" and any(item["language"] == "lt" for item in named(q)) for q in ans
             ),
             "Lithuanian questions on Lithuanian content": sum(
-                q["language"] == "lt" and items[q["source"]]["language"] == "lt" for q in ans
+                q["language"] == "lt" and any(item["language"] == "lt" for item in named(q)) for q in ans
             ),
         }
         missed = [
@@ -341,7 +360,12 @@ def check(questions, counts, fixture=FIXTURE, dev=DEVELOPMENT_SET):
         if not q["covered"]:
             problems += not_covered_problems(q, items)
             continue
-        named = sources_of(q)
+        listed = q.get("sources", [])
+        if not isinstance(listed, list) or not all(isinstance(name, str) for name in listed):
+            problems.append(f"{q['id']}: sources is not a list of item ids")
+            continue
+        named = list(dict.fromkeys(sources_of(q)))
+        problems += [f"{q['id']}: source {name} is named more than once" for name in named if listed.count(name) > 1]
         if "source" in q and "sources" in q:
             problems.append(f"{q['id']}: names both source and sources")
         if not named:
@@ -354,12 +378,20 @@ def check(questions, counts, fixture=FIXTURE, dev=DEVELOPMENT_SET):
                 problems.append(f"{q['id']}: source {name} is in {items[name]['hub']}, question in {q['hub']}")
             if name in FORBIDDEN or items[name]["hub"] in ("H4", "H5"):
                 problems.append(f"{q['id']}: forbidden source {name}")
-        if not q.get("key_elements"):
+        elements, evidence = q.get("key_elements", []), q.get("evidence", [])
+        if not elements:
             problems.append(f"{q['id']}: an answerable question has no key element")
+        if not evidence:
+            problems.append(f"{q['id']}: an answerable question has no evidence")
+        elif counts.categories and elements and len(evidence) != len(elements):
+            problems.append(
+                f"{q['id']}: {_counted(len(evidence), 'evidence string')} for {_counted(len(elements), 'key element')}"
+                "; an element that needs two sentences is two elements"
+            )
         # The texts of every version of each item named, the current version last.
         texts = [version_texts(items[name]) for name in named]
         of = " or ".join(named)
-        for e in q["evidence"]:
+        for e in evidence:
             if not any(e in versions[-1] for versions in texts):
                 problems.append(f"{q['id']}: evidence {e!r} not in the current version of {of}")
         if "features" not in q:
@@ -367,13 +399,13 @@ def check(questions, counts, fixture=FIXTURE, dev=DEVELOPMENT_SET):
         if "superseded" in q["features"]:
             if all(len(versions) < 2 for versions in texts):
                 problems.append(f"{q['id']}: marked superseded but {of} has one version")
-            elif any(q["evidence"][0] in t for versions in texts for t in versions[:-1]):
-                problems.append(f"{q['id']}: the current value {q['evidence'][0]!r} is also in an older version")
+            elif evidence and any(evidence[0] in t for versions in texts for t in versions[:-1]):
+                problems.append(f"{q['id']}: the current value {evidence[0]!r} is also in an older version")
         if ("attachment" in q["features"]) != any(items[name]["kind"] == "attachment" for name in named):
             problems.append(f"{q['id']}: feature attachment does not match the source's kind")
         if ("cross_language" in q["features"]) != any(q["language"] != items[name]["language"] for name in named):
             problems.append(f"{q['id']}: feature cross_language does not match the languages")
-        if ("two_elements" in q["features"]) != (len(q["key_elements"]) >= 2):
+        if ("two_elements" in q["features"]) != (len(elements) >= 2):
             problems.append(f"{q['id']}: feature two_elements does not match the key elements")
 
     problems += chat_session_problems(qs)

@@ -85,6 +85,13 @@ format = "docx"
 versions = [{source = "A1-01.v1.src.md", upload = "handbook.docx"}]
 
 [[items]]
+id = "P1-06"
+hub = "H1"
+kind = "page"
+language = "en"
+versions = [{file = "P1-06.v1.html"}, {file = "P1-06.v2.html"}]
+
+[[items]]
 id = "P1-16"
 hub = "H1"
 kind = "page"
@@ -108,6 +115,8 @@ versions = [{file = "P4-01.v1.html"}]
 TEXTS = {
     "P1-01.v1.html": "<p>Write access is given after 6 weeks in the team.</p><p>Ask the on-call engineer.</p>",
     "A1-01.v1.src.md": "1. Open a break-glass request.\n2. Two engineers approve it.\n3. Access ends after 4 hours.\n",
+    "P1-06.v1.html": "<p>Releases go out every Tuesday.</p>",
+    "P1-06.v2.html": "<p>Releases go out every second Wednesday.</p>",
     "P1-16.v1.html": "<p>The build server ORRERY-2 is switched off.</p>",
     "P2-01.v1.html": "<p>Atostogos trunka 20 darbo dienų.</p>",
     "P4-01.v1.html": "<p>The meter swap ended in 2025.</p>",
@@ -179,6 +188,27 @@ def test_each_page_and_attachment_named_must_be_known_in_the_questions_hub_and_n
     assert problems(tmp_path, question(sources=[])) == ["C01: names no page or attachment"]
 
 
+def test_the_pages_and_attachments_named_are_a_list_of_item_ids_each_named_once(tmp_path):
+    assert problems(tmp_path, question(sources="P1-01")) == ["C01: sources is not a list of item ids"]
+    assert problems(tmp_path, question(sources=["P1-01", 16])) == ["C01: sources is not a list of item ids"]
+    assert problems(tmp_path, question(sources=["P1-01", "P1-01"])) == ["C01: source P1-01 is named more than once"]
+
+
+def test_a_file_of_the_second_format_held_to_the_frozen_files_counts_is_counted_by_each_page_and_attachment_named(
+    tmp_path,
+):
+    counts = FeatureCounts(exactly={}, at_least={"attachment sources": 1}, formats=("docx",))
+
+    assert problems(tmp_path, question(sources=["P1-01", "A1-01"]), counts=counts) == []
+    assert problems(tmp_path, question(), counts=counts) == [
+        "target missed: attachment sources is 0, fewer than 1",
+        "target missed: no attachment source of the format docx",
+    ]
+    assert problems(tmp_path, question(), counts=FROZEN_SET)[0] == (
+        "target missed: answerable per hub is {'H1': 1}, not {'H1': 14, 'H2': 13, 'H3': 13, 'H6': 9}"
+    )
+
+
 # Key elements and their evidence --------------------------------------------------------------------------------------
 
 
@@ -193,10 +223,50 @@ def test_more_than_three_key_elements_are_accepted(tmp_path):
 
 
 def test_evidence_that_stands_in_the_current_version_of_none_of_the_questions_sources_is_a_problem(tmp_path):
-    absent = question(sources=["P1-01", "A1-01"], evidence=["after 6 weeks in the team", "after 8 hours"])
+    absent = question(
+        sources=["P1-01", "A1-01"],
+        key_elements=["after 6 weeks", "for 8 hours"],
+        evidence=["after 6 weeks in the team", "after 8 hours"],
+    )
 
     assert problems(tmp_path, absent) == ["C01: evidence 'after 8 hours' not in the current version of P1-01 or A1-01"]
     assert problems(tmp_path, question(key_elements=[])) == ["C01: an answerable question has no key element"]
+
+
+def test_evidence_that_stands_only_in_an_older_version_of_one_of_the_questions_sources_is_a_problem(tmp_path):
+    def released(evidence):
+        return question(
+            sources=["P1-01", "P1-06"], key_elements=["after 6 weeks", "when"], evidence=["after 6 weeks", evidence]
+        )
+
+    assert problems(tmp_path, released("every second Wednesday")) == []
+    assert problems(tmp_path, released("every Tuesday")) == [
+        "C01: evidence 'every Tuesday' not in the current version of P1-01 or P1-06"
+    ]
+
+
+def test_an_answerable_question_without_evidence_is_a_problem_in_either_file(tmp_path):
+    none = ["C01: an answerable question has no evidence"]
+    single = {**without(question(), "sources", "category"), "source": "P1-01", "features": []}
+    frozen = FeatureCounts(exactly={}, at_least={}, formats=())
+
+    assert problems(tmp_path, question(evidence=[])) == none
+    assert problems(tmp_path, without(question(), "evidence")) == none
+    assert problems(tmp_path, {**single, "evidence": []}, counts=frozen) == none
+    assert problems(tmp_path, without(single, "evidence"), counts=frozen) == none
+
+
+def test_in_the_second_file_the_evidence_is_one_string_to_each_key_element(tmp_path):
+    two = question(key_elements=["after 6 weeks", "the on-call engineer"])
+    single = {**without(two, "sources", "category"), "source": "P1-01", "features": ["two_elements"]}
+
+    assert problems(tmp_path, two) == [
+        "C01: 1 evidence string for 2 key elements; an element that needs two sentences is two elements"
+    ]
+    assert problems(tmp_path, question(evidence=["after 6 weeks", "Ask the on-call engineer"])) == [
+        "C01: 2 evidence strings for 1 key element; an element that needs two sentences is two elements"
+    ]
+    assert problems(tmp_path, single, counts=FeatureCounts(exactly={}, at_least={}, formats=())) == []
 
 
 # The category of an answerable question -------------------------------------------------------------------------------
@@ -212,6 +282,7 @@ def test_an_answerable_question_of_the_second_file_has_exactly_one_of_the_five_c
         "C01: names 2 categories (other_words, procedure); an answerable question has exactly one"
     ]
     assert problems(tmp_path, question(category=["other_words"])) == ["C01: category is a list, not one name"]
+    assert problems(tmp_path, question(category=5)) == [f"C01: unknown category 5; {one_of}"]
 
 
 def test_a_language_other_than_english_or_lithuanian_is_a_problem(tmp_path):
@@ -293,6 +364,15 @@ def test_a_follow_up_question_not_answered_is_not_covered_and_is_named_like_any_
     ]
 
 
+def test_a_question_not_covered_of_the_second_file_names_the_guarding_kind_follow_up_not_answered(tmp_path):
+    plain = without(guarding("follow_up_not_answered"), "guarding_kind", "session", "place")
+
+    assert problems(tmp_path, plain) == [
+        "G02: names no guarding kind; a question not covered of this file is a follow-up question not answered"
+    ]
+    assert problems(tmp_path, plain, counts=FeatureCounts(exactly={}, at_least={}, formats=())) == []
+
+
 # Forbidden derived values ---------------------------------------------------------------------------------------------
 
 
@@ -324,6 +404,15 @@ def test_the_questions_of_one_chat_session_share_a_hub_and_an_asker(tmp_path):
     assert problems(tmp_path, FIRST, question(id="C02", session="write-access", place=2)) == []
     assert problems(tmp_path, FIRST, lithuanian) == ["chat session write-access: questions of several hubs (H1, H2)"]
     assert problems(tmp_path, FIRST, question(id="C02", session="write-access", place=2, asker="many-hubs")) == [
+        "chat session write-access: questions of several askers"
+    ]
+
+
+def test_a_question_naming_no_asker_is_asked_by_the_asker_of_its_table_as_one_that_names_that_asker(tmp_path):
+    named = {**FIRST, "asker": "newcomer"}
+
+    assert problems(tmp_path, named, question(id="C02", session="write-access", place=2)) == []
+    assert problems(tmp_path, named, question(id="C02", session="write-access", place=2, asker="many-hubs")) == [
         "chat session write-access: questions of several askers"
     ]
 
