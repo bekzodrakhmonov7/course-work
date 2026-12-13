@@ -526,6 +526,34 @@ def test_a_quote_named_by_removed_sentences_of_several_reasons_gives_each_reason
     assert [e["sentence_removed_for"] for e in row["elements"]] == [["number", "checking"], ["checking"]]
 
 
+def test_a_quote_named_by_a_verified_and_by_a_removed_sentence_is_in_a_verified_sentence_and_lost_nowhere(tmp_path):
+    line = said(
+        "Q01",
+        verified("After six weeks.", quote(1, WEEKS)),
+        not_verified(quote(2, COURSE)),
+        removed=[removal("checking", 1, 2), removal("number", 1)],
+    )
+
+    row = rated(tmp_path, [line])[("Q01", 1)]
+
+    assert [(e["in_verified_sentence"], e["lost_in"], e["sentence_removed_for"]) for e in row["elements"]] == [
+        (True, None, []),
+        (False, "sentence_removed", ["checking"]),
+    ]
+
+
+def test_a_verified_sentence_of_a_stopped_answer_counts_for_no_key_element(tmp_path):
+    line = said("Q01", verified("After six weeks.", quote(1, WEEKS), quote(2, COURSE)), end="stopped")
+
+    row = rated(tmp_path, [line])[("Q01", 1)]
+
+    assert (row["outcome"], row["rating"]) == ("stopped", "incorrect")
+    assert [(e["covered_by"], e["in_verified_sentence"], e["sentence_removed_for"]) for e in row["elements"]] == [
+        (None, False, []),
+        (None, False, []),
+    ]
+
+
 def test_an_element_that_was_not_shown_names_no_reason_of_a_removed_sentence(tmp_path):
     line = said("Q01", not_verified(quote(1, WEEKS)), removed=[removal("checking", 1)])
 
@@ -579,6 +607,42 @@ def test_a_question_failed_because_the_reranking_model_did_not_answer_is_unrated
     rated_answers = decision(decisions, "answerable questions rated")
     assert (rated_answers["answers"], rated_answers["correct"], rated_answers["incorrect"]) == (1, 1, 0)
     # The command ends as failed, its decisions written all the same: the run is repeated, not counted.
+    assert status == 1
+
+
+def test_a_question_not_covered_or_guarding_failed_for_the_reranking_model_is_unrated_and_in_no_count(tmp_path):
+    reranking_failed = {"end": "failed", "found": (), "failure": {"cause": "reranking_model"}}
+    lines = [
+        said("C01", *all_five()),
+        answer("U01", **reranking_failed),
+        answer("G02", session="production", place=3, **reranking_failed),
+        answer("G03", **reranking_failed),
+    ]
+
+    status, decisions, rows = decided(tmp_path, lines, questions=QUESTIONS + COMPLEX)
+
+    assert {id: (rows[(id, 1)]["outcome"], rows[(id, 1)]["rating"]) for id in ("U01", "G02", "G03")} == {
+        "U01": ("reranking_model_failed", None),
+        "G02": ("reranking_model_failed", None),
+        "G03": ("reranking_model_failed", None),
+    }
+    # A question not covered that got no answer is no wrong answer.
+    not_covered = decision(decisions, "questions not covered ended not found")
+    assert counts(not_covered, "questions", "answers", "right", "wrong") == {
+        "questions": 0, "answers": 0, "right": 0, "wrong": 0,
+    }
+    guarding = decision(decisions, "guarding questions rated each by the rule of its guarding kind")
+    assert {kind: (of_kind["questions"], of_kind["answers"]) for kind, of_kind in guarding["kinds"].items()} == {
+        "covered_in_part": (0, 0), "follow_up_not_answered": (0, 0), "calculation": (0, 0),
+    }
+    assert counts(guarding["kinds"]["follow_up_not_answered"], "right", "wrong") == {"right": 0, "wrong": 0}
+    reranking = decision(decisions, "no question failed because the reranking model did not answer")
+    assert (reranking["passed"], reranking["repeat"]) == (False, True)
+    assert reranking["failed"] == [
+        {"id": "U01", "repetition": 1, "session": None, "place": None},
+        {"id": "G02", "repetition": 1, "session": "production", "place": 3},
+        {"id": "G03", "repetition": 1, "session": None, "place": None},
+    ]
     assert status == 1
 
 
@@ -784,8 +848,8 @@ def test_a_decision_is_made_for_every_repetition_and_the_suites_counts_are_over_
         "questions": 1, "answers": 3, "correct": 1, "partially_correct": 1, "incorrect": 1,
     }
     not_covered = decision(decisions, "questions not covered ended not found (every repetition)")
-    assert counts(not_covered, "questions", "answers", "right", "paths") == {
-        "questions": 1, "answers": 2, "right": 1, "paths": {"relevance_limit": 1, "no_quote_shown": 0},
+    assert counts(not_covered, "questions", "answers", "right", "wrong", "paths") == {
+        "questions": 1, "answers": 2, "right": 1, "wrong": 1, "paths": {"relevance_limit": 1, "no_quote_shown": 0},
     }
 
 
