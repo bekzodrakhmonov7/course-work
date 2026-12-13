@@ -2074,6 +2074,8 @@ export interface components {
             chat_exchanges_sent: number;
             /** Sentences Given */
             sentences_given: number;
+            /** Neighbours Each Side */
+            neighbours_each_side: number;
             /** Prompt Max Tokens */
             prompt_max_tokens: number;
             /** Question Max Chars */
