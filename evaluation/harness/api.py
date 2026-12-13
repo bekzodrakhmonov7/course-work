@@ -179,6 +179,9 @@ class Session:
     def patch(self, path: str, **kwargs):
         return self._json(self.request("PATCH", path, **kwargs))
 
+    def put(self, path: str, **kwargs):
+        return self._json(self.request("PUT", path, **kwargs))
+
     def delete(self, path: str, **kwargs):
         return self._json(self.request("DELETE", path, **kwargs))
 
