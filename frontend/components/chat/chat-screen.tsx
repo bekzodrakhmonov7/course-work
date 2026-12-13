@@ -58,6 +58,7 @@ export function ChatScreen() {
           error={chat.error}
           errorLocation={chat.errorLocation}
           onSend={chat.send}
+          hubName={hub.name}
           archived={isArchived(hub)}
           withoutEmbeddingModel={hub.without_embedding_model}
           aiNotice={aiNotice}

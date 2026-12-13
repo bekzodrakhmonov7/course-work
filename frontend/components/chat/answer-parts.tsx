@@ -35,7 +35,7 @@ function QuoteText({ text }: { text: string }) {
   const row = rowOf(text);
   if (!row) return <>{text}</>;
   return (
-    <table className="text-xs border border-line bg-white my-1">
+    <table className="my-0.5 border border-line bg-white text-xs">
       <thead>
         <tr>
           {row.map(([header], i) => (
@@ -64,7 +64,7 @@ function QuoteSource({ quote }: { quote: Quote }) {
     <>
       <Icon name={quote.source_type === "attachment" ? "attach_file" : "description"} className="text-[14px]" />
       {quote.title}
-      {quote.version != null && <span className="text-fg-subtle font-normal">· v{quote.version}</span>}
+      {quote.version != null && <span className="font-normal text-fg-subtle">· v{quote.version}</span>}
       {quote.outdated && (
         <span
           role="img"
@@ -75,7 +75,7 @@ function QuoteSource({ quote }: { quote: Quote }) {
       )}
     </>
   );
-  const className = "inline-flex items-center gap-1 text-xs font-medium";
+  const className = "inline-flex min-w-0 items-center gap-1 text-xs font-medium";
   if (quote.gone) return <span className={`${className} text-fg-subtle`}>{label}</span>;
   return (
     <Link href={pageHref(quote)} className={`${className} text-accent hover:underline`}>
@@ -97,7 +97,7 @@ function SentenceQuotes({ quotes }: { quotes: Quote[] }) {
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className="ml-1 inline-flex items-center gap-1 rounded-sm bg-success-subtle px-1.5 py-0.5 align-middle text-[11px] font-medium text-success hover:brightness-95"
+        className="ml-1.5 inline-flex items-center gap-1 rounded-sm border border-success/20 bg-success-subtle px-1.5 py-px align-middle text-[11px] font-medium leading-4 text-success transition-colors hover:border-success/40"
       >
         <Icon name="format_quote" className="text-[12px]" />
         {quotes.length === 1 ? "Quote" : "Quotes"} {quotes.map((q) => q.number).join(", ")} · {titles}
@@ -110,19 +110,21 @@ function SentenceQuotes({ quotes }: { quotes: Quote[] }) {
       {quotes.map((quote, i) => (
         <figure
           key={quote.number}
-          className="mt-1.5 mb-1 border-l-[3px] border-success/60 bg-success-subtle/60 pl-3 pr-2 py-1.5"
+          className="mt-2 rounded-r-md border-l-2 border-success/50 bg-success-subtle py-2 pl-3 pr-2"
         >
-          <blockquote className="text-fg">
+          <blockquote className="text-sm text-fg">
             <QuoteText text={quote.content} />
           </blockquote>
-          <figcaption className="mt-1 flex items-center gap-2">
-            <span className="text-[11px] font-semibold text-success">{quote.number}</span>
+          <figcaption className="mt-1.5 flex items-center gap-2">
+            <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-sm bg-white px-1 text-[11px] font-semibold text-success">
+              {quote.number}
+            </span>
             <QuoteSource quote={quote} />
             {i === quotes.length - 1 && (
               <button
                 type="button"
                 onClick={() => setOpen(false)}
-                className="ml-auto inline-flex items-center gap-0.5 rounded-sm border border-success/40 bg-white px-1.5 py-0.5 text-[11px] font-medium text-success hover:bg-success-subtle"
+                className="ml-auto inline-flex shrink-0 items-center gap-0.5 rounded-sm px-1.5 py-0.5 text-[11px] font-medium text-fg-muted transition-colors hover:bg-white hover:text-fg"
               >
                 <Icon name="expand_less" className="text-[14px]" />
                 Hide
@@ -140,7 +142,7 @@ function EarlierQuote({ number }: { number: number }) {
   return (
     <span
       title={`Quote ${number}, above`}
-      className="ml-1 inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-sm bg-success-subtle text-[11px] font-semibold text-success align-middle"
+      className="ml-1 inline-flex h-4 min-w-4 items-center justify-center rounded-sm bg-success-subtle px-1 align-middle text-[11px] font-semibold text-success"
     >
       {number}
     </span>
@@ -170,12 +172,12 @@ function CheckingPlaceholder() {
  */
 export function AnswerParts({ parts, streaming }: { parts: AnswerPart[]; streaming: boolean }) {
   return (
-    <div className="space-y-2">
+    <div className="space-y-3">
       {parts.length > 0 && (
-        <span className="inline-flex items-center gap-1 rounded-sm bg-surface-muted px-1.5 py-0.5 text-[11px] font-medium text-fg-muted">
+        <p className="flex items-center gap-1 text-[11px] font-medium text-fg-muted">
           <Icon name="auto_awesome" className="text-[12px]" />
           {ANSWER_BADGE}
-        </span>
+        </p>
       )}
       {parts.map((part, i) => {
         if (part.kind === "unchecked") {

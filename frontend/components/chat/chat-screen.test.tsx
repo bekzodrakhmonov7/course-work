@@ -1,3 +1,4 @@
+import "@/test/dialog-polyfills";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import type { ChatMessagePublic, ChatSessionPublic, ChatSource, ModelPolicy } from "@/lib/api";
@@ -189,9 +190,12 @@ const SHORT_LINE =
 const isShortLine = (_: string, element: Element | null) =>
   element?.tagName === "P" && element.textContent === SHORT_LINE;
 
+/** The question box as it is now, taking questions or not. */
+const theBox = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Question" });
+
 /** The question box once it takes questions: the AI notice is read and acknowledged. */
 async function questionBox(): Promise<HTMLTextAreaElement> {
-  const box = (await screen.findByPlaceholderText("Ask anything...")) as HTMLTextAreaElement;
+  const box = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: "Question" });
   await waitFor(() => expect(box.disabled).toBe(false));
   return box;
 }
@@ -223,6 +227,13 @@ describe("ChatScreen", () => {
     expect(await screen.findByText("A hub is a space.")).toBeTruthy();
     expect(screen.getByPlaceholderText("Ask anything...")).toBeTruthy();
     expect(screen.queryByText(/this hub is archived/i)).toBeNull();
+  });
+
+  it("invites, where no chat session is open, a question about the hub by its name", async () => {
+    renderChat({ archived: false, open: false });
+
+    expect(await screen.findByRole("heading", { name: "Ask about Docs" })).toBeTruthy();
+    expect((await questionBox()).placeholder).toBe("Ask anything...");
   });
 
   it('shows a question that ends "not found" as an answer of one sentence without sources', async () => {
@@ -771,7 +782,7 @@ describe("ChatScreen", () => {
     expect(await screen.findByText("About hubs")).toBeTruthy();
     expect(screen.getByText("This hub is archived. No new question can be asked in it.")).toBeTruthy();
     expect(screen.getByText("Your earlier chats in this hub are still here to read.")).toBeTruthy();
-    expect(screen.queryByText("How can I help you today?")).toBeNull();
+    expect(screen.queryByText("Ask about Docs")).toBeNull();
     expect(screen.queryByRole("textbox")).toBeNull();
   });
 
@@ -784,7 +795,7 @@ describe("ChatScreen", () => {
       else expect(await screen.findByText("Your earlier chats in this hub are still here to read.")).toBeTruthy();
       expect(screen.getByText(WITHOUT_EMBEDDING_MODEL_NOTE)).toBeTruthy();
       expect(screen.queryByRole("textbox")).toBeNull();
-      expect(screen.queryByText("How can I help you today?")).toBeNull();
+      expect(screen.queryByText("Ask about Docs")).toBeNull();
     }
   );
 
@@ -797,7 +808,7 @@ describe("ChatScreen", () => {
       serveWithoutEmbeddingModel(api, false);
       act(() => vi.advanceTimersByTime(HUB_CHECK_MS));
 
-      expect(await screen.findByPlaceholderText("Ask anything...")).toBeTruthy();
+      expect(await screen.findByRole("textbox", { name: "Question" })).toBeTruthy();
       expect(screen.queryByText(WITHOUT_EMBEDDING_MODEL_NOTE)).toBeNull();
     } finally {
       vi.useRealTimers();
@@ -842,7 +853,7 @@ describe("ChatScreen", () => {
       await ask("How do I join a hub?");
 
       expect(await screen.findByText("Too many requests from your network. Try again at 14:05.")).toBeTruthy();
-      expect((screen.getByPlaceholderText("Ask anything...") as HTMLTextAreaElement).value).toBe("How do I join a hub?");
+      expect(theBox().value).toBe("How do I join a hub?");
     });
 
     it("by questions per minute says how many were asked and when to ask again, in the person's own time", async () => {
@@ -854,7 +865,7 @@ describe("ChatScreen", () => {
       expect(
         await screen.findByText("You have asked 20 questions in the last minute. You can ask again at 14:05.")
       ).toBeTruthy();
-      expect((screen.getByPlaceholderText("Ask anything...") as HTMLTextAreaElement).value).toBe("How do I join a hub?");
+      expect(theBox().value).toBe("How do I join a hub?");
     });
 
     it.each([
@@ -867,7 +878,7 @@ describe("ChatScreen", () => {
       await ask("How do I join a hub?");
 
       expect(await screen.findByText(sentence)).toBeTruthy();
-      expect((screen.getByPlaceholderText("Ask anything...") as HTMLTextAreaElement).value).toBe("How do I join a hub?");
+      expect(theBox().value).toBe("How do I join a hub?");
     });
   });
 
@@ -952,19 +963,22 @@ describe("ChatScreen", () => {
         "Records are used to improve the documentation and the assistant, never to judge you.",
         "Do not put anything personal in a question.",
       ]);
-      expect((screen.getByPlaceholderText("Ask anything...") as HTMLTextAreaElement).disabled).toBe(true);
+      expect(theBox().disabled).toBe(true);
+      expect(theBox().placeholder).toBe("Read the notice above to start asking");
       // The chat session stays readable.
       expect(screen.getByText("A hub is a space.")).toBeTruthy();
     });
 
-    it('enables the question box once "I understand" is pressed, and the question is answered', async () => {
+    it('enables and focuses the question box once "I understand" is pressed, and the question is answered', async () => {
       const { api } = renderChat({ archived: false, open: true, acknowledged: false });
       api.state.chatReplies = quotedAnswer([["Hubs are teams.", [1], [fakeQuote(1, "A hub is a team.")]]]);
 
       fireEvent.click(await screen.findByRole("button", { name: "I understand" }));
 
       await waitFor(() => expect(screen.queryByRole("region", { name: "Before you ask" })).toBeNull());
-      expect((screen.getByPlaceholderText("Ask anything...") as HTMLTextAreaElement).disabled).toBe(false);
+      expect(theBox().disabled).toBe(false);
+      // The card went with the focus on its button: the focus is where the next question is typed.
+      expect(document.activeElement).toBe(theBox());
       await ask("What is a team?");
       expect(await screen.findByText("Hubs are teams.")).toBeTruthy();
     });
@@ -981,7 +995,7 @@ describe("ChatScreen", () => {
 
       const notice = await screen.findByRole("region", { name: "Before you ask" });
       expect(within(notice).getByText(/kept as a record for 30 days/)).toBeTruthy();
-      expect((screen.getByPlaceholderText("Ask anything...") as HTMLTextAreaElement).disabled).toBe(true);
+      expect(theBox().disabled).toBe(true);
 
       api.allow("chat.sendMessage");
       api.state.chatReplies = quotedAnswer([["Hubs are teams.", [1], [fakeQuote(1, "A hub is a team.")]]]);
@@ -1004,7 +1018,7 @@ describe("ChatScreen", () => {
       fireEvent.click(within(shown).getByRole("button", { name: "I understand" }));
 
       expect(await screen.findByText(/kept as a record for 30 days/)).toBeTruthy();
-      expect((screen.getByPlaceholderText("Ask anything...") as HTMLTextAreaElement).disabled).toBe(true);
+      expect(theBox().disabled).toBe(true);
       api.allow("aiNotice.acknowledge");
       fireEvent.click(screen.getByRole("button", { name: "I understand" }));
       await waitFor(() => expect(screen.queryByRole("region", { name: "Before you ask" })).toBeNull());
@@ -1040,7 +1054,7 @@ describe("ChatScreen", () => {
         acknowledged: false,
         noticeReadAfter: new Promise((resolve) => (finishReading = resolve)),
       });
-      await screen.findByPlaceholderText("Ask anything...");
+      await screen.findByRole("textbox", { name: "Question" });
 
       expect(screen.queryByText(/AI answers may be wrong/)).toBeNull();
 
@@ -1049,21 +1063,22 @@ describe("ChatScreen", () => {
       expect(screen.queryByText(/AI answers may be wrong/)).toBeNull();
     });
 
-    it('reopens the full notice read only from "Details", and closing it leaves the question box as it was', async () => {
+    it('reopens the full notice read only from "Details" in a dialog, and closing it leaves the question box as it was', async () => {
       renderChat({ archived: false, open: true, keptDays: 30 });
       const box = await questionBox();
       fireEvent.change(box, { target: { value: "What is a team?" } });
 
       fireEvent.click(await screen.findByRole("button", { name: "Details" }));
 
-      const notice = await screen.findByRole("region", { name: "Before you ask" });
+      const notice = await screen.findByRole("dialog", { name: "Before you ask" });
+      expect(within(notice).getAllByRole("listitem")).toHaveLength(5);
       expect(within(notice).getByText(/kept as a record for 30 days/)).toBeTruthy();
       expect(within(notice).queryByRole("button", { name: "I understand" })).toBeNull();
       expect(box.disabled).toBe(false);
 
       fireEvent.click(within(notice).getByRole("button", { name: "Close" }));
 
-      expect(screen.queryByRole("region", { name: "Before you ask" })).toBeNull();
+      expect(screen.queryByRole("dialog", { name: "Before you ask" })).toBeNull();
       expect(box.disabled).toBe(false);
       expect(box.value).toBe("What is a team?");
       expect(screen.getByText(isShortLine)).toBeTruthy();
@@ -1074,14 +1089,14 @@ describe("ChatScreen", () => {
 
       const alert = await screen.findByText("Could not load the AI notice, so no question can be asked yet.");
       expect(alert.closest("[role=alert]")).toBeTruthy();
-      expect((screen.getByPlaceholderText("Ask anything...") as HTMLTextAreaElement).disabled).toBe(true);
+      expect(theBox().disabled).toBe(true);
       expect(screen.queryByText(/AI answers may be wrong/)).toBeNull();
 
       fireEvent.click(screen.getByRole("button", { name: "Try again" }));
 
       expect(await screen.findByRole("region", { name: "Before you ask" })).toBeTruthy();
       expect(screen.queryByText(/Could not load the AI notice/)).toBeNull();
-      expect((screen.getByPlaceholderText("Ask anything...") as HTMLTextAreaElement).disabled).toBe(true);
+      expect(theBox().disabled).toBe(true);
     });
 
     it("says the notice could not be read again after a question refused for want of an acknowledgment, the box disabled and no short line", async () => {
@@ -1102,12 +1117,12 @@ describe("ChatScreen", () => {
 
       // While it is read again, the acknowledgment made before no longer lets a question be asked.
       await waitFor(() =>
-        expect((screen.getByPlaceholderText("Ask anything...") as HTMLTextAreaElement).disabled).toBe(true)
+        expect(theBox().disabled).toBe(true)
       );
       expect(screen.queryByText(isShortLine)).toBeNull();
       finishReading();
       expect(await screen.findByText("Could not load the AI notice, so no question can be asked yet.")).toBeTruthy();
-      expect((screen.getByPlaceholderText("Ask anything...") as HTMLTextAreaElement).disabled).toBe(true);
+      expect(theBox().disabled).toBe(true);
       expect(screen.queryByText(isShortLine)).toBeNull();
     });
 
