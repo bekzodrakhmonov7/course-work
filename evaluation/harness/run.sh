@@ -107,6 +107,7 @@ FAILED=0
 if [ -n "$DRY_RUN" ]; then
     IN_FORCE='<in-force>' STARTED=''
 else
+    mkdir -p "$RUNS" || refuse "$RUNS cannot be made"
     IN_FORCE=$(mktemp) STARTED=$(mktemp)
     trap 'rm -f "$IN_FORCE" "$STARTED"' EXIT
 fi
