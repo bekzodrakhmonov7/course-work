@@ -177,9 +177,9 @@ def chat_sessions(questions: list[Question]) -> list[list[Question]]:
 
 
 def _refuse_broken_chat_sessions(path: Path, questions: list[Question]) -> None:
-    """Refuses a file with a chat session that cannot be asked as one: it is named by no text, its questions are of
-    several hubs or askers, or their places do not run from one without a gap or a repeat. The question check lists
-    the same offline."""
+    """Refuses a file with a chat session that cannot be asked as one: its questions are of several hubs or askers, or
+    their places do not run from one without a gap or a repeat; the question check lists the same offline. One named
+    by no text, an empty name or a number, is refused here too, as nothing else tells it from a name."""
     for question in questions:
         if question.session is None and question.place is not None:
             raise QuestionFileError(f"{path}: {question.id} names a place and no chat session")
