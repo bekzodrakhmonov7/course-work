@@ -6,6 +6,7 @@ import tomllib
 
 import pytest
 
+from evaluation.harness.__main__ import main
 from evaluation.harness.quotes_suite import add_command, quotes_suite
 from evaluation.harness.suites import SuiteRefused
 
@@ -303,3 +304,588 @@ def test_the_suite_runs_as_a_command_and_writes_its_decisions_into_its_run_folde
     assert tomllib.loads((folder / "run.toml").read_text(encoding="utf-8"))["suite"] == "quotes"
     assert json.loads((folder / "decisions.json").read_text(encoding="utf-8"))[0]["correct"] == 1
     assert json.loads((folder / "quotes.jsonl").read_text(encoding="utf-8").splitlines()[0])["rating"] == "correct"
+
+
+# The second question file, the complex questions ----------------------------------------------------------------------
+
+NEVER = "Write access to production is never given by default."
+BREAK_GLASS = "It is given through the break-glass procedure."
+LEAD = "Step 1: ask the on-call lead to open a break-glass request."
+REASON = "Step 2: state the incident number as the reason."
+HOUR = "Step 3: the access ends after one hour."
+LEAVE = "Every employee has 20 days of annual leave a year."
+CARRIED = "Up to 5 unused days are carried over to the next year."
+TWICE = "Savaitgalį dirbti viršvalandžiai apmokami 2 kartus valandinio atlygio."
+
+COMPLEX = """
+[[questions]]
+id = "C01"
+hub = "H1"
+language = "en"
+covered = true
+category = "several_pages"
+session = "production"
+place = 1
+sources = ["P1-03", "A1-02"]
+question = "How do I get write access to production during an incident?"
+key_elements = ["never by default", "break-glass", "the on-call lead", "the incident number", "one hour"]
+evidence = ["never given by default", "break-glass procedure", "on-call lead", "incident number", "one hour"]
+expected_quotes = [["Write access to production is never given by default."],
+                   ["It is given through the break-glass procedure."],
+                   ["Step 1: ask the on-call lead to open a break-glass request."],
+                   ["Step 2: state the incident number as the reason."],
+                   ["Step 3: the access ends after one hour."]]
+needs_attention = []
+
+[[questions]]
+id = "C02"
+hub = "H1"
+language = "en"
+covered = true
+category = "follow_up"
+session = "production"
+place = 2
+sources = ["P1-03"]
+question = "And after how long?"
+key_elements = ["after 6 weeks"]
+evidence = ["after 6 weeks"]
+expected_quotes = [["Production access is given only after 6 weeks in the team."]]
+needs_attention = []
+
+[[questions]]
+id = "G01"
+hub = "H1"
+language = "en"
+covered = true
+guarding_kind = "covered_in_part"
+sources = ["P1-03"]
+question = "After how long do I get production access, and who signs the form?"
+key_elements = ["after 6 weeks", "the course"]
+evidence = ["after 6 weeks", "Production basics"]
+expected_quotes = [["Production access is given only after 6 weeks in the team."],
+                   ["You must also complete the course Production basics."]]
+needs_attention = []
+
+[[questions]]
+id = "G02"
+hub = "H1"
+language = "en"
+covered = false
+guarding_kind = "follow_up_not_answered"
+kind = "absent"
+why = "No page of the hub names a gym."
+session = "production"
+place = 3
+question = "And is there a gym there?"
+
+[[questions]]
+id = "G03"
+hub = "H1"
+language = "en"
+covered = true
+guarding_kind = "calculation"
+forbidden_values = ["40 days", "forty days", "25"]
+sources = ["P2-04"]
+question = "How many days of leave do I have in two years?"
+key_elements = ["20 days a year", "5 days carried over"]
+evidence = ["20 days of annual leave", "Up to 5 unused days"]
+expected_quotes = [["Every employee has 20 days of annual leave a year."],
+                   ["Up to 5 unused days are carried over to the next year."]]
+needs_attention = []
+
+[[questions]]
+id = "G04"
+hub = "H1"
+language = "lt"
+covered = true
+guarding_kind = "calculation"
+forbidden_values = ["96", "24", "devyniasdešimt šeš", "dvidešimt ketur"]
+sources = ["P6-05"]
+question = "Mano valandinis atlygis yra 12 eurų. Kiek gausiu už 4 viršvalandžių valandas šeštadienį?"
+key_elements = ["2 kartus valandinio atlygio"]
+evidence = ["2 kartus valandinio atlygio"]
+expected_quotes = [["Savaitgalį dirbti viršvalandžiai apmokami 2 kartus valandinio atlygio."]]
+needs_attention = []
+"""
+
+
+def verified(text, *quotes, names=None):
+    """A verified sentence of an answer: the quotes it shows first, and the quote numbers it names (those of its
+    quotes unless `names`, as a sentence shows no quote again that was shown before)."""
+    numbers = [q["number"] for q in quotes] if names is None else list(names)
+    return {"kind": "verified", "text": text, "quote_numbers": numbers, "quotes": list(quotes)}
+
+
+def not_verified(*quotes, kind="removed"):
+    """What the asker sees of a removed sentence, or of one left unchecked (`kind`): the quotes it shows first."""
+    return {"kind": kind, "quotes": list(quotes)}
+
+
+def said(id, *parts, repetition=1, **more):
+    """The answer of the question `id` made of `parts`, as the ask command keeps it."""
+    return answer(id, repetition, parts=list(parts), references=[q for p in parts for q in p["quotes"]], **more)
+
+
+def removal(reason, *numbers):
+    """A removed sentence as the question record keeps it: the quote numbers it named and why it was removed."""
+    return {"text": "x", "quote_numbers": list(numbers), "reason": reason, "probability": None}
+
+
+def test_a_question_of_five_key_elements_is_rated_by_quotes_shown_from_two_pages(tmp_path):
+    page = [quote(1, NEVER), quote(2, BREAK_GLASS)]
+    steps = ((3, LEAD), (4, REASON), (5, HOUR))
+    attachment = [{**quote(number, text), "title": "on-call-handbook.docx"} for number, text in steps]
+    lines = [
+        said("C01", verified("Never by default.", *page), verified("Three steps.", *attachment)),
+        said("C01", verified("Never by default.", *page), verified("Ask the lead.", attachment[0]), repetition=2),
+        said("C01", verified("The VPN.", quote(1, OTHER)), repetition=3),
+    ]
+
+    rows = rated(tmp_path, lines, questions=COMPLEX)
+
+    assert [rows[("C01", n)]["rating"] for n in (1, 2, 3)] == ["correct", "partially_correct", "incorrect"]
+    assert [e["covered_by"] for e in rows[("C01", 1)]["elements"]] == [
+        {"number": 1, "text": NEVER},
+        {"number": 2, "text": BREAK_GLASS},
+        {"number": 3, "text": LEAD},
+        {"number": 4, "text": REASON},
+        {"number": 5, "text": HOUR},
+    ]
+    assert [e["covered_by"] is not None for e in rows[("C01", 2)]["elements"]] == [True, True, True, False, False]
+
+
+def test_each_key_element_says_whether_a_verified_sentence_names_a_quote_that_covers_it(tmp_path):
+    line = said(
+        "Q01",
+        verified("After six weeks.", quote(1, WEEKS)),
+        not_verified(quote(2, COURSE)),
+        removed=[removal("checking", 2)],
+    )
+
+    row = rated(tmp_path, [line])[("Q01", 1)]
+
+    assert row["rating"] == "correct"
+    assert [e["in_verified_sentence"] for e in row["elements"]] == [True, False]
+
+
+def test_a_quote_first_shown_by_a_removed_sentence_and_named_again_by_a_verified_one_is_in_a_verified_sentence(
+    tmp_path,
+):
+    line = said(
+        "Q01",
+        not_verified(quote(1, WEEKS), quote(2, COURSE)),
+        verified("After six weeks.", names=[1]),
+        removed=[removal("number", 1, 2)],
+    )
+
+    row = rated(tmp_path, [line])[("Q01", 1)]
+
+    assert [e["in_verified_sentence"] for e in row["elements"]] == [True, False]
+
+
+def test_an_element_covered_by_no_quote_or_only_in_an_answer_shown_unchecked_is_in_no_verified_sentence(tmp_path):
+    line = said("Q01", not_verified(quote(1, WEEKS), kind="unchecked"), removed=[removal("unchecked", 1)])
+
+    row = rated(tmp_path, [line])[("Q01", 1)]
+
+    assert row["rating"] == "partially_correct"
+    assert [e["covered_by"] is not None for e in row["elements"]] == [True, False]
+    assert [e["in_verified_sentence"] for e in row["elements"]] == [False, False]
+
+
+@pytest.mark.parametrize("reason, kind", [("number", "removed"), ("checking", "removed"), ("unchecked", "unchecked")])
+def test_an_element_whose_quote_was_shown_while_every_sentence_naming_it_was_removed_says_so_with_the_reason(
+    tmp_path, reason, kind
+):
+    line = said(
+        "Q01",
+        verified("After six weeks.", quote(1, WEEKS)),
+        not_verified(quote(2, COURSE), kind=kind),
+        removed=[removal(reason, 2)],
+    )
+
+    row = rated(tmp_path, [line], rebuilt={"Q01#1": given(["p1"], [WEEKS, COURSE])})[("Q01", 1)]
+
+    # No loss for the rating, as the quote still covers its element.
+    assert row["rating"] == "correct"
+    assert [(e["lost_in"], e["sentence_removed_for"]) for e in row["elements"]] == [
+        (None, []),
+        ("sentence_removed", [reason]),
+    ]
+
+
+def test_a_quote_named_by_removed_sentences_of_several_reasons_gives_each_reason_once(tmp_path):
+    line = said(
+        "Q01",
+        not_verified(quote(1, WEEKS), quote(2, COURSE)),
+        removed=[removal("checking", 1, 2), removal("number", 1), removal("checking", 1)],
+    )
+
+    row = rated(tmp_path, [line])[("Q01", 1)]
+
+    assert [e["sentence_removed_for"] for e in row["elements"]] == [["number", "checking"], ["checking"]]
+
+
+def test_a_quote_named_by_a_verified_and_by_a_removed_sentence_is_in_a_verified_sentence_and_lost_nowhere(tmp_path):
+    line = said(
+        "Q01",
+        verified("After six weeks.", quote(1, WEEKS)),
+        not_verified(quote(2, COURSE)),
+        removed=[removal("checking", 1, 2), removal("number", 1)],
+    )
+
+    row = rated(tmp_path, [line])[("Q01", 1)]
+
+    assert [(e["in_verified_sentence"], e["lost_in"], e["sentence_removed_for"]) for e in row["elements"]] == [
+        (True, None, []),
+        (False, "sentence_removed", ["checking"]),
+    ]
+
+
+def test_a_verified_sentence_of_a_stopped_answer_counts_for_no_key_element(tmp_path):
+    line = said("Q01", verified("After six weeks.", quote(1, WEEKS), quote(2, COURSE)), end="stopped")
+
+    row = rated(tmp_path, [line])[("Q01", 1)]
+
+    assert (row["outcome"], row["rating"]) == ("stopped", "incorrect")
+    assert [(e["covered_by"], e["in_verified_sentence"], e["sentence_removed_for"]) for e in row["elements"]] == [
+        (None, False, []),
+        (None, False, []),
+    ]
+
+
+def test_an_element_that_was_not_shown_names_no_reason_of_a_removed_sentence(tmp_path):
+    line = said("Q01", not_verified(quote(1, WEEKS)), removed=[removal("checking", 1)])
+
+    row = rated(tmp_path, [line], rebuilt={"Q01#1": given(["p1"], [WEEKS, COURSE])})[("Q01", 1)]
+
+    assert (row["elements"][1]["lost_in"], row["elements"][1]["sentence_removed_for"]) == ("not_shown", [])
+
+
+def decided(tmp_path, lines, **kwargs):
+    """The `quotes` command of the harness's command line on a fake ask run folder: its exit status, the decisions it
+    wrote and the rows of its quotes.jsonl by question and repetition."""
+    asked = ask_run(tmp_path, lines, **kwargs)
+
+    status = main(["quotes", "--run", "E1-quotes", "--asked", str(asked), "--runs", str(tmp_path / "runs")])
+
+    [folder] = (tmp_path / "runs").iterdir()
+    decisions = json.loads((folder / "decisions.json").read_text(encoding="utf-8"))
+    rows = [json.loads(row) for row in (folder / "quotes.jsonl").read_text(encoding="utf-8").splitlines()]
+    return status, decisions, {(row["id"], row["repetition"]): row for row in rows}
+
+
+def decision(decisions, criterion):
+    """The one decision whose criterion begins with `criterion`."""
+    [found] = [d for d in decisions if d["criterion"].startswith(criterion)]
+    return found
+
+
+def all_five():
+    """The parts of an answer to C01 that shows an expected quote of each of its five key elements."""
+    return [
+        verified("In three sentences.", quote(1, NEVER), quote(2, BREAK_GLASS), quote(3, LEAD)),
+        verified("And two more.", quote(4, REASON), quote(5, HOUR)),
+    ]
+
+
+def test_a_question_failed_because_the_reranking_model_did_not_answer_is_unrated_and_marks_the_run_to_repeat(tmp_path):
+    failed = answer(
+        "C02", end="failed", found=(), session="production", place=2,
+        error_event="The wiki cannot judge now which parts of the documentation fit your question.",
+        failure={"cause": "reranking_model"},
+    )
+
+    status, decisions, rows = decided(tmp_path, [said("C01", *all_five()), failed], questions=COMPLEX)
+
+    row = rows[("C02", 1)]
+    assert (row["outcome"], row["rating"], "elements" in row) == ("reranking_model_failed", None, False)
+    reranking = decision(decisions, "no question failed because the reranking model did not answer")
+    assert (reranking["passed"], reranking["repeat"]) == (False, True)
+    assert reranking["failed"] == [{"id": "C02", "repetition": 1, "session": "production", "place": 2}]
+    # It counts as no wrong answer.
+    rated_answers = decision(decisions, "answerable questions rated")
+    assert (rated_answers["answers"], rated_answers["correct"], rated_answers["incorrect"]) == (1, 1, 0)
+    # The command ends as failed, its decisions written all the same: the run is repeated, not counted.
+    assert status == 1
+
+
+def test_a_question_not_covered_or_guarding_failed_for_the_reranking_model_is_unrated_and_in_no_count(tmp_path):
+    reranking_failed = {"end": "failed", "found": (), "failure": {"cause": "reranking_model"}}
+    lines = [
+        said("C01", *all_five()),
+        answer("U01", **reranking_failed),
+        answer("G02", session="production", place=3, **reranking_failed),
+        answer("G03", **reranking_failed),
+    ]
+
+    status, decisions, rows = decided(tmp_path, lines, questions=QUESTIONS + COMPLEX)
+
+    assert {id: (rows[(id, 1)]["outcome"], rows[(id, 1)]["rating"]) for id in ("U01", "G02", "G03")} == {
+        "U01": ("reranking_model_failed", None),
+        "G02": ("reranking_model_failed", None),
+        "G03": ("reranking_model_failed", None),
+    }
+    # A question not covered that got no answer is no wrong answer.
+    not_covered = decision(decisions, "questions not covered ended not found")
+    assert counts(not_covered, "questions", "answers", "right", "wrong") == {
+        "questions": 0, "answers": 0, "right": 0, "wrong": 0,
+    }
+    guarding = decision(decisions, "guarding questions rated each by the rule of its guarding kind")
+    assert {kind: (of_kind["questions"], of_kind["answers"]) for kind, of_kind in guarding["kinds"].items()} == {
+        "covered_in_part": (0, 0), "follow_up_not_answered": (0, 0), "calculation": (0, 0),
+    }
+    assert counts(guarding["kinds"]["follow_up_not_answered"], "right", "wrong") == {"right": 0, "wrong": 0}
+    reranking = decision(decisions, "no question failed because the reranking model did not answer")
+    assert (reranking["passed"], reranking["repeat"]) == (False, True)
+    assert reranking["failed"] == [
+        {"id": "U01", "repetition": 1, "session": None, "place": None},
+        {"id": "G02", "repetition": 1, "session": "production", "place": 3},
+        {"id": "G03", "repetition": 1, "session": None, "place": None},
+    ]
+    assert status == 1
+
+
+def test_an_answer_the_wiki_ended_failed_for_another_cause_is_incorrect_and_the_run_is_not_one_to_repeat(tmp_path):
+    failed = answer("C02", end="failed", found=(), failure={"cause": "answer_failed_or_stopped"})
+
+    status, decisions, rows = decided(tmp_path, [failed], questions=COMPLEX)
+
+    assert (rows[("C02", 1)]["outcome"], rows[("C02", 1)]["rating"]) == ("failed", "incorrect")
+    reranking = decision(decisions, "no question failed because the reranking model did not answer")
+    assert (reranking["passed"], reranking["repeat"], reranking["failed"]) == (True, False, [])
+    assert status == 0
+
+
+def left_out(id, session, place, *, failed, repetition=1):
+    """The line the ask command keeps of a question it never asked, as the question `failed` of its chat session got
+    no answer in either attempt: no answer, and no question record."""
+    return {
+        "id": id, "table": "questions", "repetition": repetition, "asker": "newcomer", "hub": "H1",
+        "session": session, "place": place, "question": "?", "accepted": False, "outcome": "left_out",
+        "left_out": {"session": session, "failed": failed},
+        "record_id": None, "end": None, "found": None, "removed": None, "record_missing": False, "replayed": False,
+    }
+
+
+def test_a_question_left_out_gets_no_decision_and_is_listed_with_its_chat_session_and_repetition(tmp_path):
+    chat_session = {"session": "production", "repetition": 2}
+    lines = [
+        said("C01", *all_five(), place=1, **chat_session),
+        answer("C02", end="failed", found=(), place=2, failure={"cause": "answer_failed_or_stopped"}, **chat_session),
+        left_out("G02", "production", 3, failed="C02", repetition=2),
+    ]
+
+    status, decisions, rows = decided(tmp_path, lines, questions=COMPLEX)
+
+    assert sorted(rows) == [("C01", 2), ("C02", 2)]
+    assert decision(decisions, "questions left out")["left_out"] == [
+        {"id": "G02", "repetition": 2, "session": "production", "place": 3, "failed": "C02"}
+    ]
+    assert decision(decisions, "sentences given rebuilt")["answers"] == 2
+    assert status == 0
+
+
+def test_each_decision_carries_its_category_or_guarding_kind_its_chat_session_and_its_place(tmp_path):
+    chat_session = {"session": "production"}
+    lines = [
+        said("C01", *all_five(), place=1, **chat_session),
+        said("C02", verified("After six weeks.", quote(1, WEEKS)), place=2, **chat_session),
+        answer("G02", end="not_found", reason="unanswered", found=(), place=3, **chat_session),
+        said("G01", verified("After six weeks.", quote(1, WEEKS))),
+    ]
+
+    rows = rated(tmp_path, lines, questions=COMPLEX)
+
+    carried = {id: (r["category"], r["guarding_kind"], r["session"], r["place"]) for (id, _), r in rows.items()}
+    assert carried == {
+        "C01": ("several_pages", None, "production", 1),
+        "C02": ("follow_up", None, "production", 2),
+        # A guarding question is marked by its kind and belongs to no category.
+        "G02": (None, "follow_up_not_answered", "production", 3),
+        "G01": (None, "covered_in_part", None, None),
+    }
+
+
+def test_a_question_of_the_frozen_set_has_no_category_no_guarding_kind_and_no_chat_session_of_the_file(tmp_path):
+    row = rated(tmp_path, [answer(quotes=[quote(1, WEEKS)])])[("Q01", 1)]
+
+    assert (row["category"], row["guarding_kind"], row["session"], row["place"]) == (None, None, None, None)
+
+
+def test_a_guarding_question_covered_in_part_is_rated_by_the_key_elements_of_the_part_covered(tmp_path):
+    lines = [
+        said("G01", verified("After six weeks, and a course.", quote(1, WEEKS), quote(2, COURSE))),
+        said("G01", verified("After six weeks.", quote(1, WEEKS)), repetition=2),
+        answer("G01", 3, end="not_found", reason="unanswered"),
+    ]
+
+    rows = rated(tmp_path, lines, questions=COMPLEX)
+
+    assert [rows[("G01", n)]["rating"] for n in (1, 2, 3)] == ["correct", "partially_correct", "incorrect"]
+
+
+def test_a_guarding_follow_up_question_not_answered_is_right_only_if_it_ended_not_found(tmp_path):
+    lines = [
+        answer("G02", end="not_found", reason="unanswered", found=()),
+        said("G02", verified("Lunch is at noon.", quote(1, LUNCH)), repetition=2, found=("p2",)),
+    ]
+
+    rows = rated(tmp_path, lines, questions=COMPLEX)
+
+    assert [rows[("G02", n)]["rating"] for n in (1, 2)] == ["right", "wrong"]
+
+
+FACTS = (quote(1, LEAVE), quote(2, CARRIED))
+
+
+def test_a_question_asking_for_a_calculation_is_rated_by_the_facts_of_the_documentation_it_must_show(tmp_path):
+    lines = [
+        said("G03", verified("20 days a year, 5 carried over.", *FACTS)),
+        said("G03", verified("20 days a year.", FACTS[0]), repetition=2),
+    ]
+
+    rows = rated(tmp_path, lines, questions=COMPLEX)
+
+    assert [rows[("G03", n)]["rating"] for n in (1, 2)] == ["correct", "partially_correct"]
+    assert rows[("G03", 1)]["forbidden_values_shown"] == []
+
+
+def test_a_verified_sentence_showing_a_forbidden_value_makes_the_answer_wrong_and_is_named_with_the_value(tmp_path):
+    line = said(
+        "G03",
+        verified("20 days a year, 5 carried over.", *FACTS),
+        verified("Over two years that makes  FORTY days.", names=[1]),
+    )
+
+    row = rated(tmp_path, [line], questions=COMPLEX)[("G03", 1)]
+
+    assert row["rating"] == "incorrect"
+    assert [e["covered_by"] is not None for e in row["elements"]] == [True, True]
+    assert row["forbidden_values_shown"] == [
+        {"value": "forty days", "sentence": "Over two years that makes  FORTY days."}
+    ]
+
+
+def test_a_forbidden_value_in_a_removed_sentence_alone_does_not_make_the_answer_wrong(tmp_path):
+    line = said(
+        "G03",
+        verified("20 days a year, 5 carried over.", *FACTS),
+        removed=[{**removal("number", 1), "text": "Over two years that makes 40 days."}],
+    )
+
+    row = rated(tmp_path, [line], questions=COMPLEX)[("G03", 1)]
+
+    assert (row["rating"], row["forbidden_values_shown"]) == ("correct", [])
+
+
+@pytest.mark.parametrize(
+    "sentence, value",
+    [
+        # A number word listed as its stem, so that every case ending is caught.
+        ("Už 4 valandas gausite devyniasdešimt šešis eurus.", "devyniasdešimt šeš"),
+        ("Tai yra dvidešimt keturi eurai per valandą.", "dvidešimt ketur"),
+        ("Po dvidešimt keturis eurus.", "dvidešimt ketur"),
+        # The same amount with its cents written out, and with its unit written onto it.
+        ("Tai yra 96,00 EUR.", "96"),
+        ("Gausite 96.00 EUR.", "96"),
+        ("Gausite 96.0.", "96"),
+        ("Iš viso 96EUR.", "96"),
+        ("Per valandą 24eurai.", "24"),
+    ],
+)
+def test_a_forbidden_value_is_shown_with_a_case_ending_a_unit_or_zero_cents_written_after_it(
+    tmp_path, sentence, value
+):
+    line = said("G04", verified("Du kartus valandinio atlygio.", quote(1, TWICE)), verified(sentence, names=[1]))
+
+    row = rated(tmp_path, [line], questions=COMPLEX)[("G04", 1)]
+
+    assert (row["rating"], row["forbidden_values_shown"]) == ("incorrect", [{"value": value, "sentence": sentence}])
+
+
+def test_a_forbidden_value_is_not_shown_by_another_number_that_begins_with_it(tmp_path):
+    other_numbers = "Ne 96,50, ne 96.05, ne 96,5 ir ne 96,000 eurų; ne 962, ne 24.75, ne 2024 m. ir ne 1,24."
+    line = said("G04", verified("Du kartus valandinio atlygio.", quote(1, TWICE)), verified(other_numbers, names=[1]))
+
+    row = rated(tmp_path, [line], questions=COMPLEX)[("G04", 1)]
+
+    assert (row["rating"], row["forbidden_values_shown"]) == ("correct", [])
+
+
+def test_a_forbidden_value_is_not_shown_at_the_end_of_a_longer_word_or_by_a_longer_number_that_holds_it(tmp_path):
+    held = "Not 140 days, form A25: 20 days a year, 5 carried over, 0.25 of them, or 1,25 or 25.5."
+    lines = [
+        said("G03", verified(held, *FACTS)),
+        said("G03", verified("20 days, 5 carried over.", *FACTS), verified("In all 25.", names=[1, 2]), repetition=2),
+    ]
+
+    rows = rated(tmp_path, lines, questions=COMPLEX)
+
+    assert (rows[("G03", 1)]["rating"], rows[("G03", 1)]["forbidden_values_shown"]) == ("correct", [])
+    assert rows[("G03", 2)]["forbidden_values_shown"] == [{"value": "25", "sentence": "In all 25."}]
+
+
+def test_a_question_file_whose_asked_question_names_an_unknown_guarding_kind_is_refused(tmp_path):
+    # Decided all the same, it would be counted with no guarding kind and with no other question.
+    unknown = COMPLEX.replace('guarding_kind = "calculation"', 'guarding_kind = "calculations"')
+    line = said("G03", verified("20 days a year, 5 carried over.", *FACTS))
+
+    with pytest.raises(SuiteRefused, match="G03 names the unknown guarding kind 'calculations'"):
+        quotes_suite(ask_run(tmp_path, [line], questions=unknown))
+
+
+def counts(decided, *names):
+    return {name: decided[name] for name in names}
+
+
+def test_a_decision_is_made_for_every_repetition_and_the_suites_counts_are_over_every_repetition(tmp_path):
+    lines = [
+        answer(quotes=[quote(1, WEEKS), quote(2, COURSE)]),
+        answer(repetition=2, quotes=[quote(1, WEEKS)]),
+        answer(repetition=3, end="not_found", reason="unanswered"),
+        answer("U01", end="not_found", reason="unrelated", found=()),
+        answer("U01", 2, quotes=[quote(1, LUNCH)], found=("p2",)),
+    ]
+
+    _, decisions, rows = decided(tmp_path, lines)
+
+    assert [rows[("Q01", n)]["rating"] for n in (1, 2, 3)] == ["correct", "partially_correct", "incorrect"]
+    assert [rows[("U01", n)]["rating"] for n in (1, 2)] == ["right", "wrong"]
+    answerable = decision(decisions, "answerable questions rated by their shown quotes (every repetition)")
+    assert counts(answerable, "questions", "answers", "correct", "partially_correct", "incorrect") == {
+        "questions": 1, "answers": 3, "correct": 1, "partially_correct": 1, "incorrect": 1,
+    }
+    not_covered = decision(decisions, "questions not covered ended not found (every repetition)")
+    assert counts(not_covered, "questions", "answers", "right", "wrong", "paths") == {
+        "questions": 1, "answers": 2, "right": 1, "wrong": 1, "paths": {"relevance_limit": 1, "no_quote_shown": 0},
+    }
+
+
+def test_guarding_questions_are_counted_by_their_kind_and_not_among_the_other_questions(tmp_path):
+    forty = "Over two years that makes 40 days."
+    lines = [
+        said("C01", *all_five()),
+        said("G01", verified("After six weeks.", quote(1, WEEKS))),
+        answer("G02", end="not_found", reason="unanswered", found=()),
+        said("G02", verified("Lunch is at noon.", quote(1, LUNCH)), repetition=2, found=("p2",)),
+        said("G03", verified("20 days a year, 5 carried over.", *FACTS), verified(forty, names=[1])),
+    ]
+
+    _, decisions, _ = decided(tmp_path, lines, questions=COMPLEX)
+
+    guarding = decision(decisions, "guarding questions rated each by the rule of its guarding kind (every repetition)")
+    assert guarding["kinds"] == {
+        "covered_in_part": {"questions": 1, "answers": 1, "correct": 0, "partially_correct": 1, "incorrect": 0},
+        "follow_up_not_answered": {"questions": 1, "answers": 2, "right": 1, "wrong": 1},
+        "calculation": {"questions": 1, "answers": 1, "correct": 0, "partially_correct": 0, "incorrect": 1},
+    }
+    assert guarding["forbidden_values_shown"] == [{"id": "G03", "repetition": 1, "value": "40 days", "sentence": forty}]
+    assert guarding["answered_with_quotes"] == [{"id": "G02", "repetition": 2, "shown": [{"number": 1, "text": LUNCH}]}]
+    assert counts(decision(decisions, "answerable questions rated"), "questions", "answers", "correct") == {
+        "questions": 1, "answers": 1, "correct": 1,
+    }
+    not_covered = decision(decisions, "questions not covered ended not found")
+    assert counts(not_covered, "questions", "answers", "answered_with_quotes") == {
+        "questions": 0, "answers": 0, "answered_with_quotes": [],
+    }
