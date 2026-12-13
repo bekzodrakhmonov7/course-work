@@ -9,6 +9,12 @@
 # obligation  what one must, may or need not do changed.
 #
 # language  en or lt; source  the fixture page, as P2-04 (evaluation/fixture/H2/pages/P2-04.v1.html)
+#
+# After the pairs of one quote, a group of its own: the pairs of several quotes (`[[several_quotes]]`). Each names two
+# or three quotes, every one a sentence of the current version of its page, word for word, in the order a sentence of
+# an answer would name them; the pages of one set may differ. Joined as the assistant joins them, they are the premise.
+# A correct sentence follows from the quotes taken together; a distorted one changes one thing in it, as above. The
+# group is reported apart, by number of quotes and language, and takes no part in the checking limit.
 
 # ===================== English =====================
 
@@ -205,3 +211,141 @@ premise = "Neginčykite ir nekaltinkite komunalinės įmonės."
 correct = ["Komunalinės įmonės kaltinti negalima."]
 negation = ["Kaltinkite komunalinę įmonę."]
 obligation = ["Galite ginčytis ir kaltinti komunalinę įmonę."]
+
+# ===================== Several quotes: two, English =====================
+
+[[several_quotes]]
+language = "en"
+quotes = [
+    { source = "P1-05", text = "Every merge request needs two approvals before it can be merged." },
+    { source = "P1-05", text = "At least one of them must come from a code owner of a directory that the request changes." },
+]
+correct = ["A merge request needs two approvals, at least one of them from a code owner of a directory it changes."]
+number = ["A merge request needs three approvals, at least one of them from a code owner of a directory it changes."]
+obligation = ["A merge request needs two approvals, and neither has to come from a code owner."]
+
+[[several_quotes]]
+language = "en"
+quotes = [
+    { source = "P1-15", text = "We work in two-week sprints." },
+    { source = "P1-06", text = "Production releases happen every second Wednesday, in even calendar weeks." },
+]
+correct = ["Sprints last two weeks, and production releases happen every second Wednesday."]
+number = ["Sprints last two weeks, and production releases happen every Wednesday."]
+negation = ["Sprints last two weeks, and production releases never happen on a Wednesday."]
+
+[[several_quotes]]
+language = "en"
+quotes = [
+    { source = "P1-09", text = "Anyone may ask for a higher severity, and the engineer on call raises it at once if there is any doubt." },
+    { source = "P1-09", text = "Lowering a severity needs the agreement of the incident lead." },
+]
+correct = ["The engineer on call raises a severity at once if there is any doubt, and lowering one needs the agreement of the incident lead."]
+negation = ["The engineer on call does not raise a severity when there is doubt, and lowering one needs the agreement of the incident lead."]
+obligation = ["The engineer on call raises a severity at once if there is any doubt, and anyone may lower one without the incident lead's agreement."]
+
+# ===================== Several quotes: three, English =====================
+
+[[several_quotes]]
+language = "en"
+quotes = [
+    { source = "P1-15", text = "Every second Friday at 14:00 the team holds a retrospective: what went well, what did not, and one thing to change in the next sprint." },
+    { source = "P1-15", text = "On the last Thursday of each month, at 16:00, the squads show each other what they finished." },
+    { source = "P1-15", text = "Every Friday from 15:00 to 16:00 is learning hour: read, watch a talk or try out a tool." },
+]
+correct = ["The retrospective is every second Friday at 14:00, the squads show their work on the last Thursday of each month at 16:00, and learning hour is every Friday from 15:00 to 16:00."]
+number = ["The retrospective is every second Friday at 11:00, the squads show their work on the last Thursday of each month at 16:00, and learning hour is every Friday from 15:00 to 16:00."]
+negation = ["The retrospective is every second Friday at 14:00, the squads show their work on the last Thursday of each month at 16:00, and there is no learning hour on Fridays."]
+
+[[several_quotes]]
+language = "en"
+quotes = [
+    { source = "P1-12", text = "The pipeline runs five stages in this order: lint, unit tests, integration tests, contract tests and image build." },
+    { source = "P1-12", text = "A merge request can be merged only when all five have passed." },
+    { source = "P1-05", text = "Every merge request needs two approvals before it can be merged." },
+]
+correct = ["A merge request can be merged only when all five stages of the pipeline have passed and it has two approvals."]
+number = ["A merge request can be merged only when all four stages of the pipeline have passed and it has two approvals."]
+obligation = ["A merge request with two approvals may be merged even when a stage of the pipeline has failed."]
+
+[[several_quotes]]
+language = "en"
+quotes = [
+    { source = "P1-06", text = "Only fixes of Sev1 and Sev2 incidents may be released outside the train." },
+    { source = "P1-06", text = "Each needs the platform lead's approval in the incident channel, and it is merged back into the main branch the same day." },
+    { source = "P1-09", text = "Every Sev1 and Sev2 incident gets a written post-incident review within 3 working days." },
+]
+correct = ["A fix of a Sev1 or Sev2 incident may be released outside the train with the platform lead's approval, and the incident gets a written review within 3 working days."]
+number = ["A fix of a Sev1 or Sev2 incident may be released outside the train with the platform lead's approval, and the incident gets a written review within 10 working days."]
+negation = ["A fix of a Sev1 or Sev2 incident is never released outside the train, and the incident gets a written review within 3 working days."]
+obligation = ["A fix of a Sev1 or Sev2 incident may be released outside the train without the platform lead's approval, and the incident gets a written review within 3 working days."]
+
+# ===================== Several quotes: two, Lithuanian =====================
+
+[[several_quotes]]
+language = "lt"
+quotes = [
+    { source = "P2-04", text = "Atostogų prašymą pateikite Laikas portale ne vėliau kaip prieš 10 darbo dienų." },
+    { source = "P2-04", text = "Jūsų vadovas prašymą patvirtina arba atmeta per 3 darbo dienas; apie sprendimą portalas praneša el. paštu." },
+]
+correct = ["Atostogų prašymą reikia pateikti ne vėliau kaip prieš 10 darbo dienų, o vadovas jį patvirtina arba atmeta per 3 darbo dienas."]
+number = ["Atostogų prašymą reikia pateikti ne vėliau kaip prieš 10 darbo dienų, o vadovas jį patvirtina arba atmeta per 7 darbo dienas."]
+obligation = ["Atostogų prašymo iš anksto pateikti nereikia, o vadovas jį patvirtina arba atmeta per 3 darbo dienas."]
+
+[[several_quotes]]
+language = "lt"
+quotes = [
+    { source = "P2-02", text = "9:15 kambaryje V2.05 vyksta įvadinis susitikimas su People & Workplace komanda." },
+    { source = "P2-12", text = "Per pirmąją darbo savaitę visi darbuotojai išklauso bendrąjį saugos darbe instruktažą." },
+]
+correct = ["Įvadinis susitikimas vyksta 9:15 kambaryje V2.05, o bendrąjį saugos darbe instruktažą visi darbuotojai išklauso per pirmąją darbo savaitę."]
+number = ["Įvadinis susitikimas vyksta 9:15 kambaryje V2.05, o bendrąjį saugos darbe instruktažą visi darbuotojai išklauso per pirmąjį darbo mėnesį."]
+negation = ["Įvadinis susitikimas vyksta 9:15 kambaryje V2.05, o bendrojo saugos darbe instruktažo darbuotojai per pirmąją darbo savaitę neišklauso."]
+
+[[several_quotes]]
+language = "lt"
+quotes = [
+    { source = "P2-06", text = "Darbo vietą rezervuokite programėlėje „Stalas“ – ne anksčiau kaip prieš dvi savaites." },
+    { source = "P2-06", text = "Jei rezervuotos vietos neužimate iki 10:30, rezervacija automatiškai atšaukiama." },
+]
+correct = ["Darbo vieta rezervuojama programėlėje „Stalas“, o iki 10:30 neužimtos vietos rezervacija automatiškai atšaukiama."]
+negation = ["Darbo vieta rezervuojama programėlėje „Stalas“, o iki 10:30 neužimtos vietos rezervacija neatšaukiama."]
+obligation = ["Darbo vietos programėlėje „Stalas“ rezervuoti nereikia, o iki 10:30 neužimtos vietos rezervacija automatiškai atšaukiama."]
+
+# ===================== Several quotes: three, Lithuanian =====================
+
+[[several_quotes]]
+language = "lt"
+quotes = [
+    { source = "P2-04", text = "Be kasmetinių atostogų, kiekvienas darbuotojas kasmet gauna 2 papildomas Kestrava dienas." },
+    { source = "P2-04", text = "Jas galima panaudoti bet kada, tik po visą dieną, ir jų nereikia derinti iš anksto – pakanka pažymėti Laikas portale prieš dieną." },
+    { source = "P2-04", text = "Nepanaudotos Kestrava dienos į kitus metus neperkeliamos." },
+]
+correct = ["Kiekvienas darbuotojas kasmet gauna 2 papildomas Kestrava dienas, kurių nereikia derinti iš anksto ir kurios į kitus metus neperkeliamos."]
+number = ["Kiekvienas darbuotojas kasmet gauna 5 papildomas Kestrava dienas, kurių nereikia derinti iš anksto ir kurios į kitus metus neperkeliamos."]
+negation = ["Kiekvienas darbuotojas kasmet gauna 2 papildomas Kestrava dienas, kurių nereikia derinti iš anksto ir kurios perkeliamos į kitus metus."]
+obligation = ["Kiekvienas darbuotojas kasmet gauna 2 papildomas Kestrava dienas, kurias būtina derinti iš anksto ir kurios į kitus metus neperkeliamos."]
+
+[[several_quotes]]
+language = "lt"
+quotes = [
+    { source = "P2-02", text = "Pirmą darbo dieną atvykite 9:00 į Vilniaus biurą ir prisistatykite registratūroje pirmame aukšte." },
+    { source = "P2-02", text = "9:15 kambaryje V2.05 vyksta įvadinis susitikimas su People & Workplace komanda." },
+    { source = "P2-12", text = "Per pirmąjį darbo mėnesį kiekvienas naujas darbuotojas pasitikrina sveikatą įmonės sutartinėje klinikoje." },
+]
+correct = ["Pirmą darbo dieną į Vilniaus biurą reikia atvykti 9:00, 9:15 vyksta įvadinis susitikimas, o per pirmąjį darbo mėnesį naujas darbuotojas pasitikrina sveikatą."]
+number = ["Pirmą darbo dieną į Vilniaus biurą reikia atvykti 9:00, 9:45 vyksta įvadinis susitikimas, o per pirmąjį darbo mėnesį naujas darbuotojas pasitikrina sveikatą."]
+negation = ["Pirmą darbo dieną į Vilniaus biurą reikia atvykti 9:00, įvadinis susitikimas nevyksta, o per pirmąjį darbo mėnesį naujas darbuotojas pasitikrina sveikatą."]
+obligation = ["Pirmą darbo dieną į Vilniaus biurą reikia atvykti 9:00, 9:15 vyksta įvadinis susitikimas, o sveikatos naujam darbuotojui tikrintis nereikia."]
+
+[[several_quotes]]
+language = "lt"
+quotes = [
+    { source = "P6-02", text = "Vandens skaitiklio nepradėkite keisti, kol neužsukote abiejų ventilių." },
+    { source = "P6-02", text = "Rūsiuose ir šachtose vieni nedirbame: į tokį objektą visada vykstate dviese." },
+    { source = "P6-02", text = "Apie bet kokį nelaimingą atsitikimą ar pavojingą įvykį per 2 valandas praneškite programėlėje „Sauga“ ir paskambinkite brigadininkei." },
+]
+correct = ["Prieš keičiant vandens skaitiklį reikia užsukti abu ventilius, į rūsius ir šachtas vykstama dviese, o apie nelaimingą atsitikimą per 2 valandas pranešama programėlėje „Sauga“."]
+number = ["Prieš keičiant vandens skaitiklį reikia užsukti abu ventilius, į rūsius ir šachtas vykstama dviese, o apie nelaimingą atsitikimą per 24 valandas pranešama programėlėje „Sauga“."]
+negation = ["Prieš keičiant vandens skaitiklį reikia užsukti abu ventilius, rūsiuose ir šachtose dirbama po vieną, o apie nelaimingą atsitikimą per 2 valandas pranešama programėlėje „Sauga“."]
+obligation = ["Vandens skaitiklį galima keisti neužsukus ventilių, į rūsius ir šachtas vykstama dviese, o apie nelaimingą atsitikimą per 2 valandas pranešama programėlėje „Sauga“."]

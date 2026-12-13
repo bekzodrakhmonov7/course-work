@@ -6,6 +6,7 @@ from collections import Counter
 from pathlib import Path
 
 from course_work.services.ai.tei import ModelUnreachable
+from course_work.services.rag.sentences import sentences
 from measurement import checking
 from measurement.checking import Pair, checking_limit
 
@@ -19,6 +20,19 @@ def page_text(source: str) -> str:
     texts = [path.read_text(encoding="utf-8") for path in sorted((FIXTURE / hub / "pages").glob(f"{source}.v*.html"))]
     assert texts, source
     return " ".join(re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", text))) for text in texts)
+
+
+def page_sentences(source: str) -> set[str]:
+    """The sentences of the current version, the last, of the fixture page `source`: each paragraph and list item,
+    its tags left out, cut as the wiki cuts a passage into sentences."""
+    hub = f"H{source[1:].split('-')[0]}"
+    current = sorted((FIXTURE / hub / "pages").glob(f"{source}.v*.html"))[-1].read_text(encoding="utf-8")
+    blocks = re.findall(r"<(p|li)>(.*?)</\1>", current, re.DOTALL)
+    return {
+        sentence
+        for _, block in blocks
+        for sentence in sentences(" ".join(html.unescape(re.sub(r"<[^>]+>", "", block)).split()))
+    }
 
 
 def test_the_pair_set_holds_correct_and_distorted_pairs_of_every_kind_in_english_and_lithuanian():
@@ -41,6 +55,34 @@ def test_every_premise_is_a_sentence_of_its_fixture_page_word_for_word_and_has_a
     faithful = {(pair.language, pair.premise) for pair in pairs if pair.kind == "correct"}
     assert {(pair.language, pair.premise) for pair in pairs} == faithful
     assert len({(pair.premise, pair.hypothesis) for pair in pairs}) == len(pairs)
+
+
+def test_the_pair_set_holds_a_group_of_pairs_of_two_and_of_three_quotes_correct_and_distorted_in_both_languages():
+    pairs = checking.load_pairs_of_several_quotes()
+
+    kinds = Counter((len(pair.quotes), pair.language, pair.kind) for pair in pairs)
+    assert {(quotes, language) for quotes, language, _ in kinds} == {(2, "en"), (2, "lt"), (3, "en"), (3, "lt")}
+    for quotes in (2, 3):
+        for language in ("en", "lt"):
+            assert kinds[(quotes, language, "correct")] >= 2, (quotes, language)
+            assert all(kinds[(quotes, language, kind)] >= 1 for kind in DISTORTIONS), (quotes, language, kinds)
+    assert {pair.kind for pair in pairs} == {"correct", *DISTORTIONS}
+    assert len({(pair.quotes, pair.hypothesis) for pair in pairs}) == len(pairs)
+    assert all(type(pair) is Pair for pair in checking.load_pairs())  # the pairs of one quote are a group apart
+
+
+def test_every_quote_of_a_pair_of_several_quotes_is_a_sentence_of_the_current_version_of_the_page_it_names():
+    pairs = checking.load_pairs_of_several_quotes()
+
+    for pair in pairs:
+        assert len(pair.quotes) in (2, 3), pair
+        assert len(set(pair.quotes)) == len(pair.quotes), pair
+        for quote in pair.quotes:
+            assert quote.text in page_sentences(quote.source), quote
+            assert pair.hypothesis != quote.text, pair
+    faithful = {pair.quotes for pair in pairs if pair.kind == "correct"}
+    assert {pair.quotes for pair in pairs} == faithful
+    assert any(len({quote.source for quote in pair.quotes}) > 1 for pair in pairs)  # one pair may quote two pages
 
 
 def test_the_highest_limit_losing_no_correct_sentence_is_the_lowest_probability_of_one_in_four_decimals():
