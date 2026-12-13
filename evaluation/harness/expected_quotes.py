@@ -17,8 +17,10 @@ it: the author merges it and approves it.
 
 After a rebuild of the search index that a run started, the passages are cut anew, and the run checks the expected
 quotes of its question file before anything is asked: with `--in-force`, the file `settings --out` wrote, the check
-tells that file its result (`expected_quotes_check`: when, of which question file, whether it passed, every key
-element refused and every expected quote noted), and `ask --in-force` keeps it in the run folder.
+tells that file its result (`expected_quotes_checks`, one of each question file checked: when, of which question
+file, whether it passed, every key element refused and every expected quote noted). A file checked again replaces its
+own result alone, so both sets' files are checked into one file before either is asked. `ask --in-force` keeps the
+results in the run folder, and asks nothing while one of them failed.
 """
 
 from __future__ import annotations
@@ -223,10 +225,11 @@ def run_command(args, run: Callable[[str, str], str] = run_psql) -> int:
 
 def _checked(args, refused: list[str], noted: list[str]) -> int:
     """Prints what the check found, `refused` and `noted`, and tells it to the file `settings --out` wrote where the
-    run names one (`args.in_force`); 1 when anything is refused."""
+    run names one (`args.in_force`), as the result of the check of this question file; 1 when anything is refused."""
     for note in noted:
         print(f"Noted: {note}")
-    if args.in_force:
+    # A caller that knows nothing of the file of what is in force names none.
+    if file := getattr(args, "in_force", None):
         result = {
             "checked_at": f"{datetime.now(UTC):%Y-%m-%dT%H:%M:%SZ}",
             "questions": str(Path(args.questions).resolve()),
@@ -234,7 +237,7 @@ def _checked(args, refused: list[str], noted: list[str]) -> int:
             "refused": refused,
             "noted": noted,
         }
-        in_force.told(Path(args.in_force), expected_quotes_check=result)
+        in_force.checked(Path(file), result)
     if refused:
         print("\n".join(refused), file=sys.stderr)
         return 1

@@ -65,7 +65,8 @@ def command(tmp_path, *, check=False, questions=QUESTIONS, psql=None, in_force=N
         out=str(tmp_path / "proposal"),
         check=check,
         psql="psql -c",
-        in_force=in_force and str(in_force),
+        # As a caller that knows nothing of the file of what is in force has it: without the option.
+        **({"in_force": str(in_force)} if in_force else {}),
     )
     return run_command(args, run=psql or FakePsql())
 
@@ -304,7 +305,7 @@ def test_the_check_tells_the_file_of_what_is_in_force_that_it_passed_and_what_it
     code, written = told(tmp_path, approved)
 
     assert code == 0
-    check = written["expected_quotes_check"]
+    (check,) = written["expected_quotes_checks"]
     assert set(check) == {"checked_at", "questions", "passed", "refused", "noted"}
     assert (check["passed"], check["refused"]) == (True, [])
     assert check["noted"] == ["Q01: 'Ask Ana' is no sentence of the current version of P1-03"]
@@ -317,8 +318,9 @@ def test_the_check_tells_the_file_every_key_element_it_refused(tmp_path):
     code, written = told(tmp_path, APPROVED)
 
     assert code == 1
-    assert written["expected_quotes_check"]["passed"] is False
-    assert written["expected_quotes_check"]["refused"] == [
+    (check,) = written["expected_quotes_checks"]
+    assert check["passed"] is False
+    assert check["refused"] == [
         "Q30: none of the expected quotes of key element 1 ('15 years') is a sentence of the current version of "
         "A3-01: 'KV-340, Lifetime  = 15 years.'"
     ]
@@ -330,8 +332,8 @@ def test_the_check_tells_the_file_of_expected_quotes_of_the_wrong_shape_as_refus
     code, written = told(tmp_path, wrong)
 
     assert code == 1
-    assert written["expected_quotes_check"]["passed"] is False
-    assert written["expected_quotes_check"]["refused"] == ["Q30: 0 expected_quotes entries for 1 key elements"]
+    (check,) = written["expected_quotes_checks"]
+    assert (check["passed"], check["refused"]) == (False, ["Q30: 0 expected_quotes entries for 1 key elements"])
 
 
 def test_evidence_in_one_sentence_makes_that_sentence_the_expected_quote():

@@ -10,21 +10,25 @@
 #      the wiki refuses stops the run here.
 #   3. Only with --rebuild: a rebuild of the search index is started as a system administrator, under the indexing
 #      settings just set, and waited for with no time limit until its work is done in every hub (the harness's
-#      `rebuild-search-index`, which prints how far it has come); then the expected quotes of the run's question file
-#      are checked against the passages as rebuilt (`expected-quotes --check`). While that check fails nothing is
-#      asked: the run stops, and what the check found is in the log.
+#      `rebuild-search-index`, which prints how far it has come and stops the run where the rebuild of a version
+#      failed); then the expected quotes of the run's question file, and of every file of --also-check, are checked
+#      against the passages as rebuilt (`expected-quotes --check`). While a check fails nothing is asked: the run
+#      stops once every file is checked, and what the checks found is in the log. With --rebuilt, the same but for
+#      the start: the rebuild an earlier run made is taken over (`rebuild-search-index --taken-from`).
 #   4. The local model is asked, answer memory emptied before every repetition, and its run folder told what is in
 #      force, what was changed for the run (each named setting's value before and after, the rebuild and when its
-#      work was done, the result of the check) and where each model ran (`ask`); then the passages are read
+#      work was done, the result of each check) and where each model ran (`ask`); then the passages are read
 #      (`passages`), the sentences given rebuilt and checked against every record (`sentences-given`), and the
 #      answers rated (`quotes`).
 #   5. The same for the cloud model, when the run names one. Without one, nothing of a cloud provider is needed.
 #   6. The summary of the quotes runs (`summary`).
 # A step of 1, 2 or 3 that fails stops the run before any question is asked. A model whose asking failed is not
-# rated; any later step that fails is logged and the next still runs. Without --rebuild no rebuild of the search index
-# is started, nothing is waited for and no check is made; the wiki's own tests are no part of a run. Everything
-# printed goes to <runs>/run_<name>_<time>.log, whose last lines are the steps with how each ended; the command ends
-# with 1 when a step failed.
+# rated; any later step that fails is logged and the next still runs. Without --rebuild and --rebuilt no rebuild of
+# the search index is started, nothing is waited for and no check is made; the wiki's own tests are no part of a run.
+# Everything printed goes to <runs>/run_<name>_<time>.log, whose last lines are the steps with how each ended; the
+# command ends with 1 when a step failed. A run with --rebuild or --rebuilt keeps beside its log the file of what it
+# set, rebuilt and checked, <runs>/in_force_<name>_<time>.json, also when it stopped before any question, so that
+# what it changed is not lost with it and a run that follows can take its rebuild over.
 #
 #   evaluation/harness/run.sh --name B1 --load evaluation/runs/<load folder> \
 #       --questions evaluation/questions/questions.toml --repetitions 3 --cloud-model anthropic/claude-sonnet-5-5 \
@@ -40,6 +44,11 @@
 #   --setting NAME=VALUE     a wiki-wide setting of the run; any number of them
 #   --rebuild                the search index is rebuilt once the settings are set, e.g. after
 #                            --setting passage_overlap_tokens=0, and the expected quotes checked, before the asking
+#   --rebuilt FILE           in place of --rebuild: the file an earlier run with a rebuild kept beside its log. No
+#                            rebuild is started and that run's is taken over, for the second question file after one
+#                            rebuild or a run repeated after its check failed; the expected quotes are checked
+#   --also-check FILE        with --rebuild or --rebuilt: another question file whose expected quotes are checked
+#                            before the asking, e.g. the other set's; any number of them
 #   --repetitions N          how often the local model is asked each question (default 1)
 #   --local-model MODEL      the local answering model (default "default": the installation's local default)
 #   --cloud-model MODEL      the cloud answering model, <provider>/<model>; left out, only the local model is asked
@@ -57,8 +66,9 @@ cd "$(dirname "$0")/../.." || exit 2
 
 NAME='' LOAD='' QUESTIONS='' RELEVANCE='' CHECKING='' IDS=''
 REPETITIONS=1 LOCAL_MODEL=default CLOUD_MODEL='' CLOUD_REPETITIONS=1
-STACK=${WIKI_EVAL_COMPOSE_FILES:-} RUNS=evaluation/runs DRY_RUN='' REBUILD=''
+STACK=${WIKI_EVAL_COMPOSE_FILES:-} RUNS=evaluation/runs DRY_RUN='' REBUILD='' REBUILT=''
 SETTINGS=()
+ALSO_CHECKED=()
 
 refuse() {
     echo "run.sh: $1" >&2
@@ -80,6 +90,8 @@ while [ $# -gt 0 ]; do
         --relevance-limit) RELEVANCE=$2 ;;
         --checking-limit) CHECKING=$2 ;;
         --setting) SETTINGS+=(--setting "$2") ;;
+        --rebuilt) REBUILT=$2 ;;
+        --also-check) ALSO_CHECKED+=("$2") ;;
         --repetitions) REPETITIONS=$2 ;;
         --local-model) LOCAL_MODEL=$2 ;;
         --cloud-model) CLOUD_MODEL=$2 ;;
@@ -99,6 +111,10 @@ done
 [ -n "$CHECKING" ] || refuse "--checking-limit is needed: every run names and enters its own two limits"
 [ -n "$STACK" ] || refuse "--compose-files (or WIKI_EVAL_COMPOSE_FILES) is needed: the files of the installation's \
 stack, e.g. \"-f compose.production.yaml -f compose.gpu.yaml -f compose.demo.yaml\""
+[ -z "$REBUILD" ] || [ -z "$REBUILT" ] || refuse "--rebuild and --rebuilt cannot both be given: a rebuild is \
+started for the run, or the one an earlier run made is taken over"
+[ ${#ALSO_CHECKED[@]} -eq 0 ] || [ -n "$REBUILD$REBUILT" ] || refuse "--also-check goes with --rebuild or --rebuilt: \
+a run without a rebuild of the search index checks no expected quotes"
 [ -n "$DRY_RUN" ] || [ -n "${WIKI_EVAL_ADMIN_PASSWORD:-}" ] || refuse "WIKI_EVAL_ADMIN_PASSWORD is needed: the \
 password of the first system administrator, who sets the run's settings and limits; nobody is there to be asked"
 
@@ -116,13 +132,22 @@ RATED=()
 FAILED=0
 
 # What is in force once the settings and limits are set, handed from `settings` to every `ask` of the run, which
-# keeps it in its run folder; and a file older than every run folder this run makes. A dry run writes neither.
+# keeps it in its run folder; and a file older than every run folder this run makes. A dry run writes neither. A run
+# with a rebuild keeps the file beside its log: where it stops before any question, no run folder holds what it set
+# and rebuilt.
+KEPT=''
 if [ -n "$DRY_RUN" ]; then
     IN_FORCE='<in-force>' STARTED=''
 else
     mkdir -p "$RUNS" || refuse "$RUNS cannot be made"
-    IN_FORCE=$(mktemp) STARTED=$(mktemp)
-    trap 'rm -f "$IN_FORCE" "$STARTED"' EXIT
+    STARTED=$(mktemp)
+    if [ -n "$REBUILD$REBUILT" ]; then
+        KEPT=1 IN_FORCE="$RUNS/in_force_${NAME}_${STAMP}.json"
+        trap 'rm -f "$STARTED"' EXIT
+    else
+        IN_FORCE=$(mktemp)
+        trap 'rm -f "$IN_FORCE" "$STARTED"' EXIT
+    fi
 fi
 
 say() {
@@ -164,6 +189,9 @@ run_folder() {
 finish() {
     say ""
     say "===== SUMMARY ($(date '+%Y-%m-%d %H:%M:%S')) ====="
+    if [ -n "$KEPT" ] && [ -s "$IN_FORCE" ]; then
+        say "What the run set and rebuilt, for a run that follows it (--rebuilt): $IN_FORCE"
+    fi
     for line in "${STEPS[@]}"; do say "$line"; done
     exit "$FAILED"
 }
@@ -195,13 +223,26 @@ step "installation: up and waited for" "${COMPOSE[@]}" up --detach --wait || fin
 step "settings and limits" "${HARNESS[@]}" settings --relevance-limit "$RELEVANCE" --checking-limit "$CHECKING" \
     ${SETTINGS[@]+"${SETTINGS[@]}"} --out "$IN_FORCE" || finish
 
-# 3. Asked to, the search index rebuilt under those settings, and the expected quotes checked against its passages;
-#    the file of what is in force is told of both, for the run folders.
+# 3. Asked to, the search index rebuilt under those settings, or the rebuild an earlier run made taken over, and the
+#    expected quotes checked against its passages; the file of what is in force is told of all of it, for the run
+#    folders. Every question file is checked before the run stops at a check that failed.
+checked() {
+    step "expected quotes of $1 checked against the passages as rebuilt" \
+        "${HARNESS[@]}" expected-quotes --load "$LOAD" --questions "$2" --check --in-force "$IN_FORCE"
+}
 if [ -n "$REBUILD" ]; then
     step "search index: rebuild started, and waited for until its work is done in every hub" \
         "${HARNESS[@]}" rebuild-search-index --in-force "$IN_FORCE" || finish
-    step "expected quotes of the question file checked against the passages as rebuilt" \
-        "${HARNESS[@]}" expected-quotes --load "$LOAD" --questions "$QUESTIONS" --check --in-force "$IN_FORCE" || finish
+elif [ -n "$REBUILT" ]; then
+    step "search index: the rebuild an earlier run made taken over, none started" \
+        "${HARNESS[@]}" rebuild-search-index --in-force "$IN_FORCE" --taken-from "$REBUILT" || finish
+fi
+if [ -n "$REBUILD$REBUILT" ]; then
+    checked "the question file" "$QUESTIONS"
+    for also in ${ALSO_CHECKED[@]+"${ALSO_CHECKED[@]}"}; do
+        checked "$also" "$also"
+    done
+    [ "$FAILED" -eq 0 ] || finish
 fi
 
 # 4. and 5. Each model of the run.

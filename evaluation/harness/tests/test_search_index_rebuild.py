@@ -56,8 +56,11 @@ class Installation:
         self.indexing = dict(INDEXING)
         # What each start is answered with, in turn: (status, body, headers).
         self.starts = [STARTED]
-        # What the indexing overview shows each time it is read, in turn; the last one from then on.
+        # What the indexing overview shows each time it is read, in turn; the last one from then on. In place of an
+        # overview: an error of the connection, raised, or the status of a refusal.
         self.overviews = [overview(hub("H1"), hub("H2"))]
+        # How often the system administrator signed in.
+        self.signed_in = 0
         # Every request of the system administrator, and every wait of the command, in order.
         self.happened = []
 
@@ -68,6 +71,7 @@ class Installation:
             if form["password"].replace("+", " ").replace("%27", "'") != PASSWORD:
                 return httpx.Response(401, json={"detail": "Incorrect email or password."})
             email = form["username"].replace("%40", "@")
+            self.signed_in += 1
             return httpx.Response(200, json={}, headers={"set-cookie": f"session={email}; Path=/"})
         who = request.headers.get("cookie", "").removeprefix("session=")
         assert who == ADMINISTRATOR, f"{method} {path} by {who or 'nobody'}"
@@ -78,7 +82,12 @@ class Installation:
             status, body, headers = self.starts.pop(0)
             return httpx.Response(status, json=body, headers=headers)
         if (method, path) == ("GET", "/admin/indexing"):
-            return httpx.Response(200, json=self.overviews.pop(0) if len(self.overviews) > 1 else self.overviews[0])
+            shown = self.overviews.pop(0) if len(self.overviews) > 1 else self.overviews[0]
+            if isinstance(shown, Exception):
+                raise shown
+            if isinstance(shown, int):
+                return httpx.Response(shown, json={"detail": "The wiki does not answer this now."})
+            return httpx.Response(200, json=shown)
         raise AssertionError(f"{method} {path}")
 
     def slept(self, seconds: float) -> None:
@@ -98,6 +107,7 @@ def installation(monkeypatch) -> Installation:
         return Wiki("https://wiki.test/api", transport=transport, per_minute=60_000, sleep=installation.slept)
 
     monkeypatch.setattr(search_index_rebuild, "wiki_of", wiki_of)
+    monkeypatch.setattr(harness, "commit", lambda: "abc1234")
     monkeypatch.setenv("WIKI_EVAL_ADMIN_PASSWORD", PASSWORD)
     return installation
 
@@ -132,8 +142,10 @@ def test_a_rebuild_is_started_as_a_system_administrator_and_waited_for_until_its
         "GET /admin/indexing", "waited 30 s",
         "GET /admin/indexing",
     ]
-    assert set(written["rebuild"]) == {"started_at", "versions", "work_done_at"}
-    assert written["rebuild"]["versions"] == 3
+    assert set(written["rebuild"]) == {
+        "commit", "started_at", "versions", "work_done_at", "versions_not_rebuilt", "versions_ended_unseen",
+    }
+    assert (written["rebuild"]["commit"], written["rebuild"]["versions"]) == ("abc1234", 3)
     assert written["rebuild"]["started_at"] <= written["rebuild"]["work_done_at"]
     # The file says all it said before.
     assert {name: written[name] for name in IN_FORCE} == IN_FORCE
@@ -195,13 +207,90 @@ def test_the_wait_has_no_time_limit_of_its_own_and_prints_only_what_has_changed(
     assert len([line for line in capsys.readouterr().out.splitlines() if "left" in line]) == 2
 
 
-def test_the_overview_is_read_as_often_as_the_run_says(tmp_path, installation):
-    installation.overviews = [overview(hub("H1", done=0, left=1)), overview(hub("H1"))]
+def test_a_version_whose_rebuild_failed_stops_the_run_once_the_work_is_done_and_the_file_says_how_many(
+    tmp_path, installation, capsys
+):
+    # As the indexing overview shows a version whose rebuild failed: it leaves those left without entering those done.
+    installation.overviews = [
+        overview(hub("H1", done=0, left=3), hub("H2")),
+        overview(hub("H1", done=0, left=2), hub("H2")),
+        overview(hub("H1", done=1, left=1), hub("H2")),
+        overview(hub("H1"), hub("H2")),
+    ]
 
-    code, _ = rebuilt(tmp_path, "--every", "5")
+    code, written = rebuilt(tmp_path)
+
+    printed = capsys.readouterr()
+    # The work is waited for to its end, so that the file says when it was done; then nothing is asked.
+    assert code == 1
+    assert installation.happened.count("GET /admin/indexing") == 4
+    assert written["rebuild"]["versions_not_rebuilt"] == 1 and "work_done_at" in written["rebuild"]
+    assert "The rebuild's work is done" not in printed.out
+    # Said as soon as the overview shows it, and as the cause the run stopped for.
+    second = [line for line in printed.out.splitlines() if "2 versions left" in line]
+    assert len(second) == 1 and "H1: the rebuild of 1 version failed" in second[0]
+    assert printed.err.startswith("The run stopped: ") and "H1: the rebuild of 1 version failed" in printed.err
+    assert "passages cut before the rebuild" in printed.err
+
+
+def test_the_file_says_how_many_versions_ended_their_rebuild_where_the_overview_does_not_show_how(
+    tmp_path, installation
+):
+    # H2's one version and the last one of H1 ended between two readings: a hub with no version left shows no rebuild.
+    installation.overviews = [
+        overview(hub("H1", done=0, left=2), hub("H2", done=0, left=1)),
+        overview(hub("H1", done=1, left=1), hub("H2")),
+        overview(hub("H1"), hub("H2")),
+    ]
+
+    code, written = rebuilt(tmp_path)
 
     assert code == 0
-    assert "waited 5 s" in installation.happened
+    assert (written["rebuild"]["versions"], written["rebuild"]["versions_not_rebuilt"]) == (3, 0)
+    assert written["rebuild"]["versions_ended_unseen"] == 2
+
+
+def test_a_reading_of_the_overview_the_wiki_does_not_answer_is_made_again_and_does_not_stop_the_run(
+    tmp_path, installation, capsys
+):
+    # Nothing answers at the wiki's address, twice; then its reverse proxy answers that the API is not there.
+    unreached = httpx.ConnectError("All connection attempts failed")
+    installation.overviews = [overview(hub("H1", done=0, left=1)), unreached, unreached, 502, overview(hub("H1"))]
+
+    code, written = rebuilt(tmp_path)
+
+    assert code == 0 and "work_done_at" in written["rebuild"]
+    # The rebuild was started once, and the overview read again after the same wait as between two readings.
+    assert installation.happened.count("POST /admin/reindex") == 1
+    assert installation.happened[2:] == ["GET /admin/indexing", "waited 30 s"] * 4 + ["GET /admin/indexing"]
+    printed = capsys.readouterr().out
+    assert printed.count("All connection attempts failed") == 1 and "the wiki answered 502" in printed
+
+
+def test_a_system_administrator_whose_session_ended_during_the_wait_signs_in_again_and_the_wait_goes_on(
+    tmp_path, installation
+):
+    installation.overviews = [overview(hub("H1", done=0, left=1)), 401, overview(hub("H1"))]
+
+    code, written = rebuilt(tmp_path)
+
+    assert code == 0 and "work_done_at" in written["rebuild"]
+    assert (installation.signed_in, installation.happened.count("POST /admin/reindex")) == (2, 1)
+
+
+@pytest.mark.parametrize("refusals", [[401, 401], [403]])
+def test_a_reading_the_wiki_refuses_stops_the_run_and_the_file_says_the_rebuild_that_was_started(
+    tmp_path, installation, capsys, refusals
+):
+    installation.overviews = [overview(hub("H1", done=0, left=1)), *refusals]
+
+    code, written = rebuilt(tmp_path)
+
+    assert code == 1
+    # What a run started is not lost with the wait for it.
+    assert set(written["rebuild"]) == {"commit", "started_at", "versions"} and written["rebuild"]["versions"] == 3
+    refusal = capsys.readouterr().err
+    assert refusal.startswith("The run stopped: ") and f"the wiki refused ({refusals[0]})" in refusal
 
 
 def test_no_rebuild_is_started_while_the_indexing_settings_in_force_are_not_those_the_run_set(
@@ -247,3 +336,90 @@ def test_a_system_administrator_who_cannot_sign_in_starts_no_rebuild(tmp_path, i
     assert code == 1
     assert installation.happened == [] and "rebuild" not in written
     assert "Incorrect email or password." in capsys.readouterr().err
+
+
+# A rebuild an earlier run made, taken over ----------------------------------------------------------------------------
+
+REBUILT = {
+    "commit": "abc1234", "started_at": "2026-12-13T20:00:05Z", "versions": 412, "work_done_at": "2026-12-13T20:09:00Z",
+    "versions_not_rebuilt": 0, "versions_ended_unseen": 7,
+}
+# What the run that rebuilt kept: it set the passage overlap from 50 to 0, and its check of the expected quotes failed.
+KEPT_BY_THE_RUN_THAT_REBUILT = {
+    **IN_FORCE,
+    "rebuild": REBUILT,
+    "expected_quotes_checks": [{"questions": "/questions.toml", "passed": False, "refused": ["Q01: ..."], "noted": []}],
+}
+# What the settings command wrote for the run that follows: the passage overlap was 0 already.
+FOLLOWING = {**IN_FORCE, "in_force_at": "2026-12-13T22:00:00Z", "named_settings_before": {"passage_overlap_tokens": 0}}
+
+
+def taken_over(tmp_path, earlier: dict) -> tuple[int, dict]:
+    """The command run for a run that follows one that rebuilt, given what that run kept (`earlier`): its exit code
+    and what the following run's file says afterwards."""
+    kept = tmp_path / "in_force_B1_2026-12-13_2000.json"
+    kept.write_text(json.dumps(earlier), encoding="utf-8")
+    return rebuilt(tmp_path, "--taken-from", str(kept), in_force=FOLLOWING)
+
+
+def test_a_run_takes_over_the_rebuild_an_earlier_run_made_under_the_same_indexing_settings_and_starts_none(
+    tmp_path, installation
+):
+    code, written = taken_over(tmp_path, KEPT_BY_THE_RUN_THAT_REBUILT)
+
+    assert code == 0
+    # Only whether the indexing settings are in force still is read: nothing is started, nothing waited for.
+    assert installation.happened == ["GET /admin/indexing-settings"]
+    # The rebuild as it was made, with what was changed for it by the run that made it: the overlap from 50 to 0.
+    assert written["rebuild"] == {
+        **REBUILT,
+        "taken_over_from": {
+            "in_force_at": "2026-12-13T20:00:00Z",
+            "named_settings": {"passage_overlap_tokens": 0},
+            "named_settings_before": {"passage_overlap_tokens": 50},
+        },
+    }
+    # The checks of the earlier run are not this run's: it makes its own.
+    assert "expected_quotes_checks" not in written
+    assert {name: written[name] for name in FOLLOWING} == FOLLOWING
+
+
+def test_a_rebuild_taken_over_twice_still_says_what_was_changed_for_it_by_the_run_that_made_it(
+    tmp_path, installation
+):
+    made_for = {
+        "in_force_at": "2026-12-13T20:00:00Z",
+        "named_settings": {"passage_overlap_tokens": 0},
+        "named_settings_before": {"passage_overlap_tokens": 50},
+    }
+    second = {**FOLLOWING, "rebuild": {**REBUILT, "taken_over_from": made_for}}
+
+    code, written = taken_over(tmp_path, second)
+
+    assert code == 0
+    assert written["rebuild"]["taken_over_from"] == made_for
+
+
+@pytest.mark.parametrize(
+    ("earlier", "said"),
+    [
+        (IN_FORCE, "says of no rebuild"),
+        ({**IN_FORCE, "rebuild": {"commit": "abc1234", "started_at": "2026-12-13T20:00:05Z", "versions": 412}},
+         "its work was not waited for to its end"),
+        ({**IN_FORCE, "rebuild": {**REBUILT, "versions_not_rebuilt": 2}}, "the rebuild of 2 versions failed"),
+        ({**IN_FORCE, "rebuild": {**REBUILT, "commit": "fffffff"}}, "at commit fffffff, not abc1234"),
+        ({**KEPT_BY_THE_RUN_THAT_REBUILT,
+          "wiki_wide_settings": {"indexing": {**INDEXING, "passage_overlap_tokens": 50}, "assistant": {}}},
+         "passage_overlap_tokens: 50 then, 0 now"),
+        ({"limits": {}}, "is not a file a run with a rebuild kept"),
+    ],
+)
+def test_a_rebuild_that_was_not_done_failed_or_was_made_at_another_commit_or_under_other_settings_is_not_taken_over(
+    tmp_path, installation, capsys, earlier, said
+):
+    code, written = taken_over(tmp_path, earlier)
+
+    assert code == 1
+    assert "rebuild" not in written and "POST /admin/reindex" not in installation.happened
+    refusal = capsys.readouterr().err
+    assert refusal.startswith("The run stopped: ") and said in refusal

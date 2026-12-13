@@ -18,8 +18,9 @@
         out) and, where a chat session was asked again, asked_again.jsonl. With `--in-force <the file of settings
         --out>`, run.toml keeps the settings the run named, with the value each had before, every wiki-wide setting in
         force and the two limits (named_settings, named_settings_before, wiki_wide_settings, limits) and, of a run
-        with a rebuild of the search index, the rebuild and the result of the check of the expected quotes made after
-        it (rebuild, expected_quotes_check). Once the questions are asked it keeps where each model ran, on
+        with a rebuild of the search index, the rebuild and the result of each check of the expected quotes made
+        after it (rebuild, expected_quotes_checks); nothing is asked under a file that says the rebuild failed for a
+        version or a check failed. Once the questions are asked it keeps where each model ran, on
         the GPU or on the processor (where_models_ran), by what three commands print: ollama_ps.txt,
         gpu_processes.txt and model_processes.txt beside it (where_models_ran.py). `ask --resume <that folder>` goes
         on with it; where run.toml says what was in force, only with `--in-force`, the file of `settings` run again,
@@ -36,7 +37,8 @@
 
     uv run python -m evaluation.harness expected-quotes --load <the load's run folder> (--out <folder> | --check)
         proposes the expected quotes of the answerable questions from the stored passages, or checks the approved ones
-        and, with `--in-force <the file of settings --out>`, tells that file the result (expected_quotes.py)
+        and, with `--in-force <the file of settings --out>`, tells that file the result, kept by question file
+        (expected_quotes.py)
 
     uv run python -m evaluation.harness (leakage | records | injection) --run <name> --asked <ask run folder> ...
         the security suites (suites.py): each decides its criteria of Table 12 into a run folder of its own
@@ -58,15 +60,18 @@
         with the value each named setting had before; `ask --in-force in_force.json` keeps it in the run folder
         (in_force.py)
 
-    uv run python -m evaluation.harness rebuild-search-index --in-force in_force.json
+    uv run python -m evaluation.harness rebuild-search-index --in-force in_force.json [--taken-from <kept file>]
         starts a rebuild of the search index as a system administrator, under the indexing settings the file says
         were set, and waits with no time limit until its work is done in every hub, printing how far it has come; the
-        file is told of it (search_index_rebuild.py)
+        file is told of it, and the command ends with 1 where the rebuild of a version failed. With `--taken-from`,
+        the file an earlier run with a rebuild kept, none is started and that run's is taken over
+        (search_index_rebuild.py)
 
-    evaluation/harness/run.sh --name <run> --load <the load's folder> --questions <question file> ... [--rebuild]
+    evaluation/harness/run.sh --name <run> --load <the load's folder> --questions <question file> ...
+            [--rebuild | --rebuilt <kept file>] [--also-check <question file> ...]
         a whole run on Linux by one command: the installation brought to the commit, settings, with --rebuild the
-        rebuild of the search index and the check of the expected quotes, then ask, passages, sentences-given, quotes
-        and summary in turn (run.sh; --dry-run prints the chain)
+        rebuild of the search index (with --rebuilt, an earlier run's taken over) and the check of the expected
+        quotes, then ask, passages, sentences-given, quotes and summary in turn (run.sh; --dry-run prints the chain)
 """
 
 from __future__ import annotations
@@ -128,7 +133,7 @@ def main(argv: list[str] | None = None) -> int:
     load.add_argument("--runs", default=str(EVALUATION / "runs"), help="where run folders are made")
     asking.add_command(commands, EVALUATION)
     in_force.add_command(commands, root=ROOT, evaluation=EVALUATION)
-    search_index_rebuild.add_command(commands, root=ROOT, evaluation=EVALUATION)
+    search_index_rebuild.add_command(commands, root=ROOT, evaluation=EVALUATION, commit=commit)
     expected_quotes.add_command(commands, evaluation=EVALUATION)
     sentences_given.add_command(commands)
     summary.add_command(commands)

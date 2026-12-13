@@ -66,6 +66,8 @@ class Installation:
         self.refusals = {}
         # Every change taken: who made it, where and what was sent.
         self.changes = []
+        # The path of a group that takes one change and refuses every change after it.
+        self.refuses_once_changed = None
         # The one hub's models as its hub administrator is shown them, and the question record of each chat session.
         self.hub_models = {
             "answering_model": {"provider": "ollama", "name": "qwen3:8b", "installation_default": True},
@@ -100,11 +102,13 @@ class Installation:
             return httpx.Response(202, json={"versions": 412})
         if (method, path) == ("GET", "/admin/indexing"):
             # The rebuild's work is done at once: no hub has a rebuild left.
-            hub = {"name": "H1", "rebuild": None, "without_embedding_model": False, "delay_reasons": []}
+            hub = {"id": "hub-1", "name": "H1", "rebuild": None, "without_embedding_model": False, "delay_reasons": []}
             return httpx.Response(200, json={"hubs": [hub], "delayed_too_long": False, "delay_notice_minutes": 15})
         sent = json.loads(request.content)
         if method == "PUT" and path in self.refusals:
             return httpx.Response(422, json={"detail": [{"msg": self.refusals.pop(path)}]})
+        if method == "PUT" and path == self.refuses_once_changed and any(at == path for _, at, _ in self.changes):
+            return httpx.Response(503, json={"detail": "The wiki cannot keep this now."})
         if method == "PUT" and path == "/admin/indexing-settings" and (sentence := overlap_refused(sent)):
             return httpx.Response(422, json={"detail": [{"msg": sentence}]})
         if method == "PUT" and path in self.groups:
@@ -384,6 +388,9 @@ def test_a_value_the_wiki_refuses_stops_the_run_with_the_wikis_sentence_and_noth
     assert code == 1
     assert not out.exists()
     assert sentence in capsys.readouterr().err
+    # Whichever value is refused, no wiki-wide setting stays changed: no version is indexed under an overlap of a run
+    # that asked nothing.
+    assert installation.groups == {"/admin/assistant": ASSISTANT, "/admin/indexing-settings": INDEXING}
 
 
 @pytest.mark.parametrize(
@@ -431,7 +438,7 @@ def test_a_limit_that_is_no_number_from_0_to_1_stops_the_run_before_anything_is_
     assert f"The checking limit is a number from 0 to 1, not {limit}" in capsys.readouterr().err
 
 
-def test_a_refusal_after_a_change_names_what_was_changed_before_it_and_is_left_in_force(
+def test_a_refusal_after_a_change_puts_the_settings_changed_before_it_back_and_names_a_limit_left_in_force(
     tmp_path, installation, capsys
 ):
     installation.refusals["/admin/limits/checking"] = "The limit cannot be kept."
@@ -442,13 +449,49 @@ def test_a_refusal_after_a_change_names_what_was_changed_before_it_and_is_left_i
     )
 
     assert code == 1
-    assert installation.groups["/admin/assistant"]["sentences_given"] == 12
+    assert installation.groups == {"/admin/assistant": ASSISTANT, "/admin/indexing-settings": INDEXING}
     refusal = capsys.readouterr().err
     assert "The limit cannot be kept." in refusal
     assert (
-        "Changed before that and left in force: passage_overlap_tokens = 0 (indexing); sentences_given = 12 "
-        "(assistant); the relevance limit = 0.31"
+        "Put back as it was before the run: passage_overlap_tokens = 50 (indexing); sentences_given = 10 (assistant)"
     ) in refusal
+    # A limit is not read before it is entered: the one entered stays, and every run enters its own two.
+    assert installation.limits["relevance"] == 0.31
+    assert "Changed before that and left in force: the relevance limit = 0.31" in refusal
+
+
+def test_an_indexing_setting_changed_before_a_refused_setting_of_the_assistant_is_put_back(
+    tmp_path, installation, capsys
+):
+    installation.refusals["/admin/assistant"] = "The sentences given must be a whole number from 1 to 50."
+
+    code = harness.main(
+        ["settings", "--setting", "sentences_given=51", "--setting", "passage_overlap_tokens=0",
+         "--relevance-limit", "0.31", "--checking-limit", "0.62", "--out", str(tmp_path / "in_force.json")]
+    )
+
+    assert code == 1
+    assert installation.groups["/admin/indexing-settings"] == INDEXING
+    assert installation.limits == {"relevance": 0.5, "checking": 0.5}
+    refusal = capsys.readouterr().err
+    assert "Put back as it was before the run: passage_overlap_tokens = 50 (indexing)" in refusal
+    assert "left in force" not in refusal
+
+
+def test_a_setting_that_cannot_be_put_back_after_a_refusal_is_named_as_left_in_force(tmp_path, installation, capsys):
+    installation.refusals["/admin/assistant"] = "The sentences given must be a whole number from 1 to 50."
+    installation.refuses_once_changed = "/admin/indexing-settings"
+
+    code = harness.main(
+        ["settings", "--setting", "sentences_given=51", "--setting", "passage_overlap_tokens=0",
+         "--relevance-limit", "0.31", "--checking-limit", "0.62", "--out", str(tmp_path / "in_force.json")]
+    )
+
+    assert code == 1
+    assert installation.groups["/admin/indexing-settings"]["passage_overlap_tokens"] == 0
+    refusal = capsys.readouterr().err
+    assert "Changed before that and left in force: passage_overlap_tokens = 0 (indexing)" in refusal
+    assert "could not be put back" in refusal and "Put back as it was" not in refusal
 
 
 def test_a_refusal_before_any_change_names_nothing_as_left_in_force(tmp_path, installation, capsys):
@@ -542,7 +585,7 @@ def test_a_run_sets_its_settings_and_limits_and_its_folder_holds_them_the_commit
         "checking": {"limit": 0.62, "provider": "checking", "model": CHECKING},
     }
     # A run not asked for a rebuild of the search index: none was started, and its folder speaks of none and no check.
-    assert installation.rebuilds == [] and not {"rebuild", "expected_quotes_check"} & set(run)
+    assert installation.rebuilds == [] and not {"rebuild", "expected_quotes_checks"} & set(run)
     assert run["where_models_ran"] == [
         {"purpose": "answering", "model": "qwen3:8b", "ran_on": "GPU", "as_listed": "100% GPU"},
         {"purpose": "embedding", "model": "bge-m3", "ran_on": "processor", "as_listed": "100% CPU"},
@@ -568,17 +611,20 @@ expected_quotes = [["We release every two weeks.", "Releases: We release every t
 CUT_ANEW = [{"item": "P1-01", "texts": ["Welcome. We release every two weeks.", "Ask the release manager."]}]
 
 
-def expected_quotes_checked(tmp_path, set_for_the_run, stored: list[dict] = CUT_ANEW) -> int:
-    """The check of the expected quotes of `CHECKED` against the passages `stored`, read by an invented psql, told
-    to the file `settings --out` wrote: its exit code."""
+CUT_OTHERWISE = [{"item": "P1-01", "texts": ["Welcome. We release", "every two weeks."]}]
+
+
+def expected_quotes_checked(tmp_path, set_for_the_run, stored: list[dict] = CUT_ANEW, questions="checked.toml") -> int:
+    """The check of the expected quotes of `CHECKED`, as the question file `questions`, against the passages `stored`,
+    read by an invented psql, told to the file `settings --out` wrote: its exit code."""
     load = tmp_path / "load-checked"
-    load.mkdir()
+    load.mkdir(exist_ok=True)
     (load / "identifiers.json").write_text(json.dumps({"items": {"P1-01": {"page_id": RELEASES}}}), encoding="utf-8")
-    (tmp_path / "checked.toml").write_text(CHECKED, encoding="utf-8")
+    (tmp_path / questions).write_text(CHECKED, encoding="utf-8")
     psql = tmp_path / "passages.py"
     psql.write_text(f"print({json.dumps(stored)!r})\n", encoding="utf-8")
     return harness.main(
-        ["expected-quotes", "--load", str(load), "--questions", str(tmp_path / "checked.toml"), "--check",
+        ["expected-quotes", "--load", str(load), "--questions", str(tmp_path / questions), "--check",
          "--in-force", str(set_for_the_run), "--psql", f'"{sys.executable}" "{psql}"']
     )
 
@@ -603,10 +649,12 @@ def test_a_run_with_a_rebuild_keeps_the_overlap_before_and_after_when_the_rebuil
     assert (run["named_settings_before"], run["named_settings"]) == (
         {"passage_overlap_tokens": 50}, {"passage_overlap_tokens": 0},
     )
-    assert set(run["rebuild"]) == {"started_at", "versions", "work_done_at"}
-    assert run["rebuild"]["versions"] == 412
+    assert set(run["rebuild"]) == {
+        "commit", "started_at", "versions", "work_done_at", "versions_not_rebuilt", "versions_ended_unseen",
+    }
+    assert (run["rebuild"]["versions"], run["rebuild"]["versions_not_rebuilt"]) == (412, 0)
     assert run["in_force_at"] <= run["rebuild"]["started_at"] <= run["rebuild"]["work_done_at"] <= run["started"]
-    check = run["expected_quotes_check"]
+    (check,) = run["expected_quotes_checks"]
     assert (check["passed"], check["refused"]) == (True, [])
     assert check["questions"] == str(tmp_path / "checked.toml")
     assert check["noted"] == [
@@ -623,9 +671,7 @@ def test_the_check_of_the_expected_quotes_fails_after_a_rebuild_that_cut_their_s
     harness.main(["rebuild-search-index", "--in-force", str(set_for_the_run)])
     capsys.readouterr()
 
-    code = expected_quotes_checked(
-        tmp_path, set_for_the_run, [{"item": "P1-01", "texts": ["Welcome. We release", "every two weeks."]}]
-    )
+    code = expected_quotes_checked(tmp_path, set_for_the_run, CUT_OTHERWISE)
 
     # The command of a run stops at a check that ends so; what the check found is listed.
     assert code == 1
@@ -633,7 +679,114 @@ def test_the_check_of_the_expected_quotes_fails_after_a_rebuild_that_cut_their_s
         "Q01: none of the expected quotes of key element 1 ('every two weeks') is a sentence of the current version "
         "of P1-01: 'We release every two weeks.', 'Releases: We release every two weeks.'"
     ]
-    assert json.loads(set_for_the_run.read_text(encoding="utf-8"))["expected_quotes_check"]["passed"] is False
+    (check,) = json.loads(set_for_the_run.read_text(encoding="utf-8"))["expected_quotes_checks"]
+    assert check["passed"] is False
+
+
+def rebuilt_for_a_run(tmp_path):
+    """The file of what is in force for a run that set its limits and rebuilt the search index."""
+    file = tmp_path / "in_force.json"
+    assert harness.main(["settings", "--relevance-limit", "0.31", "--checking-limit", "0.62", "--out", str(file)]) == 0
+    assert harness.main(["rebuild-search-index", "--in-force", str(file)]) == 0
+    return file
+
+
+def test_the_checks_of_two_question_files_are_kept_each_by_its_file_and_a_failed_one_is_not_replaced_by_another(
+    tmp_path, installation
+):
+    set_for_the_run = rebuilt_for_a_run(tmp_path)
+
+    codes = [
+        expected_quotes_checked(tmp_path, set_for_the_run, CUT_OTHERWISE, questions="frozen.toml"),
+        expected_quotes_checked(tmp_path, set_for_the_run, questions="development.toml"),
+    ]
+
+    assert codes == [1, 0]
+    checks = json.loads(set_for_the_run.read_text(encoding="utf-8"))["expected_quotes_checks"]
+    assert [(check["questions"], check["passed"]) for check in checks] == [
+        (str(tmp_path / "frozen.toml"), False), (str(tmp_path / "development.toml"), True),
+    ]
+
+    # The same file checked again, once the new cut of its evidence is added: its own result alone is replaced.
+    again = expected_quotes_checked(tmp_path, set_for_the_run, questions="frozen.toml")
+
+    checks = json.loads(set_for_the_run.read_text(encoding="utf-8"))["expected_quotes_checks"]
+    assert again == 0
+    assert [(check["questions"], check["passed"]) for check in checks] == [
+        (str(tmp_path / "frozen.toml"), True), (str(tmp_path / "development.toml"), True),
+    ]
+
+
+def test_nothing_is_asked_under_a_file_that_says_a_check_of_the_expected_quotes_failed(
+    tmp_path, installation, capsys
+):
+    set_for_the_run = rebuilt_for_a_run(tmp_path)
+    expected_quotes_checked(tmp_path, set_for_the_run, CUT_OTHERWISE, questions="frozen.toml")
+    expected_quotes_checked(tmp_path, set_for_the_run, questions="development.toml")
+    capsys.readouterr()
+
+    code, run = asked(tmp_path, Containers(tmp_path), "--in-force", str(set_for_the_run))
+
+    # No run folder is made, and no chat session.
+    assert (code, run) == (1, {})
+    assert installation.records == []
+    refusal = capsys.readouterr().err
+    assert "frozen.toml" in refusal and "the check of the expected quotes" in refusal
+    assert "development.toml" not in refusal
+
+
+def test_a_run_repeated_after_its_check_failed_takes_the_rebuild_over_and_its_folder_says_what_was_changed_for_it(
+    tmp_path, installation
+):
+    # The run that rebuilt set the passage overlap from 50 to 0, and stopped at its check: nothing was asked.
+    kept_by_the_first = set_for_a_run(tmp_path / "in_force_B1.json", "passage_overlap_tokens=0")
+    assert harness.main(["rebuild-search-index", "--in-force", str(kept_by_the_first)]) == 0
+    assert expected_quotes_checked(tmp_path, kept_by_the_first, CUT_OTHERWISE) == 1
+    # The run repeated once the new cut of the same evidence is in its question file: the overlap is 0 already.
+    set_for_the_run = set_for_a_run(tmp_path / "in_force_B1b.json", "passage_overlap_tokens=0")
+
+    taken_code = harness.main(
+        ["rebuild-search-index", "--in-force", str(set_for_the_run), "--taken-from", str(kept_by_the_first)]
+    )
+    checked_code = expected_quotes_checked(tmp_path, set_for_the_run)
+    code, run = asked(tmp_path, Containers(tmp_path), "--in-force", str(set_for_the_run))
+
+    assert (taken_code, checked_code, code) == (0, 0, 0)
+    # One rebuild in all, and the folder says when its work was done and that the overlap was 50 before it.
+    assert len(installation.rebuilds) == 1
+    first = json.loads(kept_by_the_first.read_text(encoding="utf-8"))
+    assert run["named_settings_before"] == {"passage_overlap_tokens": 0}
+    assert run["rebuild"]["work_done_at"] == first["rebuild"]["work_done_at"]
+    assert run["rebuild"]["taken_over_from"] == {
+        "in_force_at": first["in_force_at"],
+        "named_settings": {"passage_overlap_tokens": 0},
+        "named_settings_before": {"passage_overlap_tokens": 50},
+    }
+    assert [check["passed"] for check in run["expected_quotes_checks"]] == [True]
+
+
+@pytest.mark.parametrize(
+    ("rebuild", "said"),
+    [
+        ({"started_at": "2026-12-13T20:00:05Z", "versions": 412}, "its work was not waited for to its end"),
+        (
+            {"started_at": "2026-12-13T20:00:05Z", "versions": 412, "work_done_at": "2026-12-13T20:09:00Z",
+             "versions_not_rebuilt": 2, "versions_ended_unseen": 0},
+            "the rebuild of 2 versions failed",
+        ),
+    ],
+)
+def test_nothing_is_asked_under_a_file_that_says_the_rebuild_was_not_done_or_failed_for_a_version(
+    tmp_path, installation, capsys, rebuild, said
+):
+    set_for_the_run = set_for_a_run(tmp_path / "in_force.json")
+    in_force.told(set_for_the_run, rebuild=rebuild)
+
+    code, run = asked(tmp_path, Containers(tmp_path), "--in-force", str(set_for_the_run))
+
+    assert (code, run) == (1, {})
+    assert installation.records == []
+    assert said in capsys.readouterr().err
 
 
 def test_a_run_that_names_no_file_of_what_is_in_force_is_asked_as_before_and_still_says_where_its_models_ran(
