@@ -1,8 +1,9 @@
 """The second question file, the complex questions (spec "complex questions", "Stage 1: the question set"), as it is
-committed beside the frozen file. The question check, given the file and its counts, lists no problem; what the check
-does not hold a file to is read from the written file and the fixture: every question in a chat session with its
-place, about a quarter of each category in Lithuanian, the three guarding kinds, chains of three questions and chat
-sessions that change subject, and how each category leans on its candidates."""
+committed beside the frozen file. The question check, given the file and its counts, lists no problem, and the harness
+reads the file's chat sessions. What the check does not hold a file to is read from the written file and the fixture:
+every question in a chat session with its place, about a quarter of each category in Lithuanian, the three guarding
+kinds, chains of three questions and chat sessions that change subject, and how each category leans on its
+candidates."""
 
 import collections
 import re
@@ -10,6 +11,7 @@ import tomllib
 from pathlib import Path
 
 from course_work.services.rag.sentences import sentences
+from evaluation.harness import asking
 from evaluation.questions.check_questions import CATEGORIES, COMPLEX_SET, GUARDING_KINDS, check
 
 EVALUATION = Path(__file__).resolve().parents[2]
@@ -48,6 +50,15 @@ def test_the_question_check_given_the_second_file_and_its_counts_lists_no_proble
 
 def test_every_question_names_its_chat_session_and_its_place_in_it():
     assert [q["id"] for q in QUESTIONS if "session" not in q or "place" not in q] == []
+
+
+def test_the_harness_reads_the_file_as_chat_sessions_asked_by_the_newcomer_each_in_the_order_of_its_places():
+    read = asking.read_questions(COMPLEX_FILE)
+    asked_together = asking.chat_sessions(read)
+
+    assert (len(read), {question.asker for question in read}) == (58, {"newcomer"})
+    assert collections.Counter(len(chat_session) for chat_session in asked_together) == {1: 31, 2: 3, 3: 7}
+    assert [question.id for question in asked_together[0]] == ["C01", "C02", "C03"]
 
 
 def test_every_answerable_question_that_is_no_guarding_question_has_one_category_and_a_guarding_question_a_kind():
