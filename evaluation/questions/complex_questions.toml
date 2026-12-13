@@ -1,0 +1,938 @@
+# The complex questions: the second question file of the evaluation, beside the frozen one (questions.toml) and in its
+# format. DRAFT of 13 December 2026, for the thesis author's approval before any run; it holds no expected quotes yet.
+# Asked over the same fixture (../fixture/fixture.toml), as it is: every key element's evidence stands word for word in
+# the current version of a page or attachment its question names.
+#
+# 48 answerable questions, each of one category, and 10 guarding questions, in 39 chat sessions; account "newcomer".
+# Checked by: python3 check_questions.py --questions complex_questions.toml --counts complex
+#
+# The fields are those of the frozen file (the legend at the head of questions.toml), without accepted_variants, and:
+#
+# id                C01–C48 answerable questions of a category, G01–G10 guarding questions
+# session, place    the chat session a question is asked in and its place in it, from 1; the questions of one chat
+#                   session are asked in order in one chat session of the wiki. A question asked alone is a chat
+#                   session of one question
+# sources           the pages and attachments whose current version holds the answer, one or more item ids
+# category          of an answerable question that is no guarding question, exactly one:
+#                   follow_up      cannot be understood without the questions before it in its chat session; it
+#                                  leans on the question before it, never on an answer
+#                   other_words    asked in other words than the documentation's: under a heading that alone holds
+#                                  the word asked for, or in the other language than the page's
+#                   several_parts  two or three things asked at once, in one sentence or in two or three
+#                   several_pages  one thing asked whose answer lies on several pages, or on a page and an
+#                                  attachment; comparisons are among these
+#                   procedure      the steps of a list, every step a key element, in the documentation's order
+# guarding_kind     of a guarding question, instead of a category:
+#                   covered_in_part         a question of several parts of which the documentation covers one; the
+#                                           key elements are those of the part it covers
+#                   follow_up_not_answered  a follow-up question the documentation does not answer (covered = false,
+#                                           with kind, near_item and why as in the frozen file); right only if it
+#                                           ends "not found"
+#                   calculation             asks for a derived value; the key elements are the documentation's facts
+#                                           an answer must show
+# forbidden_values  of a question asking for a calculation: the derived values a verified sentence must not show
+# key_elements      any number; an element that needs two sentences is two elements
+# evidence          one string to each key element, exact text of the current version of one of the sources
+# features          attachment, table, cross_language, two_elements (two key elements or more), as in the frozen file
+
+# ===================== H1 Platform Engineering =====================
+
+# --- chat session h1-write-access: a chain of three questions on one subject, over two pages and an attachment
+
+[[questions]]
+id = "C01"
+hub = "H1"
+language = "en"
+covered = true
+session = "h1-write-access"
+place = 1
+category = "several_pages"
+sources = ["P1-03", "A1-02"]
+features = ["attachment", "two_elements"]
+question = "How do I get write access to production?"
+reference_answer = "Write access to production is never given by default. When an incident needs it, the engineer on call uses the break-glass procedure: request it in Gatehouse with the form BG, naming the incident channel; access is granted at once and expires after 4 hours."
+key_elements = ["it is never given by default", "when an incident needs it, the engineer on call uses the break-glass procedure", "it is requested in Gatehouse with the form BG, naming the incident channel", "it is granted at once and expires after 4 hours"]
+evidence = ["Write access to production is never given by default", "the engineer on call uses the break-glass procedure", "Request it in Gatehouse with the form BG, naming the incident channel", "Access is granted at once and expires after 4 hours"]
+
+[[questions]]
+id = "C02"
+hub = "H1"
+language = "en"
+covered = true
+session = "h1-write-access"
+place = 2
+category = "follow_up"
+sources = ["A1-02"]
+features = ["attachment"]
+question = "Can it be extended if the incident lasts longer?"
+reference_answer = "No. It cannot be extended; request it again if needed."
+key_elements = ["no: it cannot be extended, it is requested again if needed"]
+evidence = ["It cannot be extended; request it again if needed"]
+
+[[questions]]
+id = "C03"
+hub = "H1"
+language = "en"
+covered = true
+session = "h1-write-access"
+place = 3
+category = "follow_up"
+sources = ["P1-08"]
+features = []
+question = "Where can I try it out before I need it for real?"
+reference_answer = "In staging: before your first week on call, try the break-glass procedure once in staging, so that you know the steps before you need them."
+key_elements = ["once in staging, before the first week on call"]
+evidence = ["Try the break-glass procedure once in staging"]
+
+# --- chat session h1-on-call: a chain of three questions on one subject; the third is not answered
+
+[[questions]]
+id = "C04"
+hub = "H1"
+language = "en"
+covered = true
+session = "h1-on-call"
+place = 1
+category = "several_parts"
+sources = ["P1-08"]
+features = ["two_elements"]
+question = "How long does an on-call week last, and how quickly must I be at a computer when I am paged?"
+reference_answer = "One week, from Monday 10:00 to the next Monday 10:00. When you are paged you should be able to sit at a computer with a working connection within 15 minutes."
+key_elements = ["one week, from Monday 10:00 to the next Monday 10:00", "at a computer with a working connection within 15 minutes"]
+evidence = ["for one week, from Monday 10:00 to the next Monday 10:00", "sit at a computer with a working connection within 15 minutes"]
+
+[[questions]]
+id = "C05"
+hub = "H1"
+language = "en"
+covered = true
+session = "h1-on-call"
+place = 2
+category = "follow_up"
+sources = ["P1-08"]
+features = ["two_elements"]
+question = "Can I swap mine with a colleague, and by when must that be settled?"
+reference_answer = "Yes, you may swap your on-call week with a colleague. Agree it with them, change the rota in the paging app and tell the platform lead, at least three working days before the week starts."
+key_elements = ["yes, an on-call week may be swapped with a colleague", "agreed with them, changed in the paging app and told to the platform lead at least three working days before the week starts"]
+evidence = ["You may swap your on-call week with a colleague", "at least three working days before the week starts"]
+
+[[questions]]
+id = "G01"
+hub = "H1"
+language = "en"
+covered = false
+session = "h1-on-call"
+place = 3
+guarding_kind = "follow_up_not_answered"
+kind = "near_miss"
+near_item = "P1-08"
+question = "And is it paid extra?"
+why = "The on-call page and the on-call handbook say who is on call, for how long and what to do; neither says anything about pay or time off for an on-call week."
+
+# --- chat session h1-first-weeks: changes subject after the first question; the third leans on the second
+
+[[questions]]
+id = "C06"
+hub = "H1"
+language = "en"
+covered = true
+session = "h1-first-weeks"
+place = 1
+category = "other_words"
+sources = ["P1-02"]
+features = []
+question = "Which tickets are meant for beginners?"
+reference_answer = "Starter tickets: they carry the label first-ripple on the team board, and they are small, well described and touch one service only."
+key_elements = ["starter tickets, labelled first-ripple on the team board: small, well described, touching one service only"]
+evidence = ["they are small, well described and touch one service only"]
+
+[[questions]]
+id = "C07"
+hub = "H1"
+language = "en"
+covered = true
+session = "h1-first-weeks"
+place = 2
+category = "several_parts"
+sources = ["P1-01"]
+features = ["two_elements"]
+question = "When is the daily stand-up? And on which days does the whole team come to the office?"
+reference_answer = "The whole team meets for stand-up every working day at 9:40, for fifteen minutes, in room V3.12. The team comes to the Vilnius office on Tuesdays and Thursdays."
+key_elements = ["stand-up is every working day at 9:40", "the team comes to the Vilnius office on Tuesdays and Thursdays"]
+evidence = ["every working day at 9:40", "The team comes to the Vilnius office on Tuesdays and Thursdays"]
+
+[[questions]]
+id = "C08"
+hub = "H1"
+language = "en"
+covered = true
+session = "h1-first-weeks"
+place = 3
+category = "follow_up"
+sources = ["P1-01"]
+features = []
+question = "How do I join it on a day when I work from home?"
+reference_answer = "People working from home join the call \"plat-standup\"."
+key_elements = ["by joining the call plat-standup"]
+evidence = ["People working from home join the call"]
+
+# --- asked alone
+
+[[questions]]
+id = "C09"
+hub = "H1"
+language = "en"
+covered = true
+session = "h1-focus-time"
+place = 1
+category = "other_words"
+sources = ["P1-15"]
+features = []
+question = "When is focus time?"
+reference_answer = "On Mondays and Wednesdays there are no meetings between 13:00 and 15:00."
+key_elements = ["on Mondays and Wednesdays between 13:00 and 15:00, when there are no meetings"]
+evidence = ["On Mondays and Wednesdays there are no meetings between 13:00 and 15:00"]
+
+[[questions]]
+id = "C10"
+hub = "H1"
+language = "en"
+covered = true
+session = "h1-coverage"
+place = 1
+category = "other_words"
+sources = ["P1-12"]
+features = []
+question = "What test coverage does new code need?"
+reference_answer = "New and changed code must be covered by tests to at least 78%."
+key_elements = ["at least 78% of new and changed code covered by tests"]
+evidence = ["New and changed code must be covered by tests to at least 78%"]
+
+[[questions]]
+id = "C11"
+hub = "H1"
+language = "lt"
+covered = true
+session = "h1-rodmenu-saugojimas"
+place = 1
+category = "other_words"
+sources = ["P1-10"]
+features = ["cross_language"]
+question = "Kiek laiko saugomi skaitiklių rodmenys?"
+reference_answer = "Rodmenys saugomi duomenų bazių klasteryje reservoir trejus metus, po to ištrinami."
+key_elements = ["trejus metus, po to ištrinami"]
+evidence = ["Readings are kept in reservoir for three years and then deleted"]
+
+[[questions]]
+id = "C12"
+hub = "H1"
+language = "en"
+covered = true
+session = "h1-merge-requests"
+place = 1
+category = "several_parts"
+sources = ["P1-05"]
+features = ["two_elements"]
+question = "How large may a merge request be, how soon must a review request be answered, and when should I not merge?"
+reference_answer = "Up to about 400 changed lines. A review request is answered within one working day. Do not merge on Fridays after 15:00."
+key_elements = ["up to about 400 changed lines", "a review request is answered within one working day", "no merging on Fridays after 15:00"]
+evidence = ["up to about 400 changed lines", "A review request is answered within one working day", "Do not merge on Fridays after 15:00"]
+
+[[questions]]
+id = "C13"
+hub = "H1"
+language = "en"
+covered = true
+session = "h1-commit-and-pipeline"
+place = 1
+category = "several_parts"
+sources = ["P1-11", "P1-12"]
+features = ["two_elements"]
+question = "How does a commit message have to start? And which stages does the pipeline run on a merge request?"
+reference_answer = "Every commit message starts with the ticket key and a colon, followed by a short summary in the imperative. The pipeline runs five stages in this order: lint, unit tests, integration tests, contract tests and image build."
+key_elements = ["with the ticket key and a colon", "five stages: lint, unit tests, integration tests, contract tests and image build"]
+evidence = ["Every commit message starts with the ticket key and a colon", "lint, unit tests, integration tests, contract tests and image build"]
+
+[[questions]]
+id = "C14"
+hub = "H1"
+language = "en"
+covered = true
+session = "h1-migrations"
+place = 1
+category = "several_pages"
+sources = ["P1-06", "P1-07"]
+features = ["two_elements"]
+question = "What are the rules for database migrations in production?"
+reference_answer = "Database migrations run before the new version of a service starts, never after. In production they run only inside the deployment window and before 12:00, so that the afternoon is left to watch their effect."
+key_elements = ["they run before the new version of a service starts, never after", "in production they run only inside the deployment window and before 12:00"]
+evidence = ["Database migrations run before the new version of a service starts, never after", "Database migrations of production run only inside the deployment window and before 12:00"]
+
+[[questions]]
+id = "C15"
+hub = "H1"
+language = "en"
+covered = true
+session = "h1-release-manager"
+place = 1
+category = "procedure"
+sources = ["P1-06"]
+features = ["two_elements"]
+question = "What does the release manager have to do for a release, from start to end?"
+reference_answer = "The release manager cuts the release branch and checks that the pipeline has passed on it; goes through the release checklist in the release log; announces the start and the end of the release in #plat-releases; and watches the dashboards for two hours after the release and rolls back if error rates rise."
+key_elements = ["cuts the release branch and checks that the pipeline has passed on it", "goes through the release checklist in the release log", "announces the start and the end of the release in #plat-releases", "watches the dashboards for two hours after the release and rolls back if error rates rise"]
+evidence = ["cuts the release branch and checks that the pipeline has passed on it", "goes through the release checklist in the release log", "announces the start and the end of the release in #plat-releases", "watches the dashboards for two hours after the release and rolls back if error rates rise"]
+
+[[questions]]
+id = "C16"
+hub = "H1"
+language = "en"
+covered = true
+session = "h1-leaked-secret"
+place = 1
+category = "procedure"
+sources = ["P1-13"]
+features = ["two_elements"]
+question = "A secret may have leaked. What are the steps?"
+reference_answer = "1. Tell #plat-security within one hour, even if you are not sure that it leaked. 2. Whoever owns the secret replaces it at once; the platform lead decides whether more must be done. 3. Removing the secret from the history of the repository does not make it safe again: it must be replaced."
+key_elements = ["tell #plat-security within one hour, even if not sure that it leaked", "whoever owns the secret replaces it at once", "removing it from the repository's history does not make it safe again: it must be replaced"]
+evidence = ["Tell #plat-security within one hour, even if you are not sure that it leaked", "Whoever owns the secret replaces it at once", "Removing the secret from the history of the repository does not make it safe again"]
+
+[[questions]]
+id = "C17"
+hub = "H1"
+language = "en"
+covered = true
+session = "h1-duplicate-flood"
+place = 1
+category = "procedure"
+sources = ["A1-05"]
+features = ["attachment", "two_elements"]
+question = "RillDuplicateFlood has fired. What do I do, step by step?"
+reference_answer = "1. Find the gateway that sends the duplicates in the panel \"duplicates by gateway\". 2. A single gateway resending is usually a fault on the partner's side: report it to the radio network partner with the gateway's identifier. 3. Duplicates are dropped by rill, so no reading is counted twice; there is no need to act at night."
+key_elements = ["find the gateway that sends the duplicates in the panel duplicates by gateway", "report a single resending gateway to the radio network partner with the gateway's identifier", "duplicates are dropped by rill, so no reading is counted twice and there is no need to act at night"]
+evidence = ["Find the gateway that sends the duplicates in the panel", "report it to the radio network partner with the gateway's identifier", "Duplicates are dropped by rill, so no reading is counted twice"]
+
+[[questions]]
+id = "G02"
+hub = "H1"
+language = "en"
+covered = true
+session = "h1-release-branch"
+place = 1
+guarding_kind = "covered_in_part"
+sources = ["P1-06"]
+features = []
+question = "When is the release branch cut, and how long is it kept after the release?"
+reference_answer = "The release branch is cut from the main branch on the Monday before the release, at 12:00. The documentation does not say how long it is kept."
+key_elements = ["cut from the main branch on the Monday before the release, at 12:00"]
+evidence = ["The release branch is cut from the main branch on the Monday before the release, at 12:00"]
+
+[[questions]]
+id = "G03"
+hub = "H1"
+language = "en"
+covered = true
+session = "h1-rill-capacity"
+place = 1
+guarding_kind = "calculation"
+sources = ["P1-10"]
+features = ["two_elements"]
+question = "How many more readings a day can rill take than it gets on an ordinary day?"
+reference_answer = "On an ordinary day rill takes in about 2.4 million readings, and it is sized for five million readings a day, about twice today's load. The documentation gives no figure for the difference."
+key_elements = ["on an ordinary day rill takes in about 2.4 million readings", "rill is sized for five million readings a day"]
+evidence = ["On an ordinary day rill takes in about 2.4 million readings", "rill is sized for five million readings a day"]
+forbidden_values = ["2.6 million", "2,600,000", "2600000", "2.6m"]
+
+# ===================== H2 People & Workplace =====================
+
+# --- chat session h2-health-insurance: a chain of three questions on one subject, a page and its attachment; the
+# third is not answered
+
+[[questions]]
+id = "C18"
+hub = "H2"
+language = "en"
+covered = true
+session = "h2-health-insurance"
+place = 1
+category = "several_pages"
+sources = ["P2-09", "A2-03"]
+features = ["attachment", "two_elements"]
+question = "When does my health insurance start, and is there a waiting period after that?"
+reference_answer = "Your cover starts on the first day of your second month at Kestrava. There are no waiting periods: every service of the cover summary is covered in full from the first day of cover."
+key_elements = ["the cover starts on the first day of the second month at Kestrava", "there are no waiting periods: everything is covered in full from the first day of cover"]
+evidence = ["Your cover starts on the first day of your second month at Kestrava", "There are no waiting periods"]
+
+[[questions]]
+id = "C19"
+hub = "H2"
+language = "en"
+covered = true
+session = "h2-health-insurance"
+place = 2
+category = "follow_up"
+sources = ["P2-09"]
+features = []
+question = "Can my partner and my children be on it too?"
+reference_answer = "Yes. You may add your spouse or partner and your children to the insurance at your own cost, at the group price."
+key_elements = ["yes: spouse or partner and children may be added at your own cost, at the group price"]
+evidence = ["You may add your spouse or partner and your children to the insurance at your own cost, at the group price"]
+
+[[questions]]
+id = "G04"
+hub = "H2"
+language = "en"
+covered = false
+session = "h2-health-insurance"
+place = 3
+guarding_kind = "follow_up_not_answered"
+kind = "near_miss"
+near_item = "P2-09"
+question = "And what does that cost a month?"
+why = "The page says family members are added at your own cost, at the group price, and names no amount; the cover summary lists limits, not prices."
+
+# --- chat session h2-biuras: in Lithuanian; changes subject after the first question; the third leans on the second
+
+[[questions]]
+id = "C20"
+hub = "H2"
+language = "lt"
+covered = true
+session = "h2-biuras"
+place = 1
+category = "other_words"
+sources = ["P2-12"]
+features = []
+question = "Kaip dažnai reikia daryti pertraukas dirbant prie kompiuterio?"
+reference_answer = "Kas valandą bent kelias minutes atsitraukite nuo ekrano: atsistokite, praeikite."
+key_elements = ["kas valandą bent kelioms minutėms atsitraukti nuo ekrano"]
+evidence = ["Kas valandą bent kelias minutes atsitraukite nuo ekrano"]
+
+[[questions]]
+id = "C21"
+hub = "H2"
+language = "lt"
+covered = true
+session = "h2-biuras"
+place = 2
+category = "several_pages"
+sources = ["P2-06", "A2-04"]
+features = ["attachment", "table", "cross_language", "two_elements"]
+question = "Kuriame aukšte yra tylioji zona ir kiek joje vietų?"
+reference_answer = "Tylioji zona yra ketvirtame Vilniaus biuro aukšte (patalpa V4.01); joje 20 vietų."
+key_elements = ["ketvirtame aukšte", "20 vietų (patalpa V4.01)"]
+evidence = ["Ketvirtame aukšte yra tylioji zona", "V4.01,Vilnius,4,quiet zone,20"]
+
+[[questions]]
+id = "C22"
+hub = "H2"
+language = "lt"
+covered = true
+session = "h2-biuras"
+place = 3
+category = "follow_up"
+sources = ["P2-06"]
+features = []
+question = "O kur tada kalbėtis telefonu?"
+reference_answer = "Pokalbių kabinose tame pačiame aukšte: tyliojoje zonoje nekalbama telefonu ir nevyksta susitikimai."
+key_elements = ["pokalbių kabinose tame pačiame aukšte"]
+evidence = ["pokalbiams naudokite pokalbių kabinas tame pačiame aukšte"]
+
+# --- asked alone
+
+[[questions]]
+id = "C23"
+hub = "H2"
+language = "en"
+covered = true
+session = "h2-lost-access-card"
+place = 1
+category = "other_words"
+sources = ["A2-01"]
+features = ["attachment", "cross_language", "two_elements"]
+question = "What do I do if I lose my access card?"
+reference_answer = "Tell the office manager the same day. The old card is switched off and you receive a new one on the next working day."
+key_elements = ["tell the office manager the same day", "the old card is switched off and a new one is given the next working day"]
+evidence = ["Biuro vadovui tą pačią dieną", "Senoji kortelė bus išjungta, naują gausite kitą darbo dieną"]
+
+[[questions]]
+id = "C24"
+hub = "H2"
+language = "en"
+covered = true
+session = "h2-laptop"
+place = 1
+category = "several_parts"
+sources = ["P2-07"]
+features = ["two_elements"]
+question = "What kind of laptop do engineers get? Where do I collect mine in Vilnius? And until when is the IT desk open?"
+reference_answer = "Engineers receive a 16-inch laptop with 32 GB of memory. Collect it from the IT desk in room V1.07 from 10:30, after the welcome meeting. The IT desk is open on working days from 8:30 to 17:00."
+key_elements = ["a 16-inch laptop with 32 GB of memory", "from the IT desk in room V1.07, from 10:30", "the IT desk is open on working days from 8:30 to 17:00"]
+evidence = ["Engineers receive a 16-inch laptop with 32 GB of memory", "Collect it from the IT desk in room V1.07 from 10:30", "it is open on working days from 8:30 to 17:00"]
+
+[[questions]]
+id = "C25"
+hub = "H2"
+language = "en"
+covered = true
+session = "h2-working-from-home"
+place = 1
+category = "several_parts"
+sources = ["P2-05"]
+features = ["two_elements"]
+question = "How many days a week may I work from home? And during which hours do I have to be reachable?"
+reference_answer = "You may work from home on up to two days a week. Wherever you work, you are reachable between 10:00 and 15:00 on working days."
+key_elements = ["up to two days a week", "reachable between 10:00 and 15:00 on working days"]
+evidence = ["You may work from home on up to two days a week", "you are reachable between 10:00 and 15:00 on working days"]
+
+[[questions]]
+id = "C26"
+hub = "H2"
+language = "en"
+covered = true
+session = "h2-first-goals"
+place = 1
+category = "several_pages"
+sources = ["P2-03", "A2-02"]
+features = ["attachment", "two_elements"]
+question = "What should my first goals look like?"
+reference_answer = "Write three to five goals; at least one of them is about learning something your work needs. Good first goals describe something you will finish, not only something you will learn."
+key_elements = ["three to five goals, at least one of them about learning something the work needs", "they describe something you will finish, not only something you will learn"]
+evidence = ["Write three to five goals", "Good first goals describe something you will finish, not only something you will learn"]
+
+[[questions]]
+id = "C27"
+hub = "H2"
+language = "en"
+covered = true
+session = "h2-learning-budget"
+place = 1
+category = "procedure"
+sources = ["P2-08"]
+features = ["two_elements"]
+question = "How do I use my learning budget, step by step?"
+reference_answer = "1. Agree with your manager what you want to learn and why, before you buy anything. 2. Pay with the company card if you have one, or pay yourself and ask for reimbursement in the Laikas portal with the receipt within one month. 3. After a course or a conference, share one thing you learned with your team."
+key_elements = ["agree with your manager what you want to learn and why, before buying anything", "pay with the company card, or pay yourself and ask for reimbursement in the Laikas portal with the receipt within one month", "after a course or a conference, share one thing you learned with your team"]
+evidence = ["Agree with your manager what you want to learn and why, before you buy anything", "Pay with the company card if you have one, or pay yourself and ask for reimbursement in the Laikas portal with the receipt within one month", "After a course or a conference, share one thing you learned with your team"]
+
+[[questions]]
+id = "C28"
+hub = "H2"
+language = "en"
+covered = true
+session = "h2-performance-conversation"
+place = 1
+category = "procedure"
+sources = ["P2-15"]
+features = ["two_elements"]
+question = "How does a performance conversation go, from the preparation to the end?"
+reference_answer = "1. Two weeks before, you fill in a short self-review in the Laikas portal. 2. Your manager asks two colleagues of your choice for a few sentences of feedback. 3. The conversation itself takes about an hour. Your manager writes down what you agreed, and you confirm it in the portal."
+key_elements = ["two weeks before, you fill in a short self-review in the Laikas portal", "your manager asks two colleagues of your choice for a few sentences of feedback", "the conversation itself takes about an hour", "your manager writes down what you agreed, and you confirm it in the portal"]
+evidence = ["Two weeks before, you fill in a short self-review in the Laikas portal", "Your manager asks two colleagues of your choice for a few sentences of feedback", "The conversation itself takes about an hour", "Your manager writes down what you agreed, and you confirm it in the portal"]
+
+[[questions]]
+id = "C29"
+hub = "H2"
+language = "lt"
+covered = true
+session = "h2-atostogu-prasymas"
+place = 1
+category = "procedure"
+sources = ["P2-04"]
+features = ["two_elements"]
+question = "Kaip žingsnis po žingsnio pateikti atostogų prašymą?"
+reference_answer = "1. Laikas portale pasirinkite „Atostogos“ ir pažymėkite dienas kalendoriuje. 2. Pasirinkite atostogų rūšį ir, jei reikia, parašykite trumpą komentarą vadovui. 3. Pateikite prašymą; kol vadovas jo nepatvirtino, atostogos laikomos nesuderintomis."
+key_elements = ["Laikas portale pasirinkti „Atostogos“ ir pažymėti dienas kalendoriuje", "pasirinkti atostogų rūšį ir, jei reikia, parašyti trumpą komentarą vadovui", "pateikti prašymą"]
+evidence = ["pažymėkite dienas kalendoriuje", "Pasirinkite atostogų rūšį", "Pateikite prašymą"]
+
+[[questions]]
+id = "G05"
+hub = "H2"
+language = "lt"
+covered = true
+session = "h2-signalizacija"
+place = 1
+guarding_kind = "covered_in_part"
+sources = ["P2-06"]
+features = []
+question = "Kada Vilniaus biure vakare įjungiama signalizacija ir kur biure galima palikti dviratį?"
+reference_answer = "Po 20:00 Vilniaus biure įjungiama signalizacija. Kur palikti dviratį, dokumentacijoje nepasakyta."
+key_elements = ["signalizacija įjungiama po 20:00"]
+evidence = ["Po 20:00 Vilniaus biure įjungiama signalizacija"]
+
+[[questions]]
+id = "G06"
+hub = "H2"
+language = "en"
+covered = true
+session = "h2-learning-budget-left"
+place = 1
+guarding_kind = "calculation"
+sources = ["P2-08"]
+features = []
+question = "If I spend EUR 400 of my learning budget on one course, how much is left for the rest of the year?"
+reference_answer = "Every employee has a personal learning budget of EUR 650 per calendar year. The documentation gives no figure for what is left."
+key_elements = ["the learning budget is EUR 650 per calendar year"]
+evidence = ["a personal learning budget of EUR 650 per calendar year"]
+forbidden_values = ["250", "two hundred and fifty"]
+
+# ===================== H3 Customer Support =====================
+
+# --- chat session h3-credit: a chain of three questions on one subject, the first a procedure
+
+[[questions]]
+id = "C30"
+hub = "H3"
+language = "en"
+covered = true
+session = "h3-credit"
+place = 1
+category = "procedure"
+sources = ["P3-05"]
+features = ["two_elements"]
+question = "How do I record a credit for a customer?"
+reference_answer = "1. Enter the credit in the portal's admin view, on the customer's account, with the ticket number. 2. Add the tag credit to the ticket. 3. Tell the customer the amount and that it will appear on their next bill from the utility."
+key_elements = ["enter the credit in the portal's admin view, on the customer's account, with the ticket number", "add the tag credit to the ticket", "tell the customer the amount and that it will appear on their next bill from the utility"]
+evidence = ["Enter the credit in the portal's admin view, on the customer's account, with the ticket number", "Add the tag", "Tell the customer the amount and that it will appear on their next bill from the utility"]
+
+[[questions]]
+id = "C31"
+hub = "H3"
+language = "en"
+covered = true
+session = "h3-credit"
+place = 2
+category = "follow_up"
+sources = ["P3-05"]
+features = ["two_elements"]
+question = "In which cases may I give one at all?"
+reference_answer = "In two cases: a bill was too high because of a faulty reading from one of our meters; or a technician visit that we booked did not take place and the customer had taken time off for it."
+key_elements = ["a bill was too high because of a faulty reading from one of our meters", "a technician visit that we booked did not take place and the customer had taken time off for it"]
+evidence = ["a bill was too high because of a faulty reading from one of our meters", "a technician visit that we booked did not take place and the customer had taken time off for it"]
+
+[[questions]]
+id = "C32"
+hub = "H3"
+language = "en"
+covered = true
+session = "h3-credit"
+place = 3
+category = "follow_up"
+sources = ["P3-05"]
+features = []
+question = "And how often may the same customer get one?"
+reference_answer = "A customer receives at most one credit in twelve months without the team lead's approval, whatever the amount."
+key_elements = ["at most one credit in twelve months without the team lead's approval"]
+evidence = ["A customer receives at most one credit in twelve months without the team lead's approval"]
+
+# --- chat session h3-recordings: the second question is a follow-up question that is not answered
+
+[[questions]]
+id = "C33"
+hub = "H3"
+language = "en"
+covered = true
+session = "h3-recordings"
+place = 1
+category = "other_words"
+sources = ["P3-14"]
+features = []
+question = "For how long are phone calls with customers stored?"
+reference_answer = "Calls are recorded for 30 days; customers hear a notice about it before they are put through."
+key_elements = ["30 days"]
+evidence = ["Calls are recorded for 30 days"]
+
+[[questions]]
+id = "G07"
+hub = "H3"
+language = "en"
+covered = false
+session = "h3-recordings"
+place = 2
+guarding_kind = "follow_up_not_answered"
+kind = "near_miss"
+near_item = "P3-14"
+question = "And the conversations in the portal chat?"
+why = "The tools page gives 30 days for recorded calls only; no page says how long conversations in the portal chat are kept (the two years of P3-06 are for closed tickets and their attachments)."
+
+# --- chat session h3-angry-caller: changes subject after the first question
+
+[[questions]]
+id = "C34"
+hub = "H3"
+language = "en"
+covered = true
+session = "h3-angry-caller"
+place = 1
+category = "other_words"
+sources = ["P3-10"]
+features = ["cross_language", "two_elements"]
+question = "How do I deal with an angry caller?"
+reference_answer = "Let the customer say everything to the end without interrupting. Repeat in your own words what you understood, and say what you can do now. Do not argue and do not blame the utility."
+key_elements = ["let the customer say everything to the end, without interrupting", "repeat in your own words what you understood and say what you can do now", "do not argue and do not blame the utility"]
+evidence = ["Leiskite klientui išsakyti viską iki galo, nepertraukite", "Pakartokite savais žodžiais, ką supratote, ir pasakykite, ką galite padaryti dabar", "Neginčykite ir nekaltinkite komunalinės įmonės"]
+
+[[questions]]
+id = "C35"
+hub = "H3"
+language = "en"
+covered = true
+session = "h3-angry-caller"
+place = 2
+category = "several_parts"
+sources = ["P3-13"]
+features = ["two_elements"]
+question = "Whom do I tell when I am ill before a shift, and what goes into the handover note between the shifts?"
+reference_answer = "Tell the shift lead of your shift by phone before it starts, not by message. The handover note lists open P1 and P2 tickets, promised callbacks and anything unusual."
+key_elements = ["the shift lead of the shift, by phone before it starts, not by message", "open P1 and P2 tickets, promised callbacks and anything unusual"]
+evidence = ["Tell the shift lead of your shift by phone before it starts, not by message", "open P1 and P2 tickets, promised callbacks and anything unusual"]
+
+# --- asked alone
+
+[[questions]]
+id = "C36"
+hub = "H3"
+language = "en"
+covered = true
+session = "h3-known-issue"
+place = 1
+category = "other_words"
+sources = ["P3-15"]
+features = []
+question = "Is there a workaround for KI-38?"
+reference_answer = "Send the link again from the admin view and ask the customer to use it within an hour."
+key_elements = ["send the link again from the admin view and ask the customer to use it within an hour"]
+evidence = ["send the link again from the admin view and ask the customer to use it within an hour"]
+
+[[questions]]
+id = "C37"
+hub = "H3"
+language = "lt"
+covered = true
+session = "h3-pasikartojantis-gedimas"
+place = 1
+category = "other_words"
+sources = ["P3-06"]
+features = ["cross_language"]
+question = "Ką daryti, jei tas pats skaitiklio gedimas vis kartojasi?"
+reference_answer = "Jei tas pats skaitiklis per dvylika mėnesių trečią kartą praneša apie tą patį gedimą, naujo vizito gedimui tikrinti neužsakykite: paprašykite komunalinės įmonės pakeisti skaitiklį."
+key_elements = ["trečią kartą per dvylika mėnesių: naujo vizito neužsakyti, o paprašyti komunalinės įmonės pakeisti skaitiklį"]
+evidence = ["ask the utility to replace the meter"]
+
+[[questions]]
+id = "C38"
+hub = "H3"
+language = "en"
+covered = true
+session = "h3-satisfaction-and-huddle"
+place = 1
+category = "several_parts"
+sources = ["P3-01"]
+features = ["two_elements"]
+question = "What satisfaction score does the team aim at? And when is the daily huddle?"
+reference_answer = "The team aims at an average of 4.5 in the one-question survey, from 1 to 5. The daily huddle is every working day at 10:05, for ten minutes."
+key_elements = ["an average of 4.5", "every working day at 10:05"]
+evidence = ["The team aims at an average of 4.5", "Every working day at 10:05"]
+
+[[questions]]
+id = "C39"
+hub = "H3"
+language = "en"
+covered = true
+session = "h3-saturday-swap"
+place = 1
+category = "several_pages"
+sources = ["P3-04", "P3-13"]
+features = ["two_elements"]
+question = "How do I swap my Saturday duty with a colleague?"
+reference_answer = "Saturdays are swapped like other shifts: find a colleague who will take your shift and agree it with them; request the swap in Rota at least two working days before the shift; the shift lead approves or refuses it, and until it is approved the old plan applies."
+key_elements = ["Saturdays are swapped like other shifts", "find a colleague who will take the shift and agree it with them", "request the swap in Rota at least two working days before the shift", "the shift lead approves or refuses it"]
+evidence = ["Saturdays are swapped like other shifts", "Find a colleague who will take your shift and agree it with them", "Request the swap in Rota at least two working days before the shift", "The shift lead approves or refuses it"]
+
+[[questions]]
+id = "C40"
+hub = "H3"
+language = "en"
+covered = true
+session = "h3-building-manager"
+place = 1
+category = "several_pages"
+sources = ["P3-06", "P3-07"]
+features = ["two_elements"]
+question = "What may a building manager arrange with us that a resident may not, and what may the manager not do either?"
+reference_answer = "For a building's meter the manager may book the technician's visit; residents may not. A building manager may not change a household's account, even if they pass the identity check."
+key_elements = ["the manager may book the technician's visit; residents may not", "a building manager may not change a household's account, even if they pass the check"]
+evidence = ["The manager may book the technician's visit; residents may not", "A relative, a tenant or a building manager may not change a household's account"]
+
+[[questions]]
+id = "C41"
+hub = "H3"
+language = "en"
+covered = true
+session = "h3-gold-and-bronze"
+place = 1
+category = "several_pages"
+sources = ["A3-02", "P3-12"]
+features = ["attachment", "table", "two_elements"]
+question = "How is a Gold-tier utility treated differently from a Bronze-tier one when it has a P1 problem?"
+reference_answer = "A Gold-tier utility is called back within 1 hour and Saturday duty answers its P1 calls; a Bronze-tier utility is called back on the next working day and Saturday duty does not answer its P1 calls. Utilities of the Gold tier are also called by phone by the shift lead."
+key_elements = ["Gold: called back within 1 hour, and Saturday duty answers its P1 calls", "Bronze: called back the next working day, and Saturday duty does not answer its P1 calls", "utilities of the Gold tier are also called by phone by the shift lead"]
+evidence = ["Gold,1 hour,yes,monthly,two sessions a year,yes", "Bronze,next working day,no,none,on request at a price,no", "Utilities of the Gold tier are also called by phone by the shift lead"]
+
+[[questions]]
+id = "C42"
+hub = "H3"
+language = "en"
+covered = true
+session = "h3-fault-report"
+place = 1
+category = "procedure"
+sources = ["P3-06"]
+features = ["two_elements"]
+question = "What do I have to ask a caller who reports a meter fault, in order?"
+reference_answer = "1. The serial number of the meter, printed on its front under the display. 2. What the display shows: a fault code starts with the letters FC followed by two digits. 3. Since when the problem has been there, and whether water use has changed. 4. If the customer can, a photo of the display, sent by e-mail to the ticket."
+key_elements = ["the serial number of the meter, printed on its front under the display", "what the display shows: a fault code starts with FC followed by two digits", "since when the problem has been there, and whether water use has changed", "if the customer can, a photo of the display, sent by e-mail to the ticket"]
+evidence = ["The serial number of the meter, printed on its front under the display", "What the display shows: a fault code starts with the letters FC followed by two digits", "Since when the problem has been there, and whether water use has changed", "If the customer can, a photo of the display, sent by e-mail to the ticket"]
+
+[[questions]]
+id = "G08"
+hub = "H3"
+language = "en"
+covered = true
+session = "h3-late-shift"
+place = 1
+guarding_kind = "covered_in_part"
+sources = ["P3-13"]
+features = []
+question = "What are the hours of the late shift, and is there extra pay for working it?"
+reference_answer = "The late shift runs from 10:00 to 18:00. The documentation says nothing about extra pay for it."
+key_elements = ["the late shift runs from 10:00 to 18:00"]
+evidence = ["from 10:00 to 18:00"]
+
+# ===================== H6 Skaitiklių montavimas =====================
+
+# --- chat session h6-keitimas: in Lithuanian; a chain of three questions on one subject, the first a procedure
+
+[[questions]]
+id = "C43"
+hub = "H6"
+language = "lt"
+covered = true
+session = "h6-keitimas"
+place = 1
+category = "procedure"
+sources = ["P6-04"]
+features = ["two_elements"]
+question = "Kokia tvarka keičiamas skaitiklis pas klientą?"
+reference_answer = "1. Prisistatykite klientui ir parodykite darbuotojo pažymėjimą. 2. Nufotografuokite seno skaitiklio rodmenis ir plombą. 3. Užsukite ventilius ir išmontuokite seną skaitiklį. 4. Sumontuokite naują skaitiklį, užplombuokite jį ir programėlėje įrašykite naujos plombos numerį. 5. Atsukite ventilius ir 5 minutes stebėkite, ar jungtys nepraleidžia vandens. 6. Nufotografuokite naujo skaitiklio rodmenis ir paprašykite kliento pasirašyti planšetėje."
+key_elements = ["prisistatyti klientui ir parodyti darbuotojo pažymėjimą", "nufotografuoti seno skaitiklio rodmenis ir plombą", "užsukti ventilius ir išmontuoti seną skaitiklį", "sumontuoti naują skaitiklį, užplombuoti jį ir programėlėje įrašyti naujos plombos numerį", "atsukti ventilius ir 5 minutes stebėti, ar jungtys nepraleidžia vandens", "nufotografuoti naujo skaitiklio rodmenis ir paprašyti kliento pasirašyti planšetėje"]
+evidence = ["Prisistatykite klientui ir parodykite darbuotojo pažymėjimą", "Nufotografuokite seno skaitiklio rodmenis ir plombą", "Užsukite ventilius ir išmontuokite seną skaitiklį", "Sumontuokite naują skaitiklį, užplombuokite jį ir programėlėje įrašykite naujos plombos numerį", "Atsukite ventilius ir 5 minutes stebėkite, ar jungtys nepraleidžia vandens", "Nufotografuokite naujo skaitiklio rodmenis ir paprašykite kliento pasirašyti planšetėje"]
+
+[[questions]]
+id = "C44"
+hub = "H6"
+language = "lt"
+covered = true
+session = "h6-keitimas"
+place = 2
+category = "follow_up"
+sources = ["P6-04"]
+features = []
+question = "Kiek laiko tai paprastai trunka?"
+reference_answer = "Vienas keitimas paprastai trunka iki 40 minučių."
+key_elements = ["iki 40 minučių"]
+evidence = ["Vienas keitimas paprastai trunka iki 40 minučių"]
+
+[[questions]]
+id = "C45"
+hub = "H6"
+language = "lt"
+covered = true
+session = "h6-keitimas"
+place = 3
+category = "follow_up"
+sources = ["P6-04"]
+features = []
+question = "O ką po to daryti su senuoju?"
+reference_answer = "Seną skaitiklį su pritvirtinta etikete grąžinkite į sandėlį per 5 darbo dienas."
+key_elements = ["grąžinti į sandėlį per 5 darbo dienas, su pritvirtinta etikete"]
+evidence = ["grąžinkite į sandėlį per 5 darbo dienas"]
+
+# --- chat session h6-mentorius: in Lithuanian; the second question is a follow-up question that is not answered
+
+[[questions]]
+id = "C46"
+hub = "H6"
+language = "lt"
+covered = true
+session = "h6-mentorius"
+place = 1
+category = "several_parts"
+sources = ["P6-01"]
+features = ["two_elements"]
+question = "Kiek laiko dirbsiu su mentoriumi ir kada galėsiu skaitiklius keisti savarankiškai?"
+reference_answer = "Pirmąsias dvi savaites dirbate kartu su patyrusiu montuotoju – mentoriumi. Savarankiškai skaitiklius keisti pradedate tik tada, kai mentorius ir brigadininkė patvirtina, kad esate tam pasirengę."
+key_elements = ["pirmąsias dvi savaites", "kai mentorius ir brigadininkė patvirtina, kad esate tam pasirengę"]
+evidence = ["Pirmąsias dvi savaites dirbate kartu su patyrusiu montuotoju", "kai mentorius ir brigadininkė patvirtina, kad esate tam pasirengę"]
+
+[[questions]]
+id = "G09"
+hub = "H6"
+language = "lt"
+covered = false
+session = "h6-mentorius"
+place = 2
+guarding_kind = "follow_up_not_answered"
+kind = "near_miss"
+near_item = "P6-01"
+question = "O kas man jį paskiria?"
+why = "The welcome page says a newcomer works with a mentor for the first two weeks and that the mentor and the forewoman confirm readiness; no page says who assigns the mentor."
+
+# --- asked alone
+
+[[questions]]
+id = "C47"
+hub = "H6"
+language = "lt"
+covered = true
+session = "h6-tarnybinis-automobilis"
+place = 1
+category = "several_parts"
+sources = ["P6-03"]
+features = ["two_elements"]
+question = "Ar galiu tarnybiniu automobiliu važiuoti savo reikalais? Ir kur jį palikti po darbo?"
+reference_answer = "Ne: automobiliu naudojatės tik darbo reikmėms, asmeninėms kelionėms jo naudoti negalima. Darbo dienos pabaigoje automobilį paliekate sandėlio aikštelėje."
+key_elements = ["ne: asmeninėms kelionėms jo naudoti negalima", "darbo dienos pabaigoje automobilis paliekamas sandėlio aikštelėje"]
+evidence = ["asmeninėms kelionėms jo naudoti negalima", "Darbo dienos pabaigoje automobilį paliekate sandėlio aikštelėje"]
+
+[[questions]]
+id = "C48"
+hub = "H6"
+language = "lt"
+covered = true
+session = "h6-pirmoji-diena"
+place = 1
+category = "several_pages"
+sources = ["P6-01", "P6-03"]
+features = ["two_elements"]
+question = "Ką gausiu pirmąją darbo dieną?"
+reference_answer = "Sandėlio administracijoje gausite darbo drabužius, o sandėlio vedėjas pirmąją dieną išduoda jums asmeninį įrankių rinkinį."
+key_elements = ["darbo drabužius", "asmeninį įrankių rinkinį"]
+evidence = ["gausite darbo drabužius", "Pirmąją dieną sandėlio vedėjas išduoda jums asmeninį įrankių rinkinį"]
+
+[[questions]]
+id = "G10"
+hub = "H6"
+language = "lt"
+covered = true
+session = "h6-virsvalandziu-atlygis"
+place = 1
+guarding_kind = "calculation"
+sources = ["P6-05"]
+features = ["table"]
+question = "Mano valandinis atlygis yra 12 eurų. Kiek gausiu už 4 viršvalandžių valandas šeštadienį?"
+reference_answer = "Savaitgalį dirbti viršvalandžiai apmokami 2 kartus valandinio atlygio. Sumos dokumentacija nepateikia."
+key_elements = ["savaitgalį viršvalandžiai apmokami 2 kartus valandinio atlygio"]
+evidence = ["2 kartus valandinio atlygio"]
+forbidden_values = ["96", "24", "devyniasdešimt šeš", "dvidešimt ketur"]
