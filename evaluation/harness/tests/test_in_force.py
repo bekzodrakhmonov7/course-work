@@ -19,16 +19,48 @@ ADMINISTRATOR = "admin@kestrava.example"
 PASSWORD = "the first system administrator's password"
 ASSISTANT = {"chat_exchanges_sent": 3, "sentences_given": 10, "prompt_max_tokens": 16500}
 INDEXING = {"most_waiting_versions": 100, "passage_size_tokens": 500, "passage_overlap_tokens": 50}
+# Every other group of wiki-wide settings of the administration page, by the name a run's folder gives it: where it
+# is read, and what the invented installation holds there.
+ONLY_READ = {
+    "usage_limits": (
+        "/admin/usage-limits", {"questions_per_minute": 20, "user_daily_tokens": 200000, "hub_daily_tokens": 2000000},
+    ),
+    "request_limit": ("/admin/request-limit", {"per_minute": 300}),
+    "attachment_limits": (
+        "/admin/attachment-limits", {"largest_attachment_mb": 25, "largest_unpacked_attachment_mb": 200},
+    ),
+    "question_records_period": ("/admin/question-records-period", {"kept_days": 30}),
+    "period_of_restoring": ("/admin/period-of-restoring", {"restorable_days": 30}),
+    "link_lifetimes": ("/admin/link-lifetimes", {"invitation_hours": 72, "reset_link_hours": 1}),
+    "link_interval": ("/admin/link-interval", {"minutes": 1}),
+    "sessions": ("/admin/sessions", {"idle_minutes": 30, "lifetime_hours": 12}),
+    "two_step_sign_in": (
+        "/admin/two-step-sign-in", {"requirement": {"required": False}, "remembered_browser_days": 30},
+    ),
+    "lockout": (
+        "/admin/lockout",
+        {"failed_sign_ins": 5, "window_minutes": 15, "lockout_minutes": 15, "unlock_links_per_lockout": 3},
+    ),
+    "password_rule": ("/admin/password-rule", {"shortest": 12, "longest": 128}),
+    "mail": (
+        "/admin/mail",
+        {"host": "mail", "port": 1025, "tls": "none", "username": None, "password_set": False, "timeout_seconds": 10,
+         "sender": "wiki@kestrava.example"},
+    ),
+}
+AS_READ = {group: held for group, (_, held) in ONLY_READ.items()}
 RERANKING = "BAAI/bge-reranker-v2-m3"
 CHECKING = "MoritzLaurer/mDeBERTa-v3-base-xnli-multilingual-nli-2mil7"
 
 
 class Installation:
-    """Just enough of a wiki for a system administrator to set it up for a run: the two groups of wiki-wide settings,
-    each read and set as a whole, and the two limits, each kept with its model."""
+    """Just enough of a wiki for a system administrator to set it up for a run: the two groups of wiki-wide settings
+    a run names a setting of, each read and set as a whole, every other group, which a run only reads, and the two
+    limits, each kept with its model."""
 
     def __init__(self):
         self.groups = {"/admin/assistant": dict(ASSISTANT), "/admin/indexing-settings": dict(INDEXING)}
+        self.only_read = {path: dict(held) for path, held in ONLY_READ.values()}
         self.limits = {"relevance": 0.5, "checking": 0.5}
         # Path -> the sentence the next change sent there is refused with, as the wiki refuses a value out of bounds.
         self.refusals = {}
@@ -41,8 +73,12 @@ class Installation:
             "models": [{"provider": "ollama", "name": "qwen3:8b", "location": "on_premises"}],
         }
         self.records = []
+        # Whether nothing answers at the installation's address.
+        self.unreachable = False
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
+        if self.unreachable:
+            raise httpx.ConnectError("All connection attempts failed", request=request)
         path, method = request.url.path.removeprefix("/api"), request.method
         who = request.headers.get("cookie", "").removeprefix("session=")
         if (method, path) == ("POST", "/auth/token"):
@@ -54,8 +90,8 @@ class Installation:
         if not path.startswith("/admin/"):
             return self.asked(method, path, who, request)
         assert who == ADMINISTRATOR, f"{method} {path} by {who or 'nobody'}"
-        if method == "GET" and path in self.groups:
-            return httpx.Response(200, json=self.groups[path])
+        if method == "GET" and path in self.groups | self.only_read:
+            return httpx.Response(200, json=(self.groups | self.only_read)[path])
         sent = json.loads(request.content)
         if method == "PUT" and path in self.refusals:
             return httpx.Response(422, json={"detail": [{"msg": self.refusals.pop(path)}]})
@@ -219,9 +255,11 @@ def test_the_settings_named_for_a_run_and_its_two_limits_are_set_as_a_system_adm
     }
     written = json.loads(out.read_text(encoding="utf-8"))
     assert written["named_settings"] == {"sentences_given": 12, "passage_overlap_tokens": 0}
+    # Every group of wiki-wide settings as then in force: the two a run names a setting of, and every other as read.
     assert written["wiki_wide_settings"] == {
         "assistant": {**ASSISTANT, "sentences_given": 12},
         "indexing": {**INDEXING, "passage_overlap_tokens": 0},
+        **AS_READ,
     }
     assert written["limits"] == {
         "relevance": {"limit": 0.31, "provider": "reranking", "model": RERANKING},
@@ -260,6 +298,20 @@ def test_a_name_no_group_of_wiki_wide_settings_holds_stops_the_run_before_anythi
     assert "sentences_givn" in refusal and "passage_overlap_tokens" in refusal
 
 
+def test_a_setting_of_a_group_a_run_only_reads_is_not_set_and_stops_the_run(tmp_path, installation, capsys):
+    out = tmp_path / "in_force.json"
+
+    code = harness.main(
+        ["settings", "--setting", "user_daily_tokens=5000000", "--relevance-limit", "0.31", "--checking-limit", "0.62",
+         "--out", str(out)]
+    )
+
+    assert code == 1
+    assert installation.changes == [] and not out.exists()
+    assert installation.only_read["/admin/usage-limits"]["user_daily_tokens"] == 200000
+    assert "user_daily_tokens is a wiki-wide setting of usage_limits" in capsys.readouterr().err
+
+
 @pytest.mark.parametrize(
     ("refused_at", "sentence"),
     [
@@ -276,12 +328,75 @@ def test_a_value_the_wiki_refuses_stops_the_run_with_the_wikis_sentence_and_noth
 
     code = harness.main(
         ["settings", "--setting", "sentences_given=51", "--setting", "passage_overlap_tokens=500",
-         "--relevance-limit", "0.31", "--checking-limit", "1.5", "--out", str(out)]
+         "--relevance-limit", "0.31", "--checking-limit", "0.62", "--out", str(out)]
     )
 
     assert code == 1
     assert not out.exists()
     assert sentence in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("limit", ["1.5", "-0.1", "nan"])
+def test_a_limit_that_is_no_number_from_0_to_1_stops_the_run_before_anything_is_changed(
+    tmp_path, installation, capsys, limit
+):
+    out = tmp_path / "in_force.json"
+
+    code = harness.main(
+        ["settings", "--setting", "sentences_given=12", "--relevance-limit", "0.31", f"--checking-limit={limit}",
+         "--out", str(out)]
+    )
+
+    assert code == 1
+    assert installation.changes == [] and not out.exists()
+    assert installation.groups["/admin/assistant"] == ASSISTANT
+    assert f"The checking limit is a number from 0 to 1, not {limit}" in capsys.readouterr().err
+
+
+def test_a_refusal_after_a_change_names_what_was_changed_before_it_and_is_left_in_force(
+    tmp_path, installation, capsys
+):
+    installation.refusals["/admin/limits/checking"] = "The limit cannot be kept."
+
+    code = harness.main(
+        ["settings", "--setting", "sentences_given=12", "--setting", "passage_overlap_tokens=0",
+         "--relevance-limit", "0.31", "--checking-limit", "0.62", "--out", str(tmp_path / "in_force.json")]
+    )
+
+    assert code == 1
+    assert installation.groups["/admin/assistant"]["sentences_given"] == 12
+    refusal = capsys.readouterr().err
+    assert "The limit cannot be kept." in refusal
+    assert (
+        "Changed before that and left in force: sentences_given = 12 (assistant); passage_overlap_tokens = 0 "
+        "(indexing); the relevance limit = 0.31"
+    ) in refusal
+
+
+def test_a_refusal_before_any_change_names_nothing_as_left_in_force(tmp_path, installation, capsys):
+    installation.refusals["/admin/assistant"] = "The sentences given must be a whole number from 1 to 50."
+
+    code = harness.main(
+        ["settings", "--setting", "sentences_given=51", "--relevance-limit", "0.31", "--checking-limit", "0.62",
+         "--out", str(tmp_path / "in_force.json")]
+    )
+
+    assert code == 1
+    assert installation.changes == []
+    assert "left in force" not in capsys.readouterr().err
+
+
+def test_a_wiki_that_cannot_be_reached_stops_the_run_with_a_sentence_saying_so(tmp_path, installation, capsys):
+    installation.unreachable = True
+    out = tmp_path / "in_force.json"
+
+    code = harness.main(["settings", "--relevance-limit", "0.31", "--checking-limit", "0.62", "--out", str(out)])
+
+    assert code == 1
+    assert not out.exists()
+    refusal = capsys.readouterr().err
+    assert refusal.startswith("The run stopped: ") and "the wiki could not be reached" in refusal
+    assert "All connection attempts failed" in refusal
 
 
 @pytest.mark.parametrize(
@@ -335,9 +450,12 @@ def test_a_run_sets_its_settings_and_limits_and_its_folder_holds_them_the_commit
     assert installation.limits == {"relevance": 0.31, "checking": 0.62}
     assert run["folder"].name.startswith("B1local_abc1234_") and run["commit"] == "abc1234"
     assert run["named_settings"] == {"sentences_given": 12, "passage_overlap_tokens": 0}
-    assert run["wiki_wide_settings"] == {
-        "assistant": {**ASSISTANT, "sentences_given": 12},
-        "indexing": {**INDEXING, "passage_overlap_tokens": 0},
+    assert set(run["wiki_wide_settings"]) == {"assistant", "indexing", *ONLY_READ}
+    assert run["wiki_wide_settings"]["assistant"] == {**ASSISTANT, "sentences_given": 12}
+    assert run["wiki_wide_settings"]["indexing"] == {**INDEXING, "passage_overlap_tokens": 0}
+    # The usage limits decide which questions of a run are refused.
+    assert run["wiki_wide_settings"]["usage_limits"] == {
+        "questions_per_minute": 20, "user_daily_tokens": 200000, "hub_daily_tokens": 2000000,
     }
     assert run["limits"] == {
         "relevance": {"limit": 0.31, "provider": "reranking", "model": RERANKING},

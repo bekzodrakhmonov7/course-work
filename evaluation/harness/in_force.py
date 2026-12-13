@@ -8,11 +8,15 @@ anything is asked, and every wiki-wide setting and both limits as the wiki then 
 
 A wiki-wide setting is named by its name alone, of the assistant or of indexing: the group it belongs to is the one
 whose settings, as the wiki lists them, hold that name, so a setting a later candidate adds is set with no change
-here. The wiki takes a group only as a whole, and drops a name it does not know without a word: a name no group
-holds is refused here, before anything is changed. The limits are kept with the models, not with the wiki-wide
-settings: each is entered by its own route and read back from the installation's reranking or checking model. Every
-run names and enters its own two limits, so a limit measured for a candidate that is not kept does not stay in force.
-A refusal ends the command with 1, so that the run asks nothing.
+here. The wiki takes a group only as a whole, and drops a name it does not know without a word: a name neither group
+holds is refused here, before anything is changed, and so is a limit that is no number from 0 to 1. Every other group
+of the administration page (`ONLY_READ`: the usage limits, which decide whether a question is refused, among them) is
+only read and written as it is; of the mail settings the wiki gives no password. The limits are kept with the models,
+not with the wiki-wide settings: each is entered by its own route and read back from the installation's reranking or
+checking model. Every run names and enters its own two limits, so a limit measured for a candidate that is not kept
+does not stay in force. A refusal ends the command with 1, so that the run asks nothing. A refusal by the wiki after
+a change (the second group, a limit) leaves what was changed before it in force: the command names it, and writes no
+file.
 """
 
 from __future__ import annotations
@@ -23,12 +27,30 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
+import httpx
+
 from evaluation.harness.api import ApiError, Session
 from evaluation.harness.cli import add_connection, admin_password, wiki_of
 from evaluation.harness.fixture import load_fixture
 
 # The groups of wiki-wide settings a run can name a setting of, each read and set as a whole at its path.
 GROUPS = {"assistant": "/admin/assistant", "indexing": "/admin/indexing-settings"}
+# Every other group of wiki-wide settings of the administration page, each only read at its path: a run sets none of
+# them, and its folder says what each held.
+ONLY_READ = {
+    "usage_limits": "/admin/usage-limits",
+    "request_limit": "/admin/request-limit",
+    "attachment_limits": "/admin/attachment-limits",
+    "question_records_period": "/admin/question-records-period",
+    "period_of_restoring": "/admin/period-of-restoring",
+    "link_lifetimes": "/admin/link-lifetimes",
+    "link_interval": "/admin/link-interval",
+    "sessions": "/admin/sessions",
+    "two_step_sign_in": "/admin/two-step-sign-in",
+    "lockout": "/admin/lockout",
+    "password_rule": "/admin/password-rule",
+    "mail": "/admin/mail",
+}
 # The purpose of the model each limit is kept with, as the list of providers names it.
 MODEL_OF_LIMIT = {"relevance": "reranking", "checking": "verification"}
 # What `ask --in-force` keeps of the file in the run's folder.
@@ -58,26 +80,42 @@ def named_settings(entries: list[str]) -> dict[str, object]:
 
 def enter(admin: Session, named: dict[str, object], limits: dict[str, float]) -> dict:
     """Sets the wiki-wide settings `named` and the two `limits` as the system administrator `admin`; every wiki-wide
-    setting and both limits as then in force. A name that not exactly one group holds is refused before anything is
-    changed; a value the wiki refuses, or does not hold afterwards, is refused with what the wiki said."""
-    in_force = {group: _asked(admin.get, path) for group, path in GROUPS.items()}
+    setting and both limits as then in force. A name that not exactly one of `GROUPS` holds is refused before
+    anything is changed; a value the wiki refuses, or does not hold afterwards, is refused with what the wiki said."""
+    for which, limit in limits.items():
+        if not 0 <= limit <= 1:
+            raise SettingsRefused(f"The {which} limit is a number from 0 to 1, not {limit}")
+    in_force = {group: _asked(admin.get, path) for group, path in (GROUPS | ONLY_READ).items()}
     for name in named:
         holders = [group for group in GROUPS if name in in_force[group]]
         if len(holders) != 1:
+            # A group a run only reads counts where neither of the two holds the name.
+            only_read = [f"{group}, which a run does not set" for group in ONLY_READ if name in in_force[group]]
+            holders = holders or only_read
             known = "; ".join(f"of {group}: {', '.join(in_force[group])}" for group in GROUPS)
             raise SettingsRefused(
-                f"{name} is a wiki-wide setting of {' and of '.join(holders) or 'no group'}. The wiki holds, {known}"
+                f"{name} is a wiki-wide setting of {' and of '.join(holders) or 'no group'}. A run names a setting, "
+                f"{known}"
             )
-    for group, path in GROUPS.items():
-        mine = {name: value for name, value in named.items() if name in in_force[group]}
-        if mine:
-            in_force[group] = _asked(admin.put, path, json=in_force[group] | mine)
-            _held(mine, in_force[group])
-    entered = {}
-    for which, limit in limits.items():
-        providers = _asked(admin.put, f"/admin/limits/{which}", json={"limit": limit})
-        entered[which] = _limit(providers, MODEL_OF_LIMIT[which])
-        _held({f"the {which} limit": limit}, {f"the {which} limit": entered[which]["limit"]})
+    # What the wiki took so far: a refusal after it leaves that in force, and says so.
+    changed, entered = [], {}
+    try:
+        for group, path in GROUPS.items():
+            mine = {name: value for name, value in named.items() if name in in_force[group]}
+            if mine:
+                in_force[group] = _asked(admin.put, path, json=in_force[group] | mine)
+                changed += [f"{name} = {json.dumps(value)} ({group})" for name, value in mine.items()]
+                _held(mine, in_force[group])
+        for which, limit in limits.items():
+            providers = _asked(admin.put, f"/admin/limits/{which}", json={"limit": limit})
+            changed.append(f"the {which} limit = {limit}")
+            entered[which] = _limit(providers, MODEL_OF_LIMIT[which])
+            _held({f"the {which} limit": limit}, {f"the {which} limit": entered[which]["limit"]})
+    except SettingsRefused as refused:
+        if not changed:
+            raise
+        left = f"Changed before that and left in force: {'; '.join(changed)}"
+        raise SettingsRefused(f"{refused} {left}") from refused
     return {"named_settings": named, "wiki_wide_settings": in_force, "limits": entered}
 
 
@@ -88,11 +126,14 @@ def kept(path: Path) -> dict:
 
 
 def _asked(send, path: str, **kwargs):
-    """What the wiki answered; its refusal as the run's, with the sentence it gave."""
+    """What the wiki answered; its refusal as the run's, with the sentence it gave, and so a wiki that cannot be
+    reached."""
     try:
         return send(path, **kwargs)
     except ApiError as refused:
-        raise SettingsRefused(f"{path}: the wiki refused ({refused.status}): {_sentence(refused.body)}") from refused
+        raise SettingsRefused(f"{path}: the wiki refused ({refused.status}): {_sentence(refused.body)}.") from refused
+    except httpx.TransportError as unreached:
+        raise SettingsRefused(f"{path}: the wiki could not be reached: {unreached!r}.") from unreached
 
 
 def _sentence(body: str) -> str:
