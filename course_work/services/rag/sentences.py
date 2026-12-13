@@ -3,7 +3,8 @@ language: the passages found, at answer time, and the answering model's answer a
 
 Two shapes of the documentation are kept whole beside the rules: a table row, which Docling writes as a run of
 `row, Header = value.` cells, is one sentence with its headers, and a list item, one line, is one sentence with its
-number. Quote numbers written after a sentence's full stop, `… days. [1]`, stay with that sentence.
+number. Quote numbers written after a sentence's full stop, after a space, `… days. [1]`, or right after it,
+`… days.[1]`, stay with that sentence.
 """
 
 from __future__ import annotations
@@ -19,7 +20,7 @@ _LOCALE = "root"
 _DECIDING = "\n\r\x85\u2028\u2029.\u2024\ufe52\uff0e!?\u0589\u061f\u06d4\u203c\u203d\u2047\u2048\u2049\u3002\ufe56\ufe57\uff01\uff1f\uff61"
 
 
-# Quote numbers, `[1][2]`, after a sentence's end and its spaces.
+# Quote numbers, `[1][2]`, after a sentence's end and its spaces, or right after the end.
 _QUOTE_NUMBERS = re.compile(r"(?:\[\d+\][ \t]*)+")
 # The beginning of quote numbers that may yet be whole.
 _QUOTE_NUMBERS_BEGUN = re.compile(r"(?:\[\d+\][ \t]*)*\[\d*\Z")
@@ -39,8 +40,11 @@ def _boundaries(text: str, final: bool) -> list[int]:
         rule_end += len(piece)
         end = rule_end
         if end < len(text):
-            if numbers := _QUOTE_NUMBERS.match(text, end):
-                end += len(numbers[0])
+            # By the rules an opening bracket right after a sentence's end still belongs to that sentence, so quote
+            # numbers written with no space, `… days.[1]`, begin one character before the end the rules give.
+            begin = end - 1 if text[end - 1] == "[" else end
+            if numbers := _QUOTE_NUMBERS.match(text, begin):
+                end = numbers.end()
             elif not final and _QUOTE_NUMBERS_BEGUN.match(text, end):
                 break
         if ends and end <= ends[-1]:
