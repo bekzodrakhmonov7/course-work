@@ -1,0 +1,300 @@
+"""One module of the assistant knows what the answering model is given for one question: the question as searched, the
+passages found and the sentences given, with their quote numbers and scores (spec "complex questions", "One place that
+knows what the answering model is given"). Asked here with plain values, of a search index that finds what the test
+says and of the fake reranking model, each keeping what it was asked; then of the wiki's own search index, with what
+the question record of an answer given over the HTTP API keeps.
+"""
+
+import re
+import uuid
+from contextlib import asynccontextmanager
+from types import SimpleNamespace
+
+from course_work.deps import get_search_index
+from course_work.services.assistant_settings import ASSISTANT
+from course_work.services.rag.ai_retrieval import SYSTEM_PROMPT_TEMPLATE, estimated_tokens, unmarked
+from course_work.services.rag.given import Numbers, given_for
+from course_work.services.search_index import Found, Passage
+from measurement import not_found
+from measurement.not_found import relevance_limit
+from tests.answers import ranked
+from tests.api import WikiClient, add_first_system_administrator, auth_header, login
+from tests.assistant import in_force, set_assistant
+from tests.chat import NAMING_EVERY_PASSAGE, add_indexed_page, sources_of, sse_events, start_session
+from tests.fakes import FakeRerankingModel
+from tests.question_records import records
+
+HUB, ASKER, CHAT_SESSION = (uuid.UUID(int=n) for n in (1, 2, 3))
+# A passage of one sentence, of about 800 tokens by the estimate.
+FILLER = " ".join(["filler"] * 200)
+# The (number, text) of each sentence in the system prompt, as the answering model was sent it.
+SENTENCE_IN_THE_PROMPT = re.compile(r'<sentence id="(\d+)">\n(.*?)\n</sentence>', flags=re.DOTALL)
+
+
+def passage(position: int, text: str) -> Passage:
+    return Passage(
+        id=uuid.UUID(int=10 + position), page_id=uuid.UUID(int=4), hub_id=HUB, attachment_id=None,
+        page_version_id=uuid.UUID(int=5), attachment_version_id=None, source_type="page", position=position,
+        text=text, distance=0.3, meaning_place=position + 1, word_place=None,
+    )  # fmt: skip
+
+
+class IndexFinding:
+    """A search index that finds `passages` for every question, and keeps how each search was asked."""
+
+    def __init__(self, *passages: Passage):
+        self.passages = list(passages)
+        self.searched: list[tuple] = []
+
+    async def search(self, query, hub_ids, *, asker=None, chat_session=None):
+        self.searched.append((query, list(hub_ids), asker, chat_session))
+        return Found(self.passages, nearest=0.3, by_words=False)
+
+
+LEAVE = passage(0, "Leave is 25 days a year. Ask your lead.")
+LUNCH = passage(1, "Ask your lead. Lunch is at noon. The office opens at nine.")
+SCORES = {
+    "Lunch is at noon.": 0.9,
+    "Leave is 25 days a year.": 0.7,
+    "Ask your lead.": 0.4,
+    "The office opens at nine.": 0.2,
+}
+
+
+async def test_the_sentences_given_are_the_best_of_the_passages_found_each_with_its_quote_number_passage_and_score():
+    index, reranking = IndexFinding(LEAVE, LUNCH), FakeRerankingModel(SCORES)
+
+    given = await given_for(
+        index, reranking, question="When is lunch?", earlier_questions=[], hub=HUB, asker=ASKER,
+        chat_session=CHAT_SESSION, numbers=Numbers(sentences_given=3),
+    )  # fmt: skip
+
+    assert given.question_as_searched == "When is lunch?"
+    assert list(given.found) == [LEAVE, LUNCH]
+    # A sentence found in two passages counts once, with the passage it was first found in.
+    assert [(s.number, s.text, s.passage, s.score) for s in given.sentences] == [
+        (1, "Lunch is at noon.", LUNCH, 0.9),
+        (2, "Leave is 25 days a year.", LEAVE, 0.7),
+        (3, "Ask your lead.", LEAVE, 0.4),
+    ]
+
+
+async def test_the_question_as_searched_is_the_question_as_asked_for_a_first_and_for_a_later_question():
+    asked = {}
+    for earlier in ([], ["How many days of leave are there?", "Who approves it?"]):
+        index, reranking = IndexFinding(LEAVE, LUNCH), FakeRerankingModel(SCORES)
+        given = await given_for(
+            index, reranking, question="And lunch?", earlier_questions=earlier, hub=HUB, asker=ASKER,
+            chat_session=CHAT_SESSION, numbers=Numbers(sentences_given=3),
+        )  # fmt: skip
+        asked[len(earlier)] = (given, [query for query, *_ in index.searched], [query for query, _ in reranking.asked])
+
+    first, later = asked[0], asked[2]
+    # The search and the reranking model are given the question asked now, alone; the earlier questions change nothing.
+    assert first[1:] == later[1:] == (["And lunch?"], ["And lunch?"])
+    assert first[0].question_as_searched == later[0].question_as_searched == "And lunch?"
+    assert first[0] == later[0]
+
+
+async def test_every_search_is_told_who_asks_and_in_which_chat_session_and_looks_in_the_hub_alone():
+    index = IndexFinding(LEAVE)
+
+    await given_for(
+        index, FakeRerankingModel(), question="Leave?", earlier_questions=[], hub=HUB, asker=ASKER,
+        chat_session=CHAT_SESSION, numbers=Numbers(),
+    )  # fmt: skip
+    # As the script that measures the relevance limit asks: nobody asks, in no chat session.
+    await given_for(index, FakeRerankingModel(), question="Leave?", earlier_questions=[], hub=HUB, numbers=Numbers())
+
+    assert index.searched == [("Leave?", [HUB], ASKER, CHAT_SESSION), ("Leave?", [HUB], None, None)]
+
+
+async def test_the_number_that_survive_the_prompts_limit_gives_the_quote_numbers_the_scores_and_the_passages_kept():
+    badges = passage(2, "Badges are worn.")
+    scores = SCORES | {"Badges are worn.": 0.1}
+    asked = dict(question="When is lunch?", earlier_questions=[], hub=HUB, numbers=Numbers(sentences_given=3))
+
+    whole = await given_for(IndexFinding(badges, LEAVE, LUNCH), FakeRerankingModel(scores), **asked)
+    cut = await given_for(IndexFinding(badges, LEAVE, LUNCH), FakeRerankingModel(scores), **asked, surviving=1)
+
+    # Before the cut: the three best, and the passages a sentence given came from, in the order they were found.
+    assert [s.number for s in whole.sentences] == [1, 2, 3]
+    assert (whole.scores, whole.passages_kept) == ([0.9, 0.7, 0.4], [LEAVE, LUNCH])
+    # After it the worst are left out; a sentence left keeps its number, and only its passage is kept in the record.
+    assert [(s.number, s.text) for s in cut.sentences] == [(1, "Lunch is at noon.")]
+    assert (cut.scores, cut.passages_kept, list(cut.found)) == ([0.9], [LUNCH], [badges, LEAVE, LUNCH])
+    assert cut == whole.within(1)
+    # The score the relevance limit reads is the best sentence's, whatever the cut.
+    assert whole.best_score == cut.best_score == 0.9
+
+
+async def test_passages_holding_no_sentence_give_none_and_the_reranking_model_is_not_asked():
+    reranking = FakeRerankingModel()
+
+    given = await given_for(
+        IndexFinding(passage(0, "  ")), reranking, question="Leave?", earlier_questions=[], hub=HUB, numbers=Numbers()
+    )
+
+    assert (given.sentences, given.best_score, reranking.asked) == ([], None, [])
+
+
+def test_the_numbers_are_those_of_the_assistants_wiki_wide_settings_and_the_wikis_defaults_when_left_out():
+    settings = {"sentences_given": 4, "chat_exchanges_sent": 3, "prompt_max_tokens": 16_500}
+
+    assert (Numbers.of(settings), Numbers()) == (Numbers(sentences_given=4), Numbers(sentences_given=10))
+
+
+# ---------- the answer is built on it ----------
+
+
+async def test_asked_again_with_what_a_question_record_keeps_the_module_gives_what_the_answer_was_built_from(
+    client: WikiClient, monkeypatch
+):
+    """Over the HTTP API, then of the module on the API's database account, as the evaluation's rebuild asks it: a
+    prompt cut at its limit, whose number of sentences that survived is taken from the record."""
+    await add_first_system_administrator(client, "given@test.com")
+    token = await login(client, "given@test.com")
+    hub_id, _ = await add_indexed_page(client, token, "Notes", "|".join(f"note {i} {FILLER}" for i in range(8)))
+    other_hub_id, _ = await add_indexed_page(client, token, "Elsewhere", f"note 7 {FILLER}")
+    session_id = await start_session(client, token, hub_id)
+    question = "note 7"
+    found = await client.search_index.search(question, [uuid.UUID(hub_id)])
+    # The reranking model's order is not the search's: the passage found last fits best.
+    ranked(client, *(p.text for p in reversed(found)))
+    # Room for the system prompt, the question and about three and a half sentences, of the four given.
+    limit = estimated_tokens(SYSTEM_PROMPT_TEMPLATE + question) + int(3.5 * estimated_tokens(found[0].text))
+    in_force(monkeypatch, prompt_max_tokens=limit)
+    await set_assistant(client, auth_header(token), sentences_given=4)
+    client.providers.local.answering.answer = NAMING_EVERY_PASSAGE
+
+    answered = await client.post(
+        f"/chat/sessions/{session_id}/messages", headers=auth_header(token), json={"content": question}
+    )
+
+    assert answered.status_code == 200, answered.text
+    [record] = await records(client)
+    assert len(record.reranking_scores) == 3
+    async with client.sessions() as db:
+        numbers = Numbers.of(await ASSISTANT.get(db))
+    asked = dict(question=record.question, earlier_questions=[], numbers=numbers, asker=record.asker_id)
+    index, reranking = client.app.dependency_overrides[get_search_index](), client.providers.reranking
+    given = await given_for(
+        index, reranking, **asked, hub=record.hub_id, chat_session=record.session_id,
+        surviving=len(record.reranking_scores),
+    )  # fmt: skip
+
+    assert numbers == Numbers(sentences_given=4)
+    assert (given.scores, [p.recorded() for p in given.passages_kept]) == (record.reranking_scores, record.found)
+    assert [p.text for p in given.passages_kept] == [p.text for p in found[-3:]]
+    # A quote number is the same to the answering model, to the asker and in the record.
+    numbered = [(s.number, s.text) for s in given.sentences]
+    prompt, _ = client.providers.local.answering.received
+    assert numbered == [(int(n), unmarked(text)) for n, text in SENTENCE_IN_THE_PROMPT.findall(prompt)]
+    assert numbered == [(q["number"], q["content"]) for q in sources_of(sse_events(answered.text))]
+    assert numbered == [(q["number"], q["text"]) for q in record.quotes]
+    # The search looks in the chat session's hub alone, whatever hub it is asked of, and finds nothing for nobody.
+    elsewhere = await given_for(index, reranking, **asked, hub=uuid.UUID(other_hub_id), chat_session=record.session_id)
+    nobody = await given_for(
+        index, reranking, question=question, earlier_questions=[], numbers=numbers, hub=record.hub_id
+    )
+    assert (list(elsewhere.found), list(nobody.found)) == ([], [])
+
+
+async def test_an_answer_is_given_as_many_sentences_as_the_assistants_wiki_wide_setting_says(client: WikiClient):
+    """Over the HTTP API, with room in the prompt for every sentence found: the number set by a system administrator
+    is the number given, not the wiki's default."""
+    await add_first_system_administrator(client, "number@test.com")
+    token = await login(client, "number@test.com")
+    hub_id, _ = await add_indexed_page(client, token, "Notes", "|".join(f"note {i} of the office" for i in range(4)))
+    session_id = await start_session(client, token, hub_id)
+    found = await client.search_index.search("note", [uuid.UUID(hub_id)])
+    best_first = [p.text for p in reversed(found)]
+    ranked(client, *best_first)
+    await set_assistant(client, auth_header(token), sentences_given=2)
+    client.providers.local.answering.answer = NAMING_EVERY_PASSAGE
+
+    answered = await client.post(
+        f"/chat/sessions/{session_id}/messages", headers=auth_header(token), json={"content": "note"}
+    )
+
+    assert answered.status_code == 200, answered.text
+    assert len(found) == 4
+    # Of the four sentences found the two best are given: the prompt holds them, and the record keeps their scores.
+    prompt, _ = client.providers.local.answering.received
+    assert [(int(n), unmarked(text)) for n, text in SENTENCE_IN_THE_PROMPT.findall(prompt)] == [
+        (1, best_first[0]),
+        (2, best_first[1]),
+    ]
+    [record] = await records(client)
+    assert record.reranking_scores == [1.0, 0.99]
+    assert [(q["number"], q["text"]) for q in record.quotes] == [(1, best_first[0]), (2, best_first[1])]
+
+
+# ---------- the script that measures the relevance limit asks it ----------
+
+
+def test_the_script_that_measures_the_relevance_limit_prints_each_questions_best_score_as_the_module_gives_it(
+    monkeypatch, capsys
+):
+    """The script run as from the terminal. Its corpus, its questions and its embedding model stand in: the search
+    index finds what the test says for each question in turn, and no model is called."""
+    lunch = not_found.Question("answered", "en", "When is lunch?")
+    moons = not_found.Question("unrelated", "en", "How many moons does Jupiter have?")
+    vpn = not_found.Question("unanswered", "en", "Which VPN client do I install?")
+    reranking = FakeRerankingModel(SCORES)
+    indexes = [IndexFinding(LEAVE, LUNCH), IndexFinding(), IndexFinding(passage(2, "The office opens at nine."))]
+    loaded = []
+
+    @asynccontextmanager
+    async def corpus(model, database):
+        loaded.append((model, database))
+        giver = SimpleNamespace(reranking_model=lambda: SimpleNamespace(model=reranking))
+        yield _Searching(iter(indexes)), giver, None, SimpleNamespace(id=HUB), None
+
+    monkeypatch.setattr(relevance_limit, "indexed_corpus", corpus)
+    monkeypatch.setattr(relevance_limit, "embedding_model", lambda: "the embedding model")
+    monkeypatch.setattr(relevance_limit, "load_questions", lambda: [lunch, moons, vpn])
+
+    status = relevance_limit.main()
+
+    # The best score as the relevance limit reads it, none where the passages found hold no sentence; then the limit.
+    assert (status, capsys.readouterr().out.splitlines()) == (
+        0,
+        [
+            "Reranking model: BAAI/bge-reranker-v2-m3 of reranking at http://127.0.0.1:8081",
+            "kind        lang    best  question",
+            "answered    en    0.9000  When is lunch?",
+            "unrelated   en         -  How many moons does Jupiter have?",
+            "unanswered  en    0.2000  Which VPN client do I install?",
+            "",
+            "Questions each candidate limit ends, rightly (no answer in the corpus) and wrongly (an answer in it):",
+            " limit  en rightly    en wrongly    lt rightly    lt wrongly",
+            # A limit of 0.2 or less ends only the question that found no sentence; none ends the one with an answer.
+            *(f"  {limit}  1/2  50%      0/1   0%      -             -" for limit in ("0.01", "0.02", "0.05")),
+            *(f"  {limit}  1/2  50%      0/1   0%      -             -" for limit in ("0.10", "0.20")),
+            *(f"  {limit}  2/2 100%      0/1   0%      -             -" for limit in ("0.30", "0.40", "0.50", "0.60")),
+            *(f"  {limit}  2/2 100%      0/1   0%      -             -" for limit in ("0.70", "0.80", "0.90")),
+            "",
+            "Highest limit that ends no question with an answer: limit = 0.9000, as the relevance limit on the "
+            "providers page",
+        ],
+    )
+    assert loaded == [("the embedding model", "relevance_limit_measurement")]
+    # Each question as it was asked, of the corpus's hub, for nobody and in no chat session.
+    assert [index.searched for index in indexes] == [
+        [("When is lunch?", [HUB], None, None)],
+        [("How many moons does Jupiter have?", [HUB], None, None)],
+        [("Which VPN client do I install?", [HUB], None, None)],
+    ]
+    cut = ["Leave is 25 days a year.", "Ask your lead.", "Lunch is at noon.", "The office opens at nine."]
+    assert reranking.asked == [("When is lunch?", cut), ("Which VPN client do I install?", cut[-1:])]
+
+
+class _Searching:
+    """A search index that answers each search by the next of `indexes`."""
+
+    def __init__(self, indexes):
+        self.indexes = indexes
+
+    async def search(self, *args, **kwargs):
+        return await next(self.indexes).search(*args, **kwargs)

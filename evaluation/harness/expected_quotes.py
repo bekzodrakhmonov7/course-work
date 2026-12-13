@@ -4,7 +4,7 @@ names, one or more, cut exactly as the wiki cuts them. The check passes a key el
 quotes is such a sentence; an expected quote that is none is noted, and the element is refused when none of its is.
 
 The passages are cut by the wiki's own sentence function, imported (`course_work.services.rag.sentences`), and a
-sentence found twice counts once, as the wiki gives it (`quotes.sentences_given`).
+sentence found twice counts once, as the wiki gives it (`course_work.services.rag.given`, `Searched.given`).
 
 The stored passages are read by psql in the database container, as the state check reads them (state_check.py): the
 API's account sees a passage only for a question asked in a chat session of its hub, and a loaded installation has
@@ -48,7 +48,7 @@ def normal(text: str) -> str:
 
 
 def current_sentences(passages: list[str]) -> list[str]:
-    """The sentences of `passages` cut as the wiki cuts them, in order, each once (as `quotes.sentences_given`)."""
+    """The sentences of `passages` cut as the wiki cuts them, in order, each once (as `given.Searched.given`)."""
     return list(dict.fromkeys(s for passage in passages for s in sentences(passage)))
 
 
