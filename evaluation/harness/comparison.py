@@ -3,7 +3,7 @@ candidate is decided"): each condition of "kept" printed as met or not.
 
     uv run python -m evaluation.harness compare --candidate <quotes run folder> [...]
             --accepted <quotes run folder> [...] --baseline <quotes run folder> [...]
-            --categories follow_up [other_words ...] [--out comparison.md]
+            --categories follow_up [other_words ...]
 
 It is given three runs, each as the folders of its quotes runs of one answering model on both question sets: the
 candidate's, the accepted state's, and the baseline's, of which only the spread between repetitions is read; and the
@@ -27,8 +27,16 @@ The conditions, each printed as met or not:
 Under them, each figure a condition is of: the accepted state's value, the candidate's, the difference, the
 baseline's spread it was held against and what it reads as (rise, fall or no change). Then the times of both runs,
 which are reported and are no condition. Above them each run is named: its answering model and, of each question set,
-its repetitions, its folders and how many of its questions count in no share, those left out and those that failed
-because the reranking model did not answer. A run marked to repeat says so at the top: it is repeated, not counted.
+its questions, its repetitions, its folders, how many of its questions count in no share, those left out and those
+that failed because the reranking model did not answer, and of how many of its answers the sentences given were
+rebuilt and match the record, and of how many the rebuild does not match it. A run marked to repeat says so at the
+top: it is repeated, not counted.
+
+A run counts only if no question of it failed for the reranking model and the harness's rebuild matches every record.
+Where one of the three does not count, the line under the conditions says which and why, and does not say that every
+condition is met, whatever each reads as. Said in a line of their own above the conditions, and compared all the same:
+runs that are not of one answering model; and a candidate or a baseline that does not hold the questions the accepted
+state holds of a set, as a run of fewer questions. A question left out or failed is held all the same.
 
 Refused: a run of more than one answering model, or not on both sets; a category the question check does not know;
 a figure the accepted state or the candidate has no question for; a baseline that gives no spread of a figure, as
@@ -69,7 +77,7 @@ from evaluation.harness.summary import (
 from evaluation.questions.check_questions import CATEGORIES
 
 RISE, FALL, NO_CHANGE = "rise", "fall", "no change"
-FROZEN_SET = "frozen set"
+FROZEN_SET, COMPLEX_SET = "frozen set", "complex set"
 # What a figure may not do on the frozen set and on the guarding questions, with the condition's words.
 NOT_WORSE = {
     CORRECT: (FALL, "the correct share does not fall"),
@@ -90,6 +98,20 @@ class Run:
     sets: dict[str, Runs]
     frozen: Runs
     complex: Runs
+
+    @property
+    def not_counted_for(self) -> list[str]:
+        """Why the run does not count, in words that follow its name; nothing where it counts. A run counts only if
+        no question of it failed for the reranking model and the harness's rebuild matches every record."""
+        why = []
+        if any(of_set.to_repeat for of_set in self.sets.values()):
+            failures = sum(of_set.reranking_failures for of_set in self.sets.values())
+            why.append(
+                f"{failures} of its questions failed because the reranking model did not answer, and it is repeated"
+            )
+        if mismatched := sum(of_set.mismatched for of_set in self.sets.values()):
+            why.append(f"the harness's rebuild does not match the record of {mismatched} of its answers")
+        return why
 
     def of(self) -> dict[str, tuple[list[dict], int]]:
         """Everything a condition is of, the frozen set, each category and the guarding questions: each with its
@@ -163,7 +185,7 @@ def comparison(candidate: list[Path], accepted: list[Path], baseline: list[Path]
     if unknown := [name for name in categories if name not in CATEGORIES]:
         raise SummaryRefused(f"{', '.join(unknown)} is no category: a category is one of {', '.join(CATEGORIES)}")
     runs = [_run("the candidate", candidate), _run("the accepted state", accepted), _run("the baseline", baseline)]
-    of_candidate, of_accepted, _ = runs
+    of_candidate, of_accepted, of_baseline = runs
     held = [name for name in CATEGORIES if any(category_of(name) in run.of() for run in (of_candidate, of_accepted))]
     lines = {
         (category_of(name), CORRECT): _line(category_of(name), CORRECT, *runs)
@@ -180,6 +202,17 @@ def comparison(candidate: list[Path], accepted: list[Path], baseline: list[Path]
         for figure, (worse, condition) in NOT_WORSE.items():
             conditions[f"{said}: {condition}"] = lines[(of, figure)].reads != worse
     not_met = sum(not met for met in conditions.values())
+    # What is said under the conditions: that a run does not count, before how many conditions are not met; that
+    # every condition is met only of runs that all count.
+    closing = [
+        f"**{run.said.capitalize()}'s run does not count: {'; '.join(run.not_counted_for)}.**"
+        for run in runs
+        if run.not_counted_for
+    ]
+    if not_met:
+        closing.append(f"{not_met} of {len(conditions)} conditions not met.")
+    elif not closing:
+        closing.append("Every condition is met.")
 
     marked = [
         f"Of {run.said}: {to_repeat(of_set, name)}"
@@ -188,18 +221,33 @@ def comparison(candidate: list[Path], accepted: list[Path], baseline: list[Path]
         if of_set.to_repeat
     ]
     one_model = len({run.frozen.model for run in runs}) == 1
+    # A figure of the candidate, and the baseline's spread of it, are held against the accepted state's of the same
+    # questions: where a run holds others, the comparison says so and is printed all the same.
+    other_questions = [
+        f"**{run.said.capitalize()} and {of_accepted.said} do not hold the same questions of the {of}: "
+        f"{len(theirs.ids - own.ids)} only {of_accepted.said} holds, {len(own.ids - theirs.ids)} only {run.said}."
+        "**\n\n"
+        for run in (of_candidate, of_baseline)
+        for of, own, theirs in (
+            (FROZEN_SET, run.frozen, of_accepted.frozen),
+            (COMPLEX_SET, run.complex, of_accepted.complex),
+        )
+        if own.ids != theirs.ids
+    ]
     return (
         "# A candidate's run compared with the accepted state\n\n"
         + "".join(marked)
         + "".join(f"- {run.said.capitalize()}: {_named(run)}\n" for run in runs)
         + f"- The candidate's categories: {', '.join(categories)}\n\n"
         + ("" if one_model else "**The three runs are not of one answering model.**\n\n")
+        + "".join(other_questions)
         + "Every figure is taken over every repetition. A difference no larger than the baseline's spread of the same "
         "figure, for the same set, category or guarding group, is no change, for a gain as for a loss: to rise or to "
         "fall is to differ by more. Differences and spreads are in percentage points (pp).\n\n"
         '## The conditions of "kept"\n\n| Condition | |\n|---|---|\n'
         + "".join(f"| {condition} | {'met' if met else 'not met'} |\n" for condition, met in conditions.items())
-        + ("\nEvery condition is met." if not not_met else f"\n{not_met} of {len(conditions)} conditions not met.")
+        + "\n"
+        + " ".join(closing)
         + "\n\n## The figures the conditions are of\n\n"
         "| Of | Figure | Accepted state | Candidate | Difference | Baseline's spread | Reads as |\n"
         + "|---" * 7
@@ -225,11 +273,14 @@ def _times(said: str, accepted: Runs, candidate: Runs) -> str:
 
 
 def _named(run: Run) -> str:
-    """A run's answering model and, of each question set, its repetitions, how many questions count in no share
-    (a question once for every repetition) and its folders."""
+    """A run's answering model and, of each question set, its questions, its repetitions, how many questions count
+    in no share (a question once for every repetition), of how many answers the sentences given were rebuilt and
+    match the record and of how many the rebuild does not, and its folders."""
     return f"{run.frozen.model}; " + "; ".join(
-        f"{name}, {of_set.repetitions} repetitions, {of_set.left_out} left out, {of_set.reranking_failures} failed "
-        "for the reranking model: " + ", ".join(f"`{folder}`" for folder in of_set.folders)
+        f"{name}, {len(of_set.ids)} questions, {of_set.repetitions} repetitions, {of_set.left_out} left out, "
+        f"{of_set.reranking_failures} failed for the reranking model, the sentences given rebuilt and matching the "
+        f"record for {of_set.rebuilt} of {of_set.answers} answers, not matching for {of_set.mismatched}: "
+        + ", ".join(f"`{folder}`" for folder in of_set.folders)
         for name, of_set in run.sets.items()
     )
 
@@ -243,7 +294,6 @@ def add_command(commands) -> None:
     made.add_argument("--accepted", nargs="+", required=True, help="the accepted state's quotes runs, of both sets")
     made.add_argument("--baseline", nargs="+", required=True, help="the baseline's quotes runs, read for the spread")
     made.add_argument("--categories", nargs="+", required=True, help="the candidate's categories")
-    made.add_argument("--out", help="a markdown file the comparison is also written to")
     made.set_defaults(command_function=_print)
 
 
@@ -257,6 +307,4 @@ def _print(args) -> int:
         print(f"Stopped: {refused}", file=sys.stderr)
         return 1
     print(made, end="")
-    if args.out:
-        Path(args.out).write_text(made, encoding="utf-8")
     return 0

@@ -108,6 +108,13 @@ often, and questions not covered are not answered more often. A difference no la
 the same figure, for the same set, category or guarding group, is no change, for a gain as for a loss. The times of
 both runs stand beside the figures and are no condition.
 
+A run counts only if no question of it failed because the reranking model did not answer and the rebuild of the
+sentences given matches every record. `compare` names of each run, for each question set, its questions, how many
+were left out or failed, and of how many answers the rebuild matches the record and of how many it does not; where a
+run does not count, the line under the conditions says which and why, and does not say that every condition is met.
+It also says, and compares all the same, where the three runs are not of one answering model and where the candidate
+or the baseline does not hold the questions the accepted state holds.
+
 ## 4. Optional: a manual check of the rule on a sample
 
 Manual rating is not a result. If the automatic results call for it, the author (and, possibly, a second rater) may

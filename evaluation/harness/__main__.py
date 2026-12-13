@@ -52,7 +52,7 @@
         candidate is decided by with their spread between repetitions (summary.py)
 
     uv run python -m evaluation.harness compare --candidate <quotes run folder> [...] --accepted <...> [...]
-            --baseline <...> [...] --categories follow_up [...] [--out comparison.md]
+            --baseline <...> [...] --categories follow_up [...]
         compares a candidate's run with the accepted state's, each on both question sets, and prints each condition
         of "kept" as met or not, a difference no larger than the baseline's spread being no change (comparison.py)
 

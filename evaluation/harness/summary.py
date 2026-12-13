@@ -90,7 +90,10 @@ class Runs:
     """The quotes runs of one answering model on one question set, as one: their folders and their rated decisions
     (`rows`), the repetitions of a later run numbered after those of the runs before it. Apart, as they count in no
     share: how many questions failed because the reranking model did not answer, and how many were left out, each
-    counted once for every repetition it was so in; and the folders of the runs that are to repeat."""
+    counted once for every repetition it was so in; and the folders of the runs that are to repeat. Of the answers
+    decided (`answers`), those that failed for the reranking model among them: of how many the sentences given were
+    rebuilt and match the record (`rebuilt`), and of how many the rebuild does not match it (`mismatched`). And the
+    questions the runs hold (`ids`), those left out and those that failed for the reranking model among them."""
 
     model: str
     questions: str
@@ -100,6 +103,10 @@ class Runs:
     reranking_failures: int = 0
     left_out: int = 0
     to_repeat: list[Path] = field(default_factory=list)
+    answers: int = 0
+    rebuilt: int = 0
+    mismatched: int = 0
+    ids: set[str] = field(default_factory=set)
 
 
 def read_runs(folders: list[Path]) -> list[Runs]:
@@ -120,7 +127,12 @@ def read_runs(folders: list[Path]) -> list[Runs]:
         run.rows += [{**r, "repetition": r["repetition"] + offset} for r in rated]
         run.repetitions = offset + max((r["repetition"] for r in rows), default=0)
         run.reranking_failures += len(rows) - len(rated)
-        run.left_out += sum(len(decision.get("left_out", ())) for decision in decisions)
+        left_out = [question for decision in decisions for question in decision.get("left_out", ())]
+        run.left_out += len(left_out)
+        run.ids |= {r["id"] for r in rows} | {question["id"] for question in left_out}
+        run.answers += len(rows)
+        run.rebuilt += sum(r.get("sentences_given") == "rebuilt" for r in rows)
+        run.mismatched += sum(r.get("sentences_given") == "mismatched" for r in rows)
         if len(rated) < len(rows) or any(decision.get("repeat") for decision in decisions):
             run.to_repeat.append(folder)
         run.folders.append(folder)
