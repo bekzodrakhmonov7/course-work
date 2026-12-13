@@ -7,6 +7,9 @@ To put another project under the same rules (the production file with an overlay
 beside the production project goes into the tables below under the service's name. A service met in a project and
 named in no table is held to the strictest rule: no published port, the internal network only, the rules of the
 wiki's own containers, no secret.
+
+The Makefile's commands for the GPU are read the same way: make says what it would run, or runs with stand-ins for
+Docker and for the runtime's command, so no container is reached.
 """
 
 import functools
