@@ -253,3 +253,38 @@ def test_below_the_relevance_limit_the_record_must_keep_exactly_the_passages_fou
     line = record(end="not_found", reason="unrelated", model=None, references=[], found=[{"passage_id": "p1"}])
 
     assert "passages" in checked(line, REBUILT)["mismatches"][0]
+
+
+Q11_RECORD = [0.83603895, 0.056747057, 0.03579533]
+Q11_REBUILT = {
+    **REBUILT,
+    "given": [{**g, "score": s} for g, s in zip(REBUILT["given"], [0.8360388, 0.056746837, 0.03580663])],
+}
+
+
+def test_a_score_within_the_reranking_models_own_variation_matches():
+    # Q11 #2 of the baseline run again: 0.03579533 recorded, 0.03580663 rebuilt, the sentences the same.
+    assert checked(record(reranking_scores=Q11_RECORD), Q11_REBUILT)["mismatches"] == []
+
+
+def test_a_score_differing_by_a_hundredth_of_itself_does_not_match():
+    mismatches = checked(record(reranking_scores=[0.9, 0.7 * 1.01, 0.5]), REBUILT)["mismatches"]
+
+    assert len(mismatches) == 1 and "scores" in mismatches[0]
+
+
+def test_sentences_in_another_order_do_not_match_whatever_their_scores():
+    reordered = {**REBUILT, "given": [REBUILT["given"][1], REBUILT["given"][0], REBUILT["given"][2]]}
+
+    mismatches = checked(record(reranking_scores=[0.7, 0.9, 0.5]), reordered)["mismatches"]
+
+    assert len(mismatches) == 1 and "quote 2" in mismatches[0]
+
+
+def test_other_sentences_do_not_match_whatever_their_scores():
+    other = {**REBUILT, "given": [REBUILT["given"][0], {**REBUILT["given"][1], "text": "Lunch is at noon."},
+                                   REBUILT["given"][2]]}
+
+    mismatches = checked(record(), other)["mismatches"]
+
+    assert len(mismatches) == 1 and "quote 2" in mismatches[0]
