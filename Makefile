@@ -40,11 +40,14 @@ DATABASE := wiki
 DATABASE_HOST := postgres:5432
 
 COMPOSE_FILES := -f compose.production.yaml
+# A way of giving the GPU that is not known is refused, whatever the command: taken as none, it would start the
+# runtime on the processor without a word.
 ifeq ($(GPU),1)
 COMPOSE_FILES += -f compose.gpu.yaml
-endif
-ifeq ($(GPU),runtime)
+else ifeq ($(GPU),runtime)
 COMPOSE_FILES += -f compose.gpu-runtime.yaml
+else ifneq ($(GPU),)
+$(error GPU=$(GPU) is not a way of giving the GPU: GPU=1 (compose.gpu.yaml) or GPU=runtime (compose.gpu-runtime.yaml), or leave it out and the runtime works on the processor)
 endif
 # Where `make trust` writes the reverse proxy's root certificate.
 ROOT_CERTIFICATE := wiki-root.crt
@@ -120,13 +123,16 @@ models: files
 # it is made anew under its own name, from itself, with the runtime's parameter `num_gpu 0`; the wiki, which asks for
 # it by its name and gives no option, then gets it on the processor. The wiki must be running and the model fetched.
 # The way back is to fetch the model again: `make models` writes its manifest as published, so after it this command
-# is run again where the model is to stay on the processor.
+# is run again where the model is to stay on the processor. Only a model named on the command itself is taken: a MODEL
+# the operator's shell happens to hold could be the answering model's. The file the model is made from is removed
+# from the container whether the runtime made the model or refused.
 embedding-on-processor: $(ENV_FILE)
 	@set -eu; \
 	refuse() { echo "make: $$1" >&2; exit 1; }; \
-	[ -n "$(MODEL)" ] || refuse "Name the embedding model as providers.toml names it: make embedding-on-processor MODEL=<name>"; \
+	[ "$(origin MODEL)" = "command line" ] && [ -n "$(MODEL)" ] \
+		|| refuse "Name the embedding model as providers.toml names it: make embedding-on-processor MODEL=<name>"; \
 	$(COMPOSE) exec -T ollama /bin/sh -euc \
-		'file=$$(mktemp); printf "FROM %s\nPARAMETER num_gpu 0\n" "$$1" > "$$file"; ollama create "$$1" -f "$$file"; rm "$$file"' \
+		'file=$$(mktemp); trap "rm -f $$file" EXIT; printf "FROM %s\nPARAMETER num_gpu 0\n" "$$1" > "$$file"; ollama create "$$1" -f "$$file"' \
 		embedding-on-processor "$(MODEL)"
 
 # One-off containers, removed when done. Starting the wiki never changes the database's structure.

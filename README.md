@@ -70,7 +70,15 @@ docker compose -f compose.development.yaml exec ollama ollama pull qwen3:8b
 docker compose -f compose.development.yaml exec ollama ollama pull bge-m3
 ```
 
-Loaded together they need about 6 GB of memory: graphics memory with a GPU, main memory otherwise. Compose runs Ollama on the CPU; on a machine with an NVIDIA GPU and Docker's GPU support, add the overlay: `docker compose -f compose.development.yaml -f compose.gpu.yaml up -d --wait` (or `compose.gpu-runtime.yaml` in its place, which gives the GPU to Ollama alone: see [A GPU](#a-gpu)). Set `WIKI_OLLAMA_PORT` if 11434 is taken, and the same port in the address in `providers.toml`.
+Loaded together they need about 9 GB of memory as Ollama ships, the answering model at the context the wiki asks for: graphics memory with a GPU, main memory otherwise. Compose runs Ollama on the CPU; on a machine with an NVIDIA GPU and Docker's GPU support, add the overlay: `docker compose -f compose.development.yaml -f compose.gpu.yaml up -d --wait`. Set `WIKI_OLLAMA_PORT` if 11434 is taken, and the same port in the address in `providers.toml`.
+
+A GPU of 8 GB does not hold both. There, put `compose.gpu-runtime.yaml` in the overlay's place, which gives the GPU to Ollama alone with the settings under which the answering model runs wholly on it (see [A GPU](#a-gpu)), and keep the embedding model on the CPU, once, with Ollama running:
+
+```bash
+docker compose -f compose.development.yaml exec -T ollama /bin/sh -euc 'file=$(mktemp); trap "rm -f $file" EXIT; printf "FROM %s\nPARAMETER num_gpu 0\n" "$1" > "$file"; ollama create "$1" -f "$file"' embedding-on-processor bge-m3
+```
+
+It is what `make embedding-on-processor MODEL=bge-m3` does in the production project; pulling `bge-m3` again undoes it.
 
 Beside them the installation has exactly one reranking model (purpose `reranking`) and one checking model (purpose `verification`), each at an on-premises provider of kind `tei` (Hugging Face Text Embeddings Inference, 1.10 or later), marked `default = true` and carrying its `limit`, a number from 0 to 1: the relevance limit and the checking limit. No hub chooses them and model policy does not apply to them. Their name and address are the operator's, shown read-only on the providers page; a system administrator sets only their limits there. The API and the worker refuse to start when either is missing or registered twice, is not marked default, has no limit, is at a cloud provider or at a provider of another kind, or when a `tei` provider registers another model. `providers.example.toml` registers `BAAI/bge-reranker-v2-m3` and `MoritzLaurer/mDeBERTa-v3-base-xnli-multilingual-nli-2mil7` at the two TEI services that `docker compose -f compose.development.yaml up` starts on ports 8081 and 8082 (`WIKI_RERANKING_PORT`, `WIKI_CHECKING_PORT`); each fetches its model at its first start into the volume `tei-models`.
 
@@ -284,7 +292,7 @@ adds `compose.gpu.yaml`, which gives the runtime the machine's NVIDIA GPUs; `mak
 docker compose --env-file production.env -f compose.production.yaml exec ollama ollama ps
 ```
 
-On a GPU without room for all of them (8 GB),
+`compose.gpu.yaml` gives the GPUs to the reranking and checking services too. On a GPU without room for the runtime's models and theirs together (8 GB),
 
 ```bash
 make up GPU=runtime

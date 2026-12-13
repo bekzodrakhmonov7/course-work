@@ -9,7 +9,8 @@ named in no table is held to the strictest rule: no published port, the internal
 wiki's own containers, no secret.
 
 The Makefile's commands for the GPU are read the same way: make says what it would run, or runs with stand-ins for
-Docker and for the runtime's command, so no container is reached.
+Docker and for the runtime's command, so no container is reached. So is the line the README gives the development
+project in place of such a command.
 """
 
 import functools
@@ -204,14 +205,17 @@ def secrets_of(service: dict) -> set[str]:
     return {secret["source"] for secret in service.get("secrets", [])}
 
 
-def given_the_gpu(services: dict[str, dict]) -> set[str]:
-    """The services a GPU of the machine is kept for."""
-    return {
-        name
+# Every GPU of the machine, as Docker Compose resolves what an overlay keeps for a service: `count: all` reads -1.
+EVERY_GPU = [{"driver": "nvidia", "count": -1, "capabilities": ["gpu"]}]
+
+
+def given_the_gpu(services: dict[str, dict]) -> dict[str, list[dict]]:
+    """The services a device of the machine is kept for, each with what is kept for it, whole."""
+    kept = {
+        name: service.get("deploy", {}).get("resources", {}).get("reservations", {}).get("devices", [])
         for name, service in services.items()
-        for device in service.get("deploy", {}).get("resources", {}).get("reservations", {}).get("devices", [])
-        if "gpu" in device.get("capabilities", [])
     }
+    return {name: devices for name, devices in kept.items() if devices}
 
 
 def test_the_published_ports_are_exactly_those_named_for_the_project(project: str, services: dict[str, dict]) -> None:
@@ -596,7 +600,7 @@ def test_the_gpu_can_be_given_to_the_runtime_alone_with_its_settings_for_a_gpu_o
 
     services = render(PRODUCTION, GPU_TO_THE_RUNTIME)["services"]
 
-    assert given_the_gpu(services) == {"ollama"}
+    assert given_the_gpu(services) == {"ollama": EVERY_GPU}
     assert services["ollama"]["environment"] == RUNTIME_SETTINGS_FOR_A_GPU_OF_8_GB
     # Nothing else differs from production: the reranking and checking services stay on the processor, in TEI's image
     # for it.
@@ -610,7 +614,7 @@ def test_the_gpu_can_be_given_to_the_runtime_alone_with_its_settings_for_a_gpu_o
 def test_the_gpu_given_to_all_three_reaches_the_runtime_and_the_reranking_and_checking_services_as_before() -> None:
     services = render(PRODUCTION, GPU_TO_ALL_THREE)["services"]
 
-    assert given_the_gpu(services) == {"ollama", *TEI_SERVICES}
+    assert given_the_gpu(services) == dict.fromkeys(("ollama", *TEI_SERVICES), EVERY_GPU)
     # The two TEI services in TEI's image for a GPU; the runtime as it ships, with none of the settings for 8 GB.
     for name in TEI_SERVICES:
         assert ":cuda-" in services[name]["image"], name
@@ -623,7 +627,7 @@ def test_the_gpu_given_to_all_three_reaches_the_runtime_and_the_reranking_and_ch
 def test_either_way_of_giving_the_gpu_is_put_on_the_development_project_too(overlay: str, given: set[str]) -> None:
     services = render(DEVELOPMENT, overlay)["services"]
 
-    assert given_the_gpu(services) == given
+    assert given_the_gpu(services) == dict.fromkeys(given, EVERY_GPU)
 
 
 # ---------- the Makefile ----------
@@ -631,29 +635,56 @@ def test_either_way_of_giving_the_gpu_is_put_on_the_development_project_too(over
 needs_make = pytest.mark.skipif(shutil.which("make") is None, reason="The Makefile's commands need make")
 
 
-def files_make_names(*arguments: str) -> list[str]:
-    """The Compose files `make` would start the wiki from, in order. Nothing is run: make only says what it would."""
+def what_make_would_run(*arguments: str) -> subprocess.CompletedProcess:
+    """`make` asked what it would run for the command. Nothing is run."""
     environment = {name: value for name, value in os.environ.items() if name not in ("GPU", "MAKEFLAGS")}
-    result = subprocess.run(
+    return subprocess.run(
         ["make", "--dry-run", *arguments], cwd=ROOT, env=environment, capture_output=True, text=True, encoding="utf-8"
     )
+
+
+def files_make_names(*arguments: str) -> list[str]:
+    """The Compose files `make` would start the wiki from, in order."""
+    result = what_make_would_run(*arguments)
     assert result.returncode == 0, result.stderr
     [starting] = [line for line in result.stdout.splitlines() if line.startswith("docker compose") and " up " in line]
     return re.findall(r"-f (\S+)", starting)
 
 
+# Every command of the Makefile that starts the wiki, as the operator gives it, with the files it adds of its own.
+STARTS_THE_WIKI: list[tuple[tuple[str, ...], list[str]]] = [
+    (("up",), []),
+    (("demo",), [DEMONSTRATION]),
+    (("upgrade",), []),
+    (("test-build",), [DEMONSTRATION, TEST_BUILD]),
+    (("restore", "BACKUP=backups/wiki.age", "KEY=key.txt"), []),
+]
+
+
 @needs_make
-@pytest.mark.parametrize(("command", "its_own"), [("up", []), ("demo", [DEMONSTRATION])])
+@pytest.mark.parametrize(("command", "its_own"), STARTS_THE_WIKI, ids=[command[0] for command, _ in STARTS_THE_WIKI])
 def test_make_gives_the_gpu_to_all_three_to_the_runtime_alone_or_to_none_as_the_operator_says(
-    command: str, its_own: list[str]
+    command: tuple[str, ...], its_own: list[str]
 ) -> None:
-    named = {gpu: files_make_names(command, *gpu) for gpu in [(), ("GPU=1",), ("GPU=runtime",)]}
+    named = {gpu: files_make_names(*command, *gpu) for gpu in [(), ("GPU=1",), ("GPU=runtime",)]}
 
     assert named == {
         (): [PRODUCTION, *its_own],
         ("GPU=1",): [PRODUCTION, GPU_TO_ALL_THREE, *its_own],
         ("GPU=runtime",): [PRODUCTION, GPU_TO_THE_RUNTIME, *its_own],
     }
+
+
+@needs_make
+@pytest.mark.parametrize("mistyped", ["Runtime", "0", "all"])
+def test_make_refuses_a_way_of_giving_the_gpu_it_does_not_know_and_starts_nothing(mistyped: str) -> None:
+    result = what_make_would_run("up", f"GPU={mistyped}")
+
+    assert result.returncode != 0
+    # It says what it was given and the two ways there are.
+    for said in (f"GPU={mistyped}", "GPU=1", "GPU=runtime"):
+        assert said in result.stderr
+    assert "docker compose" not in result.stdout
 
 
 # Stands in for Docker: keeps what it was asked, then runs here what it was to run in the runtime's container.
@@ -664,39 +695,62 @@ shift
 exec "$@"
 """
 # Stands in for the runtime's command in its container: keeps the model it was to create and what it was to create
-# it from.
+# it from, and fails, as the runtime does for a model it has not, where the test left the file `fails`.
 RUNTIME_STAND_IN = """#!/bin/sh
 [ "$1" = create ] && [ "$3" = -f ] || exit 2
 printf '%s' "$2" > "$ASKED/created"
 cat "$4" > "$ASKED/created-from"
+[ ! -e "$ASKED/fails" ]
 """
+# Where the stand-ins' commands are looked for after the stand-ins themselves: the system's folders only, so that
+# neither Docker nor a runtime installed elsewhere on this machine can be met.
+SYSTEM_FOLDERS = "/usr/bin:/bin"
+# What is run there beside the stand-ins: make, and what its commands and the stand-ins call.
+_not_in_the_system_folders = [
+    command for command in ("make", "cp", "mktemp", "cat", "rm") if shutil.which(command, path=SYSTEM_FOLDERS) is None
+]
+needs_the_commands_beside_the_stand_ins = pytest.mark.skipif(
+    bool(_not_in_the_system_folders),
+    reason=f"With the stand-ins only {SYSTEM_FOLDERS} is searched, which lacks {', '.join(_not_in_the_system_folders)}",
+)
 
 
-def make_with_stand_ins(folder: Path, *arguments: str) -> subprocess.CompletedProcess:
-    """`make` run where Docker and the runtime's command are stand-ins, which keep in `folder` what they were asked.
+def with_stand_ins(
+    folder: Path, command: list[str], environment: dict[str, str] | None = None
+) -> subprocess.CompletedProcess:
+    """`command` run where Docker and the runtime's command are stand-ins, which keep in `folder` what they were asked.
 
-    The installation's environment file is one in `folder` too, so none is made in the checkout.
+    `environment` is what the operator's shell holds beside. Temporary files are made in `folder`/temporary.
     """
-    commands = folder / "commands"
+    commands, temporary = folder / "commands", folder / "temporary"
     commands.mkdir()
+    temporary.mkdir()
     for name, script in (("docker", DOCKER_STAND_IN), ("ollama", RUNTIME_STAND_IN)):
         (commands / name).write_text(script, encoding="utf-8")
         (commands / name).chmod(0o755)
-    path = f"{commands}:/usr/bin:/bin"
+    path = f"{commands}:{SYSTEM_FOLDERS}"
     # Neither Docker nor a runtime of this machine is ever asked.
     assert shutil.which("docker", path=path) == str(commands / "docker")
     assert shutil.which("ollama", path=path) == str(commands / "ollama")
     return subprocess.run(
-        ["make", *arguments, f"ENV_FILE={folder / 'production.env'}"],
+        command,
         cwd=ROOT,
-        env={"PATH": path, "ASKED": str(folder)},
+        env={**(environment or {}), "PATH": path, "ASKED": str(folder), "TMPDIR": str(temporary)},
         capture_output=True,
         text=True,
         encoding="utf-8",
     )
 
 
-@needs_make
+def make_with_stand_ins(
+    folder: Path, *arguments: str, environment: dict[str, str] | None = None
+) -> subprocess.CompletedProcess:
+    """`make` run with the stand-ins. The installation's environment file is one in `folder`: none is made in the
+    checkout."""
+    return with_stand_ins(folder, ["make", *arguments, f"ENV_FILE={folder / 'production.env'}"], environment)
+
+
+@needs_the_commands_beside_the_stand_ins
 def test_the_embedding_model_the_operator_names_is_kept_on_the_processor_in_the_runtimes_container(
     tmp_path: Path,
 ) -> None:
@@ -708,14 +762,51 @@ def test_the_embedding_model_the_operator_names_is_kept_on_the_processor_in_the_
     # The model is made anew under its own name from itself, with the runtime's parameter that keeps it off the GPU.
     assert (tmp_path / "created").read_text(encoding="utf-8") == "bge-m3"
     assert (tmp_path / "created-from").read_text(encoding="utf-8") == "FROM bge-m3\nPARAMETER num_gpu 0\n"
+    assert list((tmp_path / "temporary").iterdir()) == []
 
 
-@needs_make
-def test_keeping_the_embedding_model_on_the_processor_is_refused_before_docker_is_asked_when_no_model_is_named(
+@needs_the_commands_beside_the_stand_ins
+def test_keeping_the_embedding_model_on_the_processor_leaves_no_file_in_the_container_when_the_runtime_refuses(
     tmp_path: Path,
 ) -> None:
-    result = make_with_stand_ins(tmp_path, "embedding-on-processor")
+    (tmp_path / "fails").touch()
+
+    result = make_with_stand_ins(tmp_path, "embedding-on-processor", "MODEL=not-fetched")
+
+    assert result.returncode != 0
+    assert (tmp_path / "created").read_text(encoding="utf-8") == "not-fetched"
+    assert list((tmp_path / "temporary").iterdir()) == []
+
+
+@needs_the_commands_beside_the_stand_ins
+@pytest.mark.parametrize("in_the_shell", [{}, {"MODEL": "qwen3:8b"}], ids=["no model anywhere", "a MODEL of the shell"])
+def test_keeping_the_embedding_model_on_the_processor_is_refused_before_docker_is_asked_when_no_model_is_named(
+    tmp_path: Path, in_the_shell: dict[str, str]
+) -> None:
+    result = make_with_stand_ins(tmp_path, "embedding-on-processor", environment=in_the_shell)
 
     assert result.returncode != 0
     assert "make embedding-on-processor MODEL=" in result.stderr
     assert not (tmp_path / "docker").exists()
+
+
+@needs_the_commands_beside_the_stand_ins
+def test_the_readmes_line_for_the_development_project_keeps_the_embedding_model_on_the_processor_as_make_does(
+    tmp_path: Path,
+) -> None:
+    # The Makefile's commands are the production project's; the development project has the README's line instead.
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    [line] = [
+        line
+        for line in readme.splitlines()
+        if line.startswith(f"docker compose -f {DEVELOPMENT} exec") and "ollama create" in line
+    ]
+
+    result = with_stand_ins(tmp_path, ["/bin/sh", "-c", line])
+
+    assert result.returncode == 0, result.stderr
+    [asked] = (tmp_path / "docker").read_text(encoding="utf-8").splitlines()
+    assert re.match(rf"compose -f {re.escape(DEVELOPMENT)} exec (-T )?ollama ", asked)
+    assert (tmp_path / "created").read_text(encoding="utf-8") == "bge-m3"
+    assert (tmp_path / "created-from").read_text(encoding="utf-8") == "FROM bge-m3\nPARAMETER num_gpu 0\n"
+    assert list((tmp_path / "temporary").iterdir()) == []
