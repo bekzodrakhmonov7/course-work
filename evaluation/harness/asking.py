@@ -309,6 +309,10 @@ class Asking:
                     empty_answer_memory(self.psql)
                     self._log(f"emptied answer memory before repetition {repetition}")
                 for session in left:
+                    if any((question.id, repetition) in done for question in session):
+                        # Interrupted within it: its later questions lean on exchanges of a chat session that is
+                        # not gone on with, so it is asked again as a whole.
+                        self._set_apart(session, repetition, "interrupted")
                     self.ask(session, repetition)
             self.attach_records()
         finally:
@@ -413,11 +417,14 @@ class Asking:
         """The questions of one chat session, in the order given, in one new chat session of the wiki, as a member
         asks them: each once the answer before it has ended; the line of each as soon as it is whole. It ends at a
         question that failed, as those after it lean on its exchange."""
-        chat = None
+        chat, refused = None, None
         for question in session:
             line = self._line(question, repetition)
             person = self._session(question.asker)
             try:
+                if refused is not None:
+                    # The wiki refused to make the chat session, so none of its questions can be asked in it.
+                    raise _Ended({**line, "outcome": "refused", "refused": refused})
                 if chat is None:
                     made = partial(person.stream, "POST", "/chat/sessions", json={"hub_id": self.hub_ids[question.hub]})
                     chat = self._post(made, line, "new chat session")["id"]
@@ -425,6 +432,8 @@ class Asking:
                 line = self._answer(person, chat, question, line)
             except _Ended as ended:
                 line = ended.line
+                if chat is None:
+                    refused = line.get("refused")
             yield line
             if "failure" in line:
                 return

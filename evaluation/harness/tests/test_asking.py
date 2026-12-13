@@ -1134,3 +1134,158 @@ def test_a_failure_for_the_reranking_model_is_told_by_the_note_the_wiki_ends_suc
     failed = command.lines()[-1]
     assert failed["error_event"] == answering.RERANKING_MODEL_UNAVAILABLE
     assert (failed["outcome"], failed["end"], failed["failure"]) == ("answered", "failed", {"cause": "reranking_model"})
+
+
+def test_a_refused_question_is_a_result_so_its_chat_session_goes_on_and_is_not_asked_again(command):
+    command.installation.answer_with[WHICH_DAY] = [(403, {"detail": "You no longer have access to this hub"}, {})]
+
+    command.ask()
+
+    assert [chat for chat, _ in command.installation.asked] == ["session-1", "session-1", "session-1", "session-2"]
+    first, refused, third, _ = command.lines()
+    assert (refused["id"], refused["outcome"], refused["refused"]["status"]) == ("C02", "refused", 403)
+    assert "failure" not in refused
+    # No record is expected of the refused question; the question after it keeps its own.
+    assert [line["record_id"] for line in (first, refused, third)] == ["record-1", None, "record-3"]
+    assert [line["record_missing"] for line in (first, refused, third)] == [False, False, False]
+    assert command.lines("asked_again.jsonl") == []
+    assert command.summary()["left_out"] == []
+
+
+def test_an_answer_that_ended_not_found_is_a_result_so_its_chat_session_goes_on_and_is_not_asked_again(command):
+    command.installation.not_found.add(WHICH_DAY)
+
+    command.ask()
+
+    assert [chat for chat, _ in command.installation.asked] == ["session-1", "session-1", "session-1", "session-2"]
+    assert [line["end"] for line in command.lines()] == ["answered", "not_found", "answered", "answered"]
+    assert command.lines("asked_again.jsonl") == []
+
+
+def test_a_chat_session_the_wiki_refuses_to_make_refuses_each_of_its_questions_and_is_not_asked_again(command):
+    command.installation.refuse_sessions = [(403, {"detail": "This hub is archived"})]
+
+    command.ask()
+
+    assert command.installation.asked == [("session-1", WHO_APPROVES)]
+    first, second, third, alone = command.lines()
+    assert [(line["id"], line["outcome"]) for line in (first, second, third)] == [
+        ("C01", "refused"),
+        ("C02", "refused"),
+        ("C03", "refused"),
+    ]
+    assert {line["refused"]["at"] for line in (first, second, third)} == {"new chat session"}
+    assert alone["outcome"] == "answered"
+    assert [refused["step"] for refused in command.summary()["refused_no_record_expected"]] == ["session"] * 3
+
+
+def test_a_chat_session_of_one_question_is_not_asked_again_after_a_failure(command):
+    command.questions.write_text(chat_session_of('hub = "H1"\nplace = 1'), encoding="utf-8")
+    command.installation.answer_with["Question 1?"] = ["reranking"]
+
+    command.ask()
+
+    assert command.installation.asked == [("session-1", "Question 1?")]
+    [failed] = command.lines()
+    assert (failed["session"], failed["place"], failed["end"]) == ("tour", 1, "failed")
+    assert failed["failure"] == {"cause": "reranking_model"}
+    assert command.lines("asked_again.jsonl") == []
+
+
+# What a line of answers.jsonl holds of a question that names no chat session: as asked, and of its question record.
+AS_ASKED = {"id", "table", "repetition", "asker", "hub", "question", "asked_at", "accepted", "session_id"} | {
+    *("parts", "answer", "references", "error_event", "message_id", "grounded", "label", "outcome"),
+}
+OF_ITS_RECORD = {"record_id", "end", "reason", "found", "named", "invented", "search_ms", "first_words_ms"} | {
+    *("total_ms", "tokens_in", "tokens_out", "provider", "location", "model", "prompt_version", "removed"),
+    *("reranking_scores", "reranking_model", "checking_model", "from_memory", "model_sentences", "record_missing"),
+    "replayed",
+}
+
+
+def test_the_frozen_file_is_asked_as_before_one_new_chat_session_per_question_once_each_the_same_lines_kept(command):
+    frozen = EVALUATION / "questions" / "questions.toml"
+    q01, q02, u01 = read_questions(frozen, ids=["Q01", "Q02", "U01"])
+    command.installation.answer_with[q02.text] = ["broken"]
+
+    assert command.ask("--questions", str(frozen), "--ids", "U01,Q02,Q01") == 0
+
+    # In the file's order, each in a chat session of its own; the failed one is not asked again.
+    assert command.installation.asked == [("session-1", q01.text), ("session-2", q02.text), ("session-3", u01.text)]
+    answered, failed, last = command.lines()
+    assert [(line["id"], line["outcome"]) for line in (answered, failed, last)] == [
+        ("Q01", "answered"),
+        ("Q02", "error"),
+        ("U01", "answered"),
+    ]
+    assert set(answered) == set(last) == AS_ASKED | OF_ITS_RECORD
+    # A question that failed says so, with its cause, beside what was kept of it before.
+    assert set(failed) == AS_ASKED | OF_ITS_RECORD | {"error", "failure"}
+    assert command.lines("asked_again.jsonl") == []
+    assert command.installation.statements() == ["DELETE FROM answer_memory"]
+
+
+def test_a_run_interrupted_within_a_chat_session_asks_that_chat_session_again_as_a_whole_when_resumed(command):
+    command.installation.answer_with[WHICH_DAY] = [KeyboardInterrupt]
+    with pytest.raises(KeyboardInterrupt):
+        command.ask()
+    assert [line["id"] for line in command.lines()] == ["C01"]
+
+    assert command.resume() == 0
+
+    # In a new chat session of the wiki, from its first question.
+    assert command.installation.asked == [
+        ("session-2", HOW_OFTEN),
+        ("session-2", WHICH_DAY),
+        ("session-2", WHO_DECIDES),
+        ("session-3", WHO_APPROVES),
+    ]
+    kept = command.lines()
+    assert [(line["id"], line["session_id"]) for line in kept] == [
+        ("C01", "session-2"),
+        ("C02", "session-2"),
+        ("C03", "session-2"),
+        ("C04", "session-3"),
+    ]
+    assert [(line["end"], line["record_missing"]) for line in kept] == [("answered", False)] * 4
+    # What was answered before the interruption is kept apart, not among the run's answers.
+    assert [(line["id"], line["session_id"], line["asked_again"]) for line in command.lines("asked_again.jsonl")] == [
+        ("C01", "session-1", "interrupted")
+    ]
+    assert command.installation.statements() == ["DELETE FROM answer_memory"] * 2
+
+
+def test_a_chat_session_wholly_kept_is_not_asked_again_when_the_run_is_resumed(command):
+    command.installation.answer_with[WHO_APPROVES] = [KeyboardInterrupt]
+    with pytest.raises(KeyboardInterrupt):
+        command.ask()
+
+    command.resume()
+
+    assert command.installation.asked == [("session-3", WHO_APPROVES)]
+    assert [(line["id"], line["session_id"]) for line in command.lines()] == [
+        ("C01", "session-1"),
+        ("C02", "session-1"),
+        ("C03", "session-1"),
+        ("C04", "session-3"),
+    ]
+    assert [line["record_missing"] for line in command.lines()] == [False] * 4
+    assert command.lines("asked_again.jsonl") == []
+
+
+def test_a_chat_session_whose_later_questions_were_left_out_is_wholly_kept_and_not_asked_again_when_resumed(command):
+    command.installation.answer_with[WHICH_DAY] = ["broken", "broken"]
+    command.installation.answer_with[WHO_APPROVES] = [KeyboardInterrupt]
+    with pytest.raises(KeyboardInterrupt):
+        command.ask()
+
+    command.resume()
+
+    assert command.installation.asked == [("session-4", WHO_APPROVES)]
+    assert [(line["id"], line["outcome"]) for line in command.lines()] == [
+        ("C01", "answered"),
+        ("C02", "error"),
+        ("C03", "left_out"),
+        ("C04", "answered"),
+    ]
+    assert command.summary()["left_out"] == [{"id": "C03", "repetition": 1, "session": "releases", "failed": "C02"}]
