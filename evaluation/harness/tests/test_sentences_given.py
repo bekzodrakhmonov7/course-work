@@ -1,5 +1,6 @@
-"""The sentences given, rebuilt in the API container from the wiki's own search, cutting and reranking model, and
-checked against the question record (spec, "Sentences-given rebuild")."""
+"""The sentences given, rebuilt in the API container by the assistant's own module of what the answering model is
+given, with the installation's search index and reranking model, and checked against the question record (spec,
+"Sentences-given rebuild"; spec "complex questions", "One place that knows what the answering model is given")."""
 
 import sys
 import types
@@ -36,8 +37,8 @@ def test_each_answer_with_a_record_is_rebuilt_as_its_asker_in_its_own_chat_sessi
 
 
 def fake_wiki(monkeypatch, searched, *, count=2):
-    """The wiki's modules as the script imports them; the search finds three passages, and the wiki's choice of the
-    sentences given (`quotes.sentences_given`) records what it was given and gives two."""
+    """The wiki's modules as the script imports them; the assistant's module of what the answering model is given
+    (`given.given_for`) records what it was asked, finds three passages and gives two sentences."""
 
     def passage(n, text):
         return types.SimpleNamespace(id=uuid.UUID(int=n), text=text)
@@ -46,24 +47,30 @@ def fake_wiki(monkeypatch, searched, *, count=2):
         def __init__(self, **given):
             searched.append(("made", given["settings_for_tests"]))
 
-        async def search(self, question, hub_ids, *, asker, chat_session):
-            searched.append((question, hub_ids, asker, chat_session))
-            if question == "fails":
-                raise RuntimeError("provider down")
-            return [
-                passage(11, "Weeks are six. Ask your lead."),
-                passage(12, "Ask your lead. Lunch is at noon."),
-                passage(13, "The course comes first."),
-            ]
-
     reranking = object()
 
-    async def sentences_given(model, question, passages, sources, count):
-        searched.append(("given", model is reranking, question, [p.text for p in passages], list(sources), count))
-        return [
-            types.SimpleNamespace(text="Weeks are six.", source=sources[0], score=0.9),
-            types.SimpleNamespace(text="The course comes first.", source=sources[2], score=0.7),
+    async def given_for(index, model, *, question, earlier_questions, hub, asker, chat_session, numbers, surviving):
+        searched.append(
+            (isinstance(index, Index), model is reranking, question, list(earlier_questions), hub, asker, chat_session,
+             numbers, surviving)
+        )  # fmt: skip
+        if question == "fails":
+            raise RuntimeError("provider down")
+        found = [
+            passage(11, "Weeks are six. Ask your lead."),
+            passage(12, "Ask your lead. Lunch is at noon."),
+            passage(13, "The course comes first."),
         ]
+        given = [
+            types.SimpleNamespace(number=1, text="Weeks are six.", passage=found[0], score=0.9),
+            types.SimpleNamespace(number=2, text="The course comes first.", passage=found[2], score=0.7),
+        ]
+        return types.SimpleNamespace(found=found, sentences=given if surviving is None else given[:surviving])
+
+    class Numbers:
+        @staticmethod
+        def of(settings):
+            return ("the numbers of", settings)
 
     class Giver:
         def __init__(self, *args, **kwargs):
@@ -95,7 +102,7 @@ def fake_wiki(monkeypatch, searched, *, count=2):
         "course_work.database": types.SimpleNamespace(AsyncSessionLocal=Session),
         "course_work.services.ai.model_giver": types.SimpleNamespace(ModelGiver=Giver),
         "course_work.services.search_index": types.SimpleNamespace(DoclingExtractor=lambda: None, SearchIndex=Index),
-        "course_work.services.rag.quotes": types.SimpleNamespace(sentences_given=sentences_given),
+        "course_work.services.rag.given": types.SimpleNamespace(Numbers=Numbers, given_for=given_for),
         "course_work.services.assistant_settings": types.SimpleNamespace(
             ASSISTANT=types.SimpleNamespace(get=_in_force)
         ),
@@ -106,7 +113,7 @@ def fake_wiki(monkeypatch, searched, *, count=2):
         monkeypatch.setitem(sys.modules, name, module)
 
 
-def test_the_script_searches_as_the_wiki_did_and_has_the_wiki_choose_the_sentences_given_by_its_reranking_model(
+def test_the_script_asks_the_assistants_own_module_as_the_wiki_did_with_the_numbers_in_force_and_its_reranking_model(
     monkeypatch, capsys
 ):
     searched = []
@@ -118,11 +125,9 @@ def test_the_script_searches_as_the_wiki_did_and_has_the_wiki_choose_the_sentenc
 
     exec(compile(script(requests), "sentences-given", "exec"), {"__name__": "__main__"})
 
-    assert searched[1] == ('Weeks "of" ą?', [uuid.UUID(HUB)], uuid.UUID(ASKER), uuid.UUID(SESSION))
-    assert searched[2] == (
-        "given", True, 'Weeks "of" ą?',
-        ["Weeks are six. Ask your lead.", "Ask your lead. Lunch is at noon.", "The course comes first."],
-        [P1, P2, P3], 2,
+    numbers = ("the numbers of", {"sentences_given": 2})
+    assert searched[1] == (
+        True, True, 'Weeks "of" ą?', [], uuid.UUID(HUB), uuid.UUID(ASKER), uuid.UUID(SESSION), numbers, None
     )
     read = read_output(capsys.readouterr().out)
     assert read["database_account"] == "wiki_api"
@@ -138,6 +143,33 @@ def test_the_script_searches_as_the_wiki_did_and_has_the_wiki_choose_the_sentenc
         {"text": "The course comes first.", "passage_id": P3, "score": 0.7},
     ]
     assert read["errors"] == {"Q02#1": "RuntimeError: provider down"}
+
+
+def test_an_answer_whose_answering_model_was_asked_is_rebuilt_with_as_many_sentences_as_its_record_keeps_scores():
+    line = {"id": "Q01", "repetition": 1, "accepted": True, "end": "answered", "asker": "newcomer", "hub": "H1",
+            "question": "Weeks?", "session_id": "s1", "model": "claude-haiku-5-5", "reranking_scores": [0.9, 0.7]}
+    cut_to_none = {**line, "id": "Q02", "end": "not_found", "reranking_scores": []}
+    # Ended below the relevance limit: no prompt was made, so nothing was cut.
+    not_asked = {**line, "id": "Q03", "end": "not_found", "model": None, "reranking_scores": [0.2, 0.1]}
+
+    requests = requests_of([line, cut_to_none, not_asked], IDENTIFIERS)
+
+    assert [(r["key"], r.get("surviving")) for r in requests] == [("Q01#1", 2), ("Q02#1", 0), ("Q03#1", None)]
+
+
+def test_the_script_tells_the_module_how_many_sentences_survived_the_prompts_limit_and_writes_what_it_then_gives(
+    monkeypatch, capsys
+):
+    searched = []
+    fake_wiki(monkeypatch, searched)
+    asked = {"key": "Q01#1", "question": "Weeks?", "hub_id": HUB, "asker_id": ASKER, "session_id": SESSION}
+
+    exec(compile(script([{**asked, "surviving": 1}]), "sentences-given", "exec"), {"__name__": "__main__"})
+
+    assert searched[1][-1] == 1
+    rebuilt = read_output(capsys.readouterr().out)["rebuilt"]["Q01#1"]
+    assert rebuilt["given"] == [{"text": "Weeks are six.", "passage_id": P1, "score": 0.9}]
+    assert len(rebuilt["found"]) == 3
 
 
 def test_output_without_the_result_is_a_failure():

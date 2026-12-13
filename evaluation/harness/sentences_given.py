@@ -4,9 +4,13 @@ model gave the answering model, for every answer of an ask run, with no change t
 A question record cannot tell them alone. It keeps the reranking scores of the sentences given, but not their texts;
 and once the answering model was asked, its `found` keeps only the passages that gave a sentence, so a sentence of a
 passage found that gave none is in no list of it. So a script given to Python in the API container, as the candidates
-script is (candidates.py), runs the wiki's own search again for the answer's question, as its asker in its own chat
-session, and has the wiki's own `quotes.sentences_given` cut, deduplicate and rerank the passages found by the
-installation's reranking model, keeping the configured number. The search reads one current index, unchanged since
+script is (candidates.py), asks the assistant's own module of what the answering model is given
+(`course_work.services.rag.given`) again for the answer's question, as its asker in its own chat session, with the
+installation's search index and reranking model and the numbers in force there, the assistant's wiki-wide settings.
+The module searches, cuts, deduplicates, reranks and numbers as it did for the answer, and the script repeats none of
+its steps (spec "complex questions", "One place that knows what the answering model is given"). What the module
+cannot know again, how many sentences survived the cut of the prompt's limit, is taken from the record: as many as it
+keeps scores, once the answering model was asked. The search reads one current index, unchanged since
 the run; the rebuild is then checked against the record (`checked`): the record's passages must be those found, in
 order (all of them when no answering model was asked, otherwise those that gave a sentence), the scores must be the
 record's `reranking_scores` within float tolerance (those beyond the prompt limit's cut were never given), the
@@ -51,7 +55,7 @@ from course_work.config import get_settings
 from course_work.database import AsyncSessionLocal
 from course_work.services.ai.model_giver import ModelGiver
 from course_work.services.assistant_settings import ASSISTANT
-from course_work.services.rag.quotes import sentences_given
+from course_work.services.rag.given import Numbers, given_for
 from course_work.services.search_index import DoclingExtractor, SearchIndex
 from course_work.services.storage import get_storage_service
 from course_work.settings_for_tests import settings_for_tests
@@ -73,28 +77,33 @@ async def main():
     )
     async with AsyncSessionLocal() as session:
         account = (await session.execute(text("SELECT current_user"))).scalar()
-        # As many as the wiki gives now (a wiki-wide setting).
-        count = (await ASSISTANT.get(session))["sentences_given"]
+        # The numbers in force now, as the wiki fills them for an answer: the assistant's wiki-wide settings.
+        numbers = Numbers.of(await ASSISTANT.get(session))
     rebuilt, errors = {}, {}
     for asked in REQUESTS:
         try:
-            # As the answer's retrieval searched (ai_retrieval.retrieve_context): the question alone, the session's hub.
-            found = await index.search(
-                asked["question"],
-                [UUID(asked["hub_id"])],
+            reranking = giver.reranking_model()
+            # As the answer asked: the question as it was asked, of its chat session's hub, as its asker. A line of
+            # an ask run names no earlier question, and they change nothing yet.
+            given = await given_for(
+                index,
+                reranking.model,
+                question=asked["question"],
+                earlier_questions=[],
+                hub=UUID(asked["hub_id"]),
                 asker=UUID(asked["asker_id"]),
                 chat_session=UUID(asked["session_id"]),
+                numbers=numbers,
+                surviving=asked.get("surviving"),
             )
-            reranking = giver.reranking_model()
-            ids = [str(p.id) for p in found]
-            given = await sentences_given(reranking.model, asked["question"], found, ids, count)
         except Exception as failed:
             errors[asked["key"]] = f"{type(failed).__name__}: {failed}"
             continue
+        # The sentences given stand in the order of their quote numbers.
         rebuilt[asked["key"]] = {
             "reranking_model": reranking.name,
-            "found": [{"passage_id": i, "text": p.text} for i, p in zip(ids, found)],
-            "given": [{"text": g.text, "passage_id": g.source, "score": g.score} for g in given],
+            "found": [{"passage_id": str(p.id), "text": p.text} for p in given.found],
+            "given": [{"text": s.text, "passage_id": str(s.passage.id), "score": s.score} for s in given.sentences],
         }
     print(__MARK__ + json.dumps({"database_account": account, "rebuilt": rebuilt, "errors": errors}))
 
@@ -108,7 +117,9 @@ class RebuildFailed(RuntimeError):
 
 
 def requests_of(answers: list[dict], identifiers: dict) -> list[dict]:
-    """One rebuild for each answer the wiki accepted that has a question record."""
+    """One rebuild for each answer the wiki accepted that has a question record. Where the answering model was asked
+    it names `surviving`, how many sentences survived the cut of the prompt's limit: as many as the record keeps
+    scores. Where it was not, no prompt was made and nothing was cut."""
     return [
         {
             "key": key_of(a),
@@ -117,6 +128,7 @@ def requests_of(answers: list[dict], identifiers: dict) -> list[dict]:
             "asker_id": identifiers["accounts"][a["asker"]],
             "session_id": a["session_id"],
         }
+        | ({"surviving": len(a.get("reranking_scores") or [])} if a.get("model") is not None else {})
         for a in answers
         if a.get("accepted") and a.get("end")
     ]
