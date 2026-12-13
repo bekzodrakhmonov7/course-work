@@ -25,15 +25,19 @@ pytestmark = pytest.mark.skipif(BASH is None, reason="no bash")
 
 
 # An invented docker and an invented uv: each notes the command it was given, and fails when the command holds the
-# words of FAILING. The uv makes the run folder that the harness's `ask` or `quotes` would make.
+# words of FAILING. The uv makes the run folder that the harness's `ask` or `quotes` would make, and writes the file
+# that its `settings` would write.
 NOTED = (
     'echo "{tool} $*" >> "{ran}"\n'
     'case "{tool} $*" in *"${{FAILING:-no command fails}}"*) echo "it failed" >&2; exit 1 ;; esac\n'
 )
 RUN_FOLDER = (
-    'command=$7 run= runs=\n'
-    'while [ $# -gt 0 ]; do case $1 in --run) run=$2 ;; --runs) runs=$2 ;; esac; shift; done\n'
-    'case $command in ask | quotes) mkdir "$runs/${run}_abc1234_2026-12-13" ;; esac\n'
+    'command=$7 run= runs= out=\n'
+    'while [ $# -gt 0 ]; do case $1 in --run) run=$2 ;; --runs) runs=$2 ;; --out) out=$2 ;; esac; shift; done\n'
+    'case $command in\n'
+    '    ask | quotes) mkdir "$runs/${run}_abc1234_2026-12-13" ;;\n'
+    '    settings) echo "what is in force" > "$out" ;;\n'
+    'esac\n'
 )
 
 
@@ -237,3 +241,201 @@ def test_a_model_whose_asking_failed_is_not_rated_and_the_other_model_is_still_a
         "settings", "ask", "ask", "passages", "sentences-given", "quotes", "summary",
     ]
     assert commands[-1].startswith(f"{HARNESS} summary {tmp_path / 'runs'}/B1cloud-quotes_abc1234_2026-12-13 --out ")
+
+
+# A run asked for a rebuild of the search index ------------------------------------------------------------------------
+
+REBUILD = f"{HARNESS} rebuild-search-index"
+CHECK = f"{HARNESS} expected-quotes"
+
+
+def test_the_dry_run_of_a_run_with_a_rebuild_shows_the_setting_the_rebuild_its_wait_and_the_check_in_their_places(
+    tmp_path,
+):
+    done = run(tmp_path, *GIVEN, "--compose-files", STACK, "--dry-run", "--rebuild", "--repetitions", "3")
+    printed = done.stdout.splitlines()
+    lines = [line.removeprefix("> ") for line in printed if line.startswith("> ")]
+    steps = [line.removeprefix("=== ").split("  (")[0] for line in printed if line.startswith("=== ")]
+
+    assert done.returncode == 0 and not (tmp_path / "ran.txt").exists()
+    # After the installation is at the commit and the settings are set, before the first question.
+    assert [link(line) for line in lines] == [
+        "build", "run --rm migrate", "up --detach --wait",
+        "settings",
+        "rebuild-search-index", "expected-quotes",
+        "ask", "passages", "sentences-given", "quotes",
+        "summary",
+    ]
+    settings, rebuild, check, ask = lines[3:7]
+    assert "--setting passage_overlap_tokens=0" in settings
+    in_force = settings.split("--out ")[1].split()[0]
+    assert rebuild == f"{REBUILD} --in-force {in_force}"
+    assert check == (
+        f"{CHECK} --load load-folder --questions evaluation/questions/questions.toml --check --in-force {in_force}"
+    )
+    assert f"--in-force {in_force}" in ask
+    # The steps as the run names them: the start of the rebuild and the wait for it are one command of the harness.
+    assert steps[6:12:2] == [
+        "settings and limits",
+        "search index: rebuild started, and waited for until its work is done in every hub",
+        "expected quotes of the question file checked against the passages as rebuilt",
+    ]
+
+
+def test_a_rebuild_can_be_asked_for_by_a_run_that_changes_no_indexing_setting(tmp_path):
+    given = GIVEN[: GIVEN.index("--setting")]
+
+    done = run(tmp_path, *given, "--compose-files", STACK, "--dry-run", "--rebuild")
+
+    lines = [line.removeprefix("> ") for line in done.stdout.splitlines() if line.startswith("> ")]
+    assert done.returncode == 0
+    assert "--setting" not in lines[3]
+    assert [link(line) for line in lines[3:7]] == ["settings", "rebuild-search-index", "expected-quotes", "ask"]
+
+
+def test_a_run_asked_for_a_rebuild_starts_it_waits_for_it_and_checks_the_expected_quotes_before_the_first_question(
+    tmp_path,
+):
+    code, commands = ran(tmp_path, "--rebuild", "--cloud-model", "anthropic/claude-sonnet-5-5")
+
+    assert code == 0
+    # Once for the run, whatever the number of its models.
+    assert [link(command) for command in commands] == [
+        "build", "run --rm migrate", "up --detach --wait",
+        "settings",
+        "rebuild-search-index", "expected-quotes",
+        "ask", "passages", "sentences-given", "quotes",
+        "ask", "passages", "sentences-given", "quotes",
+        "summary",
+    ]
+    # The rebuild, the check and every ask are given the one file the settings were written to.
+    in_force = commands[3].split("--out ")[1]
+    assert commands[4] == f"{REBUILD} --in-force {in_force}"
+    assert commands[5].endswith(f"--check --in-force {in_force}")
+    assert commands[6].endswith(f"--in-force {in_force}") and commands[10].endswith(f"--in-force {in_force}")
+    (log,) = (tmp_path / "runs").glob("run_B1_*.log")
+    assert log.read_text(encoding="utf-8").splitlines()[-11:-9] == [
+        "OK        search index: rebuild started, and waited for until its work is done in every hub  (0 min)",
+        "OK        expected quotes of the question file checked against the passages as rebuilt  (0 min)",
+    ]
+
+
+def test_while_the_check_of_the_expected_quotes_fails_nothing_is_asked_and_the_run_keeps_what_the_check_printed(
+    tmp_path,
+):
+    code, commands = ran(tmp_path, "--rebuild", "--cloud-model", "anthropic/claude-sonnet-5-5", failing=CHECK)
+
+    assert code == 1
+    assert [link(command) for command in commands[3:]] == ["settings", "rebuild-search-index", "expected-quotes"]
+    (log,) = (tmp_path / "runs").glob("run_B1_*.log")
+    logged = log.read_text(encoding="utf-8").splitlines()
+    # What the failed command printed is in the run's log, and the run ends with the step that failed.
+    assert "it failed" in logged
+    assert logged[-1].startswith("FAILED(1) expected quotes of the question file checked")
+
+
+def test_a_run_stopped_at_its_check_keeps_beside_its_log_the_file_of_what_it_set_and_rebuilt(tmp_path):
+    code, commands = ran(tmp_path, "--rebuild", failing=CHECK)
+
+    assert code == 1
+    # The file the settings were written to and the rebuild and the check were told to: no run folder holds it.
+    (kept,) = (tmp_path / "runs").glob("in_force_B1_*.json")
+    assert commands[3].split("--out ")[1] == str(kept)
+    assert kept.read_text(encoding="utf-8") == "what is in force\n"
+    (log,) = (tmp_path / "runs").glob("run_B1_*.log")
+    logged = log.read_text(encoding="utf-8").splitlines()
+    summary = logged[next(at for at, line in enumerate(logged) if line.startswith("===== SUMMARY")):]
+    assert f"What the run set and rebuilt, for a run that follows it (--rebuilt): {kept}" in summary
+
+
+def test_a_run_that_rebuilt_and_asked_keeps_that_file_too_and_a_run_without_a_rebuild_keeps_none(tmp_path):
+    (tmp_path / "with").mkdir()
+    (tmp_path / "without").mkdir()
+
+    with_code, _ = ran(tmp_path / "with", "--rebuild")
+    without_code, _ = ran(tmp_path / "without")
+
+    assert (with_code, without_code) == (0, 0)
+    assert len(list((tmp_path / "with" / "runs").glob("in_force_B1_*.json"))) == 1
+    assert list((tmp_path / "without" / "runs").glob("in_force_*")) == []
+    (log,) = (tmp_path / "without" / "runs").glob("run_B1_*.log")
+    assert "--rebuilt" not in log.read_text(encoding="utf-8")
+
+
+def test_a_run_that_follows_one_that_rebuilt_takes_its_rebuild_over_starts_none_and_checks_before_the_first_question(
+    tmp_path,
+):
+    code, commands = ran(tmp_path, "--rebuilt", "runs/in_force_B1_2026-12-13_2000.json")
+
+    assert code == 0
+    assert [link(command) for command in commands[3:7]] == [
+        "settings", "rebuild-search-index", "expected-quotes", "ask",
+    ]
+    (kept,) = (tmp_path / "runs").glob("in_force_B1_*.json")
+    assert commands[4] == f"{REBUILD} --in-force {kept} --taken-from runs/in_force_B1_2026-12-13_2000.json"
+    assert commands[5].endswith(f"--check --in-force {kept}") and commands[6].endswith(f"--in-force {kept}")
+    (log,) = (tmp_path / "runs").glob("run_B1_*.log")
+    assert "OK        search index: the rebuild an earlier run made taken over, none started  (0 min)" in (
+        log.read_text(encoding="utf-8").splitlines()
+    )
+
+
+def test_the_dry_run_of_a_run_that_takes_a_rebuild_over_shows_it_in_the_place_of_the_start(tmp_path):
+    lines = chain(tmp_path, "--rebuilt", "kept.json")
+
+    assert [link(line) for line in lines[3:7]] == ["settings", "rebuild-search-index", "expected-quotes", "ask"]
+    assert lines[4].endswith("--in-force <in-force> --taken-from kept.json")
+
+
+def test_the_question_files_of_both_sets_are_checked_after_the_rebuild_before_either_is_asked(tmp_path):
+    code, commands = ran(tmp_path, "--rebuild", "--also-check", "evaluation/questions/development.toml")
+
+    assert code == 0
+    assert [link(command) for command in commands[3:8]] == [
+        "settings", "rebuild-search-index", "expected-quotes", "expected-quotes", "ask",
+    ]
+    (kept,) = (tmp_path / "runs").glob("in_force_B1_*.json")
+    assert [command.removeprefix(f"{CHECK} --load load-folder ") for command in commands[5:7]] == [
+        f"--questions evaluation/questions/questions.toml --check --in-force {kept}",
+        f"--questions evaluation/questions/development.toml --check --in-force {kept}",
+    ]
+
+
+def test_while_the_check_of_either_sets_question_file_fails_nothing_is_asked_and_both_are_checked(tmp_path):
+    first, first_commands = ran(
+        tmp_path, "--rebuild", "--also-check", "development.toml", failing="--questions development.toml"
+    )
+    (tmp_path / "ran.txt").unlink()
+    second, second_commands = ran(
+        tmp_path, "--rebuild", "--also-check", "development.toml", failing="--questions evaluation/questions/q"
+    )
+
+    assert (first, second) == (1, 1)
+    # The author is shown what both checks found in one run, whichever failed.
+    for commands in (first_commands, second_commands):
+        assert [link(command) for command in commands[3:]] == [
+            "settings", "rebuild-search-index", "expected-quotes", "expected-quotes",
+        ]
+
+
+@pytest.mark.parametrize(
+    ("options", "said"),
+    [
+        (["--rebuild", "--rebuilt", "kept.json"], "--rebuild and --rebuilt"),
+        (["--also-check", "development.toml"], "--also-check goes with --rebuild or --rebuilt"),
+    ],
+)
+def test_a_rebuild_both_started_and_taken_over_or_a_check_without_a_rebuild_is_refused_before_anything_is_run(
+    tmp_path, options, said
+):
+    done = run(tmp_path, *GIVEN, "--compose-files", STACK, "--dry-run", *options)
+
+    assert done.returncode == 2
+    assert said in done.stderr and "> " not in done.stdout
+
+
+def test_a_rebuild_that_is_not_started_or_whose_wait_fails_stops_the_run_before_the_check_and_any_question(tmp_path):
+    code, commands = ran(tmp_path, "--rebuild", failing=REBUILD)
+
+    assert code == 1
+    assert [link(command) for command in commands[3:]] == ["settings", "rebuild-search-index"]
