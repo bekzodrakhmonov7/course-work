@@ -70,7 +70,15 @@ docker compose -f compose.development.yaml exec ollama ollama pull qwen3:8b
 docker compose -f compose.development.yaml exec ollama ollama pull bge-m3
 ```
 
-Loaded together they need about 6 GB of memory: graphics memory with a GPU, main memory otherwise. Compose runs Ollama on the CPU; on a machine with an NVIDIA GPU and Docker's GPU support, add the overlay: `docker compose -f compose.development.yaml -f compose.gpu.yaml up -d --wait`. Set `WIKI_OLLAMA_PORT` if 11434 is taken, and the same port in the address in `providers.toml`.
+Loaded together they need about 9 GB of memory as Ollama ships, the answering model at the context the wiki asks for: graphics memory with a GPU, main memory otherwise. Compose runs Ollama on the CPU; on a machine with an NVIDIA GPU and Docker's GPU support, add the overlay: `docker compose -f compose.development.yaml -f compose.gpu.yaml up -d --wait`. Set `WIKI_OLLAMA_PORT` if 11434 is taken, and the same port in the address in `providers.toml`.
+
+A GPU of 8 GB does not hold both. There, put `compose.gpu-runtime.yaml` in the overlay's place, which gives the GPU to Ollama alone with the settings under which the answering model runs wholly on it (see [A GPU](#a-gpu)), and keep the embedding model on the CPU, once, with Ollama running:
+
+```bash
+docker compose -f compose.development.yaml exec -T ollama /bin/sh -euc 'file=$(mktemp); trap "rm -f $file" EXIT; printf "FROM %s\nPARAMETER num_gpu 0\n" "$1" > "$file"; ollama create "$1" -f "$file"' embedding-on-processor bge-m3
+```
+
+It is what `make embedding-on-processor MODEL=bge-m3` does in the production project; pulling `bge-m3` again undoes it.
 
 Beside them the installation has exactly one reranking model (purpose `reranking`) and one checking model (purpose `verification`), each at an on-premises provider of kind `tei` (Hugging Face Text Embeddings Inference, 1.10 or later), marked `default = true` and carrying its `limit`, a number from 0 to 1: the relevance limit and the checking limit. No hub chooses them and model policy does not apply to them. Their name and address are the operator's, shown read-only on the providers page; a system administrator sets only their limits there. The API and the worker refuse to start when either is missing or registered twice, is not marked default, has no limit, is at a cloud provider or at a provider of another kind, or when a `tei` provider registers another model. `providers.example.toml` registers `BAAI/bge-reranker-v2-m3` and `MoritzLaurer/mDeBERTa-v3-base-xnli-multilingual-nli-2mil7` at the two TEI services that `docker compose -f compose.development.yaml up` starts on ports 8081 and 8082 (`WIKI_RERANKING_PORT`, `WIKI_CHECKING_PORT`); each fetches its model at its first start into the volume `tei-models`.
 
@@ -171,6 +179,7 @@ Run in the folder of the repository. `make` alone prints this list.
 | --- | --- | --- |
 | `make secrets` | Writes the secret files of [The secrets](#the-secrets) into `./secrets` with random values. It never overwrites a file that exists, so a second run changes nothing. | Once, first. Again after deleting a file, to get a new one; see the note under [The secrets](#the-secrets). |
 | `make models` | Asks the wiki itself which answering and embedding model `providers.toml` marks as defaults (a container on no network), then fetches them into the volume `wiki_ollama-models` with a container of the runtime's image that is run once, alone on a network with a way out, and removed. A default of a provider that is not the project's runtime (an Ollama at `http://ollama:11434`) is not fetched, and the command says which. Then fetches the reranking model and the checking model (`RERANKING_MODEL`, `CHECKING_MODEL` in `production.env`, the names `providers.toml` gives them) from Hugging Face into the volume `wiki_tei-models` the same way, with a container run once. Changes those volumes only. It needs the secret files and `providers.toml`. | Once, before `make up`; again after changing a default in `providers.toml`. |
+| `make embedding-on-processor MODEL=<name>` | Gives the embedding model it is named, in the volume `wiki_ollama-models`, the runtime's parameter that keeps it on the processor. The wiki must be running. Changes that volume only; fetching the model again undoes it. | With `GPU=runtime`, after `make models`. See [A GPU](#a-gpu). |
 | `make setup` | Starts the database if it is not running, makes the wiki's database accounts as the superuser and hands the database to `wiki_owner`, then runs the migrations as the owner. Both are containers run once and removed. | Once, before `make admin`; again after changing an account's password file. |
 | `make admin` | Creates the first system administrator and their starter hub, asked in the terminal. Refuses, changing nothing, once any user exists. It works as the API's database account, not the owner's. | Once, after `make setup`. |
 | `make up` | First checks whether Docker's data lies on an encrypted device (see [Encrypting the disk](#encrypting-the-disk)); warns when it does not and never refuses. Then starts the eight containers, or recreates those whose configuration changed, and waits for them. It builds an image only when there is none. It never changes the database's structure. | To start the wiki; after changing `production.env` or `providers.toml` (for `providers.toml` also restart: `docker compose --env-file production.env -f compose.production.yaml restart api worker`). |
@@ -185,7 +194,7 @@ Run in the folder of the repository. `make` alone prints this list.
 | `make scan` | Builds the wiki's images, then scans `uv.lock`, `frontend/package-lock.json` and every image an installation runs for known vulnerabilities (Trivy, in a container). Fails on a high or critical finding that has a fix, unless `.trivyignore.yaml` writes it down as one in a third-party image that has no fixed release yet, with a date it expires on. Starts nothing. | Before every release; after a failure, upgrade the library or image it names, or renew or add an entry with its reason. |
 | `make trust` | Writes the reverse proxy's root certificate to `wiki-root.crt`. The wiki must be running. **For demonstration only, not for production.** | For showing the wiki on one's own machine. See [The demonstration](#the-demonstration). |
 
-`GPU=1` after `make up` or `make demo` gives the runtime the machine's NVIDIA GPUs: see [A GPU](#a-gpu).
+`GPU=1` after `make up` or `make demo` gives the runtime the machine's NVIDIA GPUs, and `GPU=runtime` gives them to the runtime alone: see [A GPU](#a-gpu).
 
 ### The settings
 
@@ -269,7 +278,7 @@ make upgrade
 
 It rebuilds the images, runs the migrations and restarts the containers whose image changed, in that order. make stops at the first step that fails: a failed migration leaves the containers that were running as they were, on the old version. Starting the wiki never migrates, so `make up` alone is not an upgrade.
 
-`make upgrade` names the production file only. After it, a demonstration needs `make demo` again (or the mail catcher is gone), and a runtime on the GPU needs `make up GPU=1` again.
+`make upgrade` names the production file only. After it, a demonstration needs `make demo` again (or the mail catcher is gone), and a runtime on the GPU needs `make up GPU=1` (or `GPU=runtime`) again.
 
 ### A GPU
 
@@ -282,6 +291,20 @@ adds `compose.gpu.yaml`, which gives the runtime the machine's NVIDIA GPUs; `mak
 ```bash
 docker compose --env-file production.env -f compose.production.yaml exec ollama ollama ps
 ```
+
+`compose.gpu.yaml` gives the GPUs to the reranking and checking services too. On a GPU without room for the runtime's models and theirs together (8 GB),
+
+```bash
+make up GPU=runtime
+```
+
+adds `compose.gpu-runtime.yaml` instead, under the same conditions: it gives the GPUs to the runtime alone, with the settings under which the default answering model runs wholly on a GPU of 8 GB (the file names each and its reason), and leaves the reranking model and the checking model on the processor. The runtime does not keep the embedding model on such a GPU beside the answering model, so, with the wiki running, keep it on the processor:
+
+```bash
+make embedding-on-processor MODEL=bge-m3
+```
+
+names the embedding model as `providers.toml` does and gives it, in the runtime's volume, the runtime's parameter `num_gpu 0`. Fetching the model again (`make models`) undoes it.
 
 ### The local models
 

@@ -21,7 +21,9 @@
 #   make scan      before a release: build the images, then look for known vulnerabilities in the libraries and images
 #
 # GPU=1 gives the local model runtime the machine's NVIDIA GPUs (compose.gpu.yaml): `make up GPU=1`,
-# `make demo GPU=1`. Without it the runtime works on the processor.
+# `make demo GPU=1`. Without it the runtime works on the processor. GPU=runtime gives them to the runtime alone, with
+# its settings for a GPU of 8 GB (compose.gpu-runtime.yaml): `make up GPU=runtime`, `make demo GPU=runtime`; beside
+# it, `make embedding-on-processor MODEL=<name>` keeps the embedding model on the processor.
 #
 # Ordinary settings are in production.env, made from production.env.example when missing; providers.toml (from
 # providers.example.toml) registers the providers of models.
@@ -38,8 +40,14 @@ DATABASE := wiki
 DATABASE_HOST := postgres:5432
 
 COMPOSE_FILES := -f compose.production.yaml
+# A way of giving the GPU that is not known is refused, whatever the command: taken as none, it would start the
+# runtime on the processor without a word.
 ifeq ($(GPU),1)
 COMPOSE_FILES += -f compose.gpu.yaml
+else ifeq ($(GPU),runtime)
+COMPOSE_FILES += -f compose.gpu-runtime.yaml
+else ifneq ($(GPU),)
+$(error GPU=$(GPU) is not a way of giving the GPU: GPU=1 (compose.gpu.yaml) or GPU=runtime (compose.gpu-runtime.yaml), or leave it out and the runtime works on the processor)
 endif
 # Where `make trust` writes the reverse proxy's root certificate.
 ROOT_CERTIFICATE := wiki-root.crt
@@ -49,10 +57,10 @@ COMPOSE = docker compose --env-file $(ENV_FILE) $(COMPOSE_FILES)
 SECRET_FILES := data_keys postgres_password database_url_superuser database_url_owner database_url_api \
 	database_url_worker database_url_expirer
 
-.PHONY: help secrets files models setup admin up down logs upgrade demo trust test-build scan backup recipient restore data-key
+.PHONY: help secrets files models embedding-on-processor setup admin up down logs upgrade demo trust test-build scan backup recipient restore data-key
 
 help:
-	@sed -n '3,24p' Makefile | sed 's/^# \{0,1\}//'
+	@sed -n '3,26p' Makefile | sed 's/^# \{0,1\}//'
 
 $(ENV_FILE):
 	cp production.env.example $@
@@ -109,6 +117,23 @@ models: files
 	if [ -z "$$models" ]; then echo "No default model is the local runtime's: nothing to fetch."; \
 	else echo "fetching:" $$models; $(COMPOSE) run --rm models $$models; fi; \
 	$(COMPOSE) run --rm tei-models
+
+# For a GPU the answering model fills (compose.gpu-runtime.yaml): the embedding model, named here by the operator as
+# providers.toml names it, so that no second list of models exists, is kept on the processor. In the runtime's volume
+# it is made anew under its own name, from itself, with the runtime's parameter `num_gpu 0`; the wiki, which asks for
+# it by its name and gives no option, then gets it on the processor. The wiki must be running and the model fetched.
+# The way back is to fetch the model again: `make models` writes its manifest as published, so after it this command
+# is run again where the model is to stay on the processor. Only a model named on the command itself is taken: a MODEL
+# the operator's shell happens to hold could be the answering model's. The file the model is made from is removed
+# from the container whether the runtime made the model or refused.
+embedding-on-processor: $(ENV_FILE)
+	@set -eu; \
+	refuse() { echo "make: $$1" >&2; exit 1; }; \
+	[ "$(origin MODEL)" = "command line" ] && [ -n "$(MODEL)" ] \
+		|| refuse "Name the embedding model as providers.toml names it: make embedding-on-processor MODEL=<name>"; \
+	$(COMPOSE) exec -T ollama /bin/sh -euc \
+		'file=$$(mktemp); trap "rm -f $$file" EXIT; printf "FROM %s\nPARAMETER num_gpu 0\n" "$$1" > "$$file"; ollama create "$$1" -f "$$file"' \
+		embedding-on-processor "$(MODEL)"
 
 # One-off containers, removed when done. Starting the wiki never changes the database's structure.
 setup: files
