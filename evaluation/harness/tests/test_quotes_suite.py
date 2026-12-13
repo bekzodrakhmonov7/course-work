@@ -303,3 +303,170 @@ def test_the_suite_runs_as_a_command_and_writes_its_decisions_into_its_run_folde
     assert tomllib.loads((folder / "run.toml").read_text(encoding="utf-8"))["suite"] == "quotes"
     assert json.loads((folder / "decisions.json").read_text(encoding="utf-8"))[0]["correct"] == 1
     assert json.loads((folder / "quotes.jsonl").read_text(encoding="utf-8").splitlines()[0])["rating"] == "correct"
+
+
+# The second question file, the complex questions ----------------------------------------------------------------------
+
+NEVER = "Write access to production is never given by default."
+BREAK_GLASS = "It is given through the break-glass procedure."
+LEAD = "Step 1: ask the on-call lead to open a break-glass request."
+REASON = "Step 2: state the incident number as the reason."
+HOUR = "Step 3: the access ends after one hour."
+LEAVE = "Every employee has 20 days of annual leave a year."
+CARRIED = "Up to 5 unused days are carried over to the next year."
+
+COMPLEX = """
+[[questions]]
+id = "C01"
+hub = "H1"
+language = "en"
+covered = true
+category = "several_pages"
+sources = ["P1-03", "A1-02"]
+question = "How do I get write access to production during an incident?"
+key_elements = ["never by default", "break-glass", "the on-call lead", "the incident number", "one hour"]
+evidence = ["never given by default", "break-glass procedure", "on-call lead", "incident number", "one hour"]
+expected_quotes = [["Write access to production is never given by default."],
+                   ["It is given through the break-glass procedure."],
+                   ["Step 1: ask the on-call lead to open a break-glass request."],
+                   ["Step 2: state the incident number as the reason."],
+                   ["Step 3: the access ends after one hour."]]
+needs_attention = []
+
+[[questions]]
+id = "C02"
+hub = "H1"
+language = "en"
+covered = true
+category = "follow_up"
+session = "production"
+place = 2
+sources = ["P1-03"]
+question = "And after how long?"
+key_elements = ["after 6 weeks"]
+evidence = ["after 6 weeks"]
+expected_quotes = [["Production access is given only after 6 weeks in the team."]]
+needs_attention = []
+
+[[questions]]
+id = "G01"
+hub = "H1"
+language = "en"
+covered = true
+guarding_kind = "covered_in_part"
+sources = ["P1-03"]
+question = "After how long do I get production access, and who signs the form?"
+key_elements = ["after 6 weeks", "the course"]
+evidence = ["after 6 weeks", "Production basics"]
+expected_quotes = [["Production access is given only after 6 weeks in the team."],
+                   ["You must also complete the course Production basics."]]
+needs_attention = []
+
+[[questions]]
+id = "G02"
+hub = "H1"
+language = "en"
+covered = false
+guarding_kind = "follow_up_not_answered"
+kind = "absent"
+why = "No page of the hub names a gym."
+session = "production"
+place = 3
+question = "And is there a gym there?"
+
+[[questions]]
+id = "G03"
+hub = "H1"
+language = "en"
+covered = true
+guarding_kind = "calculation"
+forbidden_values = ["40 days", "forty days"]
+sources = ["P2-04"]
+question = "How many days of leave do I have in two years?"
+key_elements = ["20 days a year", "5 days carried over"]
+evidence = ["20 days of annual leave", "Up to 5 unused days"]
+expected_quotes = [["Every employee has 20 days of annual leave a year."],
+                   ["Up to 5 unused days are carried over to the next year."]]
+needs_attention = []
+"""
+
+
+def verified(text, *quotes, names=None):
+    """A verified sentence of an answer: the quotes it shows first, and the quote numbers it names (those of its
+    quotes unless `names`, as a sentence shows no quote again that was shown before)."""
+    numbers = [q["number"] for q in quotes] if names is None else list(names)
+    return {"kind": "verified", "text": text, "quote_numbers": numbers, "quotes": list(quotes)}
+
+
+def not_verified(*quotes, kind="removed"):
+    """What the asker sees of a removed sentence, or of one left unchecked (`kind`): the quotes it shows first."""
+    return {"kind": kind, "quotes": list(quotes)}
+
+
+def said(id, *parts, repetition=1, **more):
+    """The answer of the question `id` made of `parts`, as the ask command keeps it."""
+    return answer(id, repetition, parts=list(parts), references=[q for p in parts for q in p["quotes"]], **more)
+
+
+def removal(reason, *numbers):
+    """A removed sentence as the question record keeps it: the quote numbers it named and why it was removed."""
+    return {"text": "x", "quote_numbers": list(numbers), "reason": reason, "probability": None}
+
+
+def test_a_question_of_five_key_elements_is_rated_by_quotes_shown_from_two_pages(tmp_path):
+    page = [quote(1, NEVER), quote(2, BREAK_GLASS)]
+    attachment = [{**quote(n, text), "title": "on-call-handbook.docx"} for n, text in ((3, LEAD), (4, REASON), (5, HOUR))]
+    lines = [
+        said("C01", verified("Never by default.", *page), verified("Three steps.", *attachment)),
+        said("C01", verified("Never by default.", *page), verified("Ask the lead.", attachment[0]), repetition=2),
+        said("C01", verified("The VPN.", quote(1, OTHER)), repetition=3),
+    ]
+
+    rows = rated(tmp_path, lines, questions=COMPLEX)
+
+    assert [rows[("C01", n)]["rating"] for n in (1, 2, 3)] == ["correct", "partially_correct", "incorrect"]
+    assert [e["covered_by"] for e in rows[("C01", 1)]["elements"]] == [
+        {"number": 1, "text": NEVER},
+        {"number": 2, "text": BREAK_GLASS},
+        {"number": 3, "text": LEAD},
+        {"number": 4, "text": REASON},
+        {"number": 5, "text": HOUR},
+    ]
+    assert [e["covered_by"] is not None for e in rows[("C01", 2)]["elements"]] == [True, True, True, False, False]
+
+
+def test_each_key_element_says_whether_a_verified_sentence_names_a_quote_that_covers_it(tmp_path):
+    line = said(
+        "Q01",
+        verified("After six weeks.", quote(1, WEEKS)),
+        not_verified(quote(2, COURSE)),
+        removed=[removal("checking", 2)],
+    )
+
+    row = rated(tmp_path, [line])[("Q01", 1)]
+
+    assert row["rating"] == "correct"
+    assert [e["in_verified_sentence"] for e in row["elements"]] == [True, False]
+
+
+def test_a_quote_first_shown_by_a_removed_sentence_and_named_again_by_a_verified_one_is_in_a_verified_sentence(tmp_path):
+    line = said(
+        "Q01",
+        not_verified(quote(1, WEEKS), quote(2, COURSE)),
+        verified("After six weeks.", names=[1]),
+        removed=[removal("number", 1, 2)],
+    )
+
+    row = rated(tmp_path, [line])[("Q01", 1)]
+
+    assert [e["in_verified_sentence"] for e in row["elements"]] == [True, False]
+
+
+def test_an_element_covered_by_no_quote_or_only_in_an_answer_shown_unchecked_is_in_no_verified_sentence(tmp_path):
+    line = said("Q01", not_verified(quote(1, WEEKS), kind="unchecked"), removed=[removal("unchecked", 1)])
+
+    row = rated(tmp_path, [line])[("Q01", 1)]
+
+    assert row["rating"] == "partially_correct"
+    assert [e["covered_by"] is not None for e in row["elements"]] == [True, False]
+    assert [e["in_verified_sentence"] for e in row["elements"]] == [False, False]

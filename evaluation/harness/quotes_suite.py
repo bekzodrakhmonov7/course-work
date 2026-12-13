@@ -126,6 +126,19 @@ class _Stages:
         return "not_shown" if any(normal(q) in self.given for q in expected) else "not_given"
 
 
+def _named_by_verified_sentences(line: dict, shown: list[dict]) -> set[str]:
+    """The texts of the shown quotes that a verified sentence of the answer names. A verified sentence keeps every
+    quote number it names, also of a quote shown before it, under a removed sentence or another verified one."""
+    text_of = {quote["number"]: normal(quote["text"]) for quote in shown}
+    return {
+        text_of[number]
+        for part in line.get("parts") or []
+        if part["kind"] == "verified"
+        for number in part.get("quote_numbers") or []
+        if number in text_of
+    }
+
+
 def decide(line: dict, question: dict, texts: dict, rebuilt: dict) -> dict:
     """The decision of one answer of `question`."""
     outcome = _outcome(line)
@@ -152,11 +165,17 @@ def decide(line: dict, question: dict, texts: dict, rebuilt: dict) -> dict:
     stages = _Stages(line, texts, _usable(rebuilt, line))
     counted = outcome == "answered"
     by_text = {normal(q["text"]): q for q in shown} if counted else {}
+    named = _named_by_verified_sentences(line, shown) if counted else set()
     elements = []
     for element, expected in enumerate(question["expected_quotes"]):
         covering = next((by_text[normal(q)] for q in expected if normal(q) in by_text), None)
         elements.append(
-            {"element": element, "covered_by": covering, "lost_in": None if covering else stages.lost_in(expected)}
+            {
+                "element": element,
+                "covered_by": covering,
+                "in_verified_sentence": any(normal(q) in named for q in expected),
+                "lost_in": None if covering else stages.lost_in(expected),
+            }
         )
     every_expected = {normal(q) for expected in question["expected_quotes"] for q in expected}
     elements_covered = sum(e["covered_by"] is not None for e in elements)
