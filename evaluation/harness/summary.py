@@ -24,6 +24,7 @@ import json
 import statistics
 import sys
 import tomllib
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from evaluation.harness.expected_quotes import normal
@@ -48,21 +49,44 @@ def _model(folder: Path, description: dict) -> str:
     return ", ".join(names) or description.get("model") or folder.name
 
 
-def _runs(folders: list[Path]) -> dict[str, dict]:
-    """Per model, in the order first given: its run folders and its rows, repetitions renumbered in turn."""
-    models: dict[str, dict] = {}
+@dataclass
+class Runs:
+    """The quotes runs of one answering model on one question set, as one: their folders and their decisions, the
+    repetitions of a later run numbered after those of the runs before it."""
+
+    model: str
+    questions: str
+    folders: list[Path] = field(default_factory=list)
+    rows: list[dict] = field(default_factory=list)
+    repetitions: int = 0
+
+
+def read_runs(folders: list[Path]) -> list[Runs]:
+    """The quotes runs in `folders`, those of one model on one question set taken together, in the order first given.
+    The question set is the question file the quotes run names."""
+    runs: dict[tuple[str, str], Runs] = {}
     for folder in map(Path, folders):
         description = tomllib.loads((folder / "run.toml").read_text(encoding="utf-8"))
         if description.get("suite") != "quotes":
             raise SummaryRefused(f"{folder} is no run of the quotes suite")
         lines = (folder / "quotes.jsonl").read_text(encoding="utf-8").splitlines()
         rows = [json.loads(line) for line in lines if line.strip()]
-        model = models.setdefault(_model(folder, description), {"folders": [], "rows": [], "repetitions": 0})
-        offset = model["repetitions"]
-        model["rows"] += [{**r, "repetition": r["repetition"] + offset} for r in rows]
-        model["repetitions"] = offset + max((r["repetition"] for r in rows), default=0)
-        model["folders"].append(folder)
-    return models
+        model, questions = _model(folder, description), description.get("questions", "")
+        run = runs.setdefault((model, questions), Runs(model, questions))
+        offset = run.repetitions
+        run.rows += [{**r, "repetition": r["repetition"] + offset} for r in rows]
+        run.repetitions = offset + max((r["repetition"] for r in rows), default=0)
+        run.folders.append(folder)
+    return list(runs.values())
+
+
+def question_sets(runs: list[Runs]) -> dict[str, list[Runs]]:
+    """The runs by question set, in the order first given: a set is named by its question file's name, and by the
+    whole path where two question files of the runs share a name."""
+    paths = list(dict.fromkeys(run.questions for run in runs))
+    names = [Path(path).name or "(question file not recorded)" for path in paths]
+    named = {path: name if names.count(name) == 1 else path for path, name in zip(paths, names)}
+    return {named[path]: [run for run in runs if run.questions == path] for path in paths}
 
 
 def _share(part: int, whole: int) -> str:
@@ -105,16 +129,15 @@ def _agreement(rows: list[dict], repetitions: int) -> dict[str, str]:
 
 
 def _figures(rows: list[dict], repetitions: int) -> dict[str, str]:
-    first = [r for r in rows if r["repetition"] == 1]
-    answerable = [r for r in first if r["covered"]]
-    uncovered = [r for r in first if not r["covered"]]
+    answerable = [r for r in rows if r["covered"]]
+    uncovered = [r for r in rows if not r["covered"]]
     elements = [e for r in answerable for e in r.get("elements", [])]
     shown = sum(e["covered_by"] is not None for e in elements)
     found, given = zip(*map(stages, elements)) if elements else ((), ())
     correct = sum(r["rating"] == "correct" for r in answerable)
     not_found = [r for r in uncovered if r["outcome"] == "not_found"]
     figures = {
-        "Answerable questions": str(len(answerable)),
+        "Answerable questions": str(len({r["id"] for r in answerable})),
         "Correct": _share(correct, len(answerable)),
         "Partially correct": _share(sum(r["rating"] == "partially_correct" for r in answerable), len(answerable)),
         "Incorrect": _share(sum(r["rating"] == "incorrect" for r in answerable), len(answerable)),
@@ -131,7 +154,7 @@ def _figures(rows: list[dict], repetitions: int) -> dict[str, str]:
             f"{statistics.mean(r.get('noise', 0) for r in answerable):.2f}" if answerable else "—"
         ),
         **{
-            f"Removed sentences: {reason}": str(sum(r["removed"].get(reason, 0) for r in first))
+            f"Removed sentences: {reason}": str(sum(r["removed"].get(reason, 0) for r in rows))
             for reason in REMOVAL_REASONS
         },
         "Repetitions": str(repetitions),
@@ -147,10 +170,9 @@ def _figures(rows: list[dict], repetitions: int) -> dict[str, str]:
     return figures
 
 
-def _table(models: dict[str, dict], keep) -> str:
-    columns = {}
-    for name, model in models.items():
-        columns[name] = _figures([r for r in model["rows"] if keep(r)], model["repetitions"])
+def _table(runs: list[Runs], keep) -> str:
+    """One markdown table, a column per model: the figures of the decisions of each of `runs` that `keep` keeps."""
+    columns = {run.model: _figures([r for r in run.rows if keep(r)], run.repetitions) for run in runs}
     names = list(columns)
     lines = ["| Figure | " + " | ".join(names) + " |", "|---" * (len(names) + 1) + "|"]
     for figure in next(iter(columns.values())):
@@ -158,21 +180,33 @@ def _table(models: dict[str, dict], keep) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _question_set(name: str, runs: list[Runs]) -> str:
+    """The part of the summary of one question set, a column per model."""
+    return (
+        f"## Question set {name}\n\n"
+        f"### All hubs but {H6}\n\n{_table(runs, lambda r: r['hub'] != H6)}\n"
+        f"### {H6} (Lithuanian)\n\n{_table(runs, lambda r: r['hub'] == H6)}\n"
+    )
+
+
 def summary(folders: list[Path]) -> str:
     """The markdown summary of the quotes runs in `folders`."""
-    models = _runs(folders)
-    if not models:
+    runs = read_runs(folders)
+    if not runs:
         raise SummaryRefused("No quotes run was given")
+    sets = question_sets(runs)
     sources = "".join(
-        f"- {name}: " + "; ".join(f"`{f / 'decisions.json'}`, `{f / 'quotes.jsonl'}`" for f in model["folders"]) + "\n"
-        for name, model in models.items()
+        f"- {run.model}, {name}: " + "; ".join(f"`{f / 'decisions.json'}`, `{f / 'quotes.jsonl'}`" for f in run.folders)
+        + "\n"
+        for name, of_set in sets.items()
+        for run in of_set
     )
     return (
         "# Answers rated by their quotes: the models compared\n\n"
-        "Rated on the first repetition unless a figure says otherwise; times over every answer.\n\n"
-        f"## All hubs but {H6}\n\n{_table(models, lambda r: r['hub'] != H6)}\n"
-        f"## {H6} (Lithuanian)\n\n{_table(models, lambda r: r['hub'] == H6)}\n"
-        f"## Decision files\n\n{sources}"
+        "Every figure is taken over every repetition of a model's runs of a question set: a share counts the answers "
+        "of all of them, and the times are those of every answer.\n\n"
+        + "".join(_question_set(name, of_set) for name, of_set in sets.items())
+        + f"## Decision files\n\n{sources}"
     )
 
 
