@@ -8,15 +8,23 @@
 #   2. The run's wiki-wide settings and its two limits, relevance and checking, are set as a system administrator
 #      (the harness's `settings`). A setting is named by its name, of the assistant or of indexing; a name or a value
 #      the wiki refuses stops the run here.
-#   3. The local model is asked, answer memory emptied before every repetition, and its run folder told what is in
-#      force and where each model ran (`ask`); then the passages are read (`passages`), the sentences given rebuilt
-#      and checked against every record (`sentences-given`), and the answers rated (`quotes`).
-#   4. The same for the cloud model, when the run names one. Without one, nothing of a cloud provider is needed.
-#   5. The summary of the quotes runs (`summary`).
-# A step of 1 or 2 that fails stops the run before any question is asked. A model whose asking failed is not rated;
-# any later step that fails is logged and the next still runs. No rebuild of the search index is started and the
-# wiki's own tests are no part of a run. Everything printed goes to <runs>/run_<name>_<time>.log, whose last lines
-# are the steps with how each ended; the command ends with 1 when a step failed.
+#   3. Only with --rebuild: a rebuild of the search index is started as a system administrator, under the indexing
+#      settings just set, and waited for with no time limit until its work is done in every hub (the harness's
+#      `rebuild-search-index`, which prints how far it has come); then the expected quotes of the run's question file
+#      are checked against the passages as rebuilt (`expected-quotes --check`). While that check fails nothing is
+#      asked: the run stops, and what the check found is in the log.
+#   4. The local model is asked, answer memory emptied before every repetition, and its run folder told what is in
+#      force, what was changed for the run (each named setting's value before and after, the rebuild and when its
+#      work was done, the result of the check) and where each model ran (`ask`); then the passages are read
+#      (`passages`), the sentences given rebuilt and checked against every record (`sentences-given`), and the
+#      answers rated (`quotes`).
+#   5. The same for the cloud model, when the run names one. Without one, nothing of a cloud provider is needed.
+#   6. The summary of the quotes runs (`summary`).
+# A step of 1, 2 or 3 that fails stops the run before any question is asked. A model whose asking failed is not
+# rated; any later step that fails is logged and the next still runs. Without --rebuild no rebuild of the search index
+# is started, nothing is waited for and no check is made; the wiki's own tests are no part of a run. Everything
+# printed goes to <runs>/run_<name>_<time>.log, whose last lines are the steps with how each ended; the command ends
+# with 1 when a step failed.
 #
 #   evaluation/harness/run.sh --name B1 --load evaluation/runs/<load folder> \
 #       --questions evaluation/questions/questions.toml --repetitions 3 --cloud-model anthropic/claude-sonnet-5-5 \
@@ -30,6 +38,8 @@
 #   --relevance-limit N      the run's relevance limit, from 0 to 1
 #   --checking-limit N       the run's checking limit, from 0 to 1
 #   --setting NAME=VALUE     a wiki-wide setting of the run; any number of them
+#   --rebuild                the search index is rebuilt once the settings are set, e.g. after
+#                            --setting passage_overlap_tokens=0, and the expected quotes checked, before the asking
 #   --repetitions N          how often the local model is asked each question (default 1)
 #   --local-model MODEL      the local answering model (default "default": the installation's local default)
 #   --cloud-model MODEL      the cloud answering model, <provider>/<model>; left out, only the local model is asked
@@ -47,7 +57,7 @@ cd "$(dirname "$0")/../.." || exit 2
 
 NAME='' LOAD='' QUESTIONS='' RELEVANCE='' CHECKING='' IDS=''
 REPETITIONS=1 LOCAL_MODEL=default CLOUD_MODEL='' CLOUD_REPETITIONS=1
-STACK=${WIKI_EVAL_COMPOSE_FILES:-} RUNS=evaluation/runs DRY_RUN=''
+STACK=${WIKI_EVAL_COMPOSE_FILES:-} RUNS=evaluation/runs DRY_RUN='' REBUILD=''
 SETTINGS=()
 
 refuse() {
@@ -58,6 +68,7 @@ refuse() {
 while [ $# -gt 0 ]; do
     case $1 in
         --dry-run) DRY_RUN=1; shift; continue ;;
+        --rebuild) REBUILD=1; shift; continue ;;
         -h | --help) sed -n '2,/^set -u$/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 0 ;;
         --*) [ $# -ge 2 ] || refuse "$1 needs a value" ;;
         *) refuse "$1 is not an option of a run" ;;
@@ -184,11 +195,20 @@ step "installation: up and waited for" "${COMPOSE[@]}" up --detach --wait || fin
 step "settings and limits" "${HARNESS[@]}" settings --relevance-limit "$RELEVANCE" --checking-limit "$CHECKING" \
     ${SETTINGS[@]+"${SETTINGS[@]}"} --out "$IN_FORCE" || finish
 
-# 3. and 4. Each model of the run.
+# 3. Asked to, the search index rebuilt under those settings, and the expected quotes checked against its passages;
+#    the file of what is in force is told of both, for the run folders.
+if [ -n "$REBUILD" ]; then
+    step "search index: rebuild started, and waited for until its work is done in every hub" \
+        "${HARNESS[@]}" rebuild-search-index --in-force "$IN_FORCE" || finish
+    step "expected quotes of the question file checked against the passages as rebuilt" \
+        "${HARNESS[@]}" expected-quotes --load "$LOAD" --questions "$QUESTIONS" --check --in-force "$IN_FORCE" || finish
+fi
+
+# 4. and 5. Each model of the run.
 model local "$LOCAL_MODEL" "$REPETITIONS"
 [ -z "$CLOUD_MODEL" ] || model cloud "$CLOUD_MODEL" "$CLOUD_REPETITIONS"
 
-# 5. The summary of every quotes run of the run.
+# 6. The summary of every quotes run of the run.
 if [ ${#RATED[@]} -gt 0 ]; then
     step "summary" "${HARNESS[@]}" summary "${RATED[@]}" --out "$RUNS/summary_${NAME}_${STAMP}.md"
 fi

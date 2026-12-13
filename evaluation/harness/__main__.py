@@ -16,8 +16,10 @@
         sets first ("default" or <provider>/<model>); every answer is a line of answers.jsonl in a new run folder,
         beside run.toml, ask.log and summary.json (ends, errors, missing records, limits waited out, questions left
         out) and, where a chat session was asked again, asked_again.jsonl. With `--in-force <the file of settings
-        --out>`, run.toml keeps the settings the run named, every wiki-wide setting in force and the two limits
-        (named_settings, wiki_wide_settings, limits). Once the questions are asked it keeps where each model ran, on
+        --out>`, run.toml keeps the settings the run named, with the value each had before, every wiki-wide setting in
+        force and the two limits (named_settings, named_settings_before, wiki_wide_settings, limits) and, of a run
+        with a rebuild of the search index, the rebuild and the result of the check of the expected quotes made after
+        it (rebuild, expected_quotes_check). Once the questions are asked it keeps where each model ran, on
         the GPU or on the processor (where_models_ran), by what three commands print: ollama_ps.txt,
         gpu_processes.txt and model_processes.txt beside it (where_models_ran.py). `ask --resume <that folder>` goes
         on with it; where run.toml says what was in force, only with `--in-force`, the file of `settings` run again,
@@ -34,7 +36,7 @@
 
     uv run python -m evaluation.harness expected-quotes --load <the load's run folder> (--out <folder> | --check)
         proposes the expected quotes of the answerable questions from the stored passages, or checks the approved ones
-        (expected_quotes.py)
+        and, with `--in-force <the file of settings --out>`, tells that file the result (expected_quotes.py)
 
     uv run python -m evaluation.harness (leakage | records | injection) --run <name> --asked <ask run folder> ...
         the security suites (suites.py): each decides its criteria of Table 12 into a run folder of its own
@@ -53,11 +55,18 @@
             [--setting <name>=<value> ...] --out in_force.json
         sets a run's wiki-wide settings, each by its name, and its two limits as a system administrator, and writes
         what is then in force, every group of wiki-wide settings of the administration page and both limits;
-        `ask --in-force in_force.json` keeps it in the run folder (in_force.py)
+        with the value each named setting had before; `ask --in-force in_force.json` keeps it in the run folder
+        (in_force.py)
 
-    evaluation/harness/run.sh --name <run> --load <the load's folder> --questions <question file> ...
-        a whole run on Linux by one command: the installation brought to the commit, settings, ask, passages,
-        sentences-given, quotes and summary in turn (run.sh; --dry-run prints the chain)
+    uv run python -m evaluation.harness rebuild-search-index --in-force in_force.json
+        starts a rebuild of the search index as a system administrator, under the indexing settings the file says
+        were set, and waits with no time limit until its work is done in every hub, printing how far it has come; the
+        file is told of it (search_index_rebuild.py)
+
+    evaluation/harness/run.sh --name <run> --load <the load's folder> --questions <question file> ... [--rebuild]
+        a whole run on Linux by one command: the installation brought to the commit, settings, with --rebuild the
+        rebuild of the search index and the check of the expected quotes, then ask, passages, sentences-given, quotes
+        and summary in turn (run.sh; --dry-run prints the chain)
 """
 
 from __future__ import annotations

@@ -15,8 +15,10 @@ chat session of one question too; and of a question left out a line with the out
 of an attempt that was asked again.
 
 The run's run.toml says what it was asked with: the commit, the installation's configuration, the models, and, given
-the file the `settings` command wrote (in_force.py), every wiki-wide setting in force and the two limits; once the
-questions are asked, where each model ran (where_models_ran.py)."""
+the file the `settings` command wrote (in_force.py), every wiki-wide setting in force and the two limits, and what
+was changed for the run: each setting it named with its value before and after and, of a run with a rebuild of the
+search index, the rebuild, when its work was done and the result of the check of the expected quotes made after it;
+once the questions are asked, where each model ran (where_models_ran.py)."""
 
 from __future__ import annotations
 
@@ -913,8 +915,9 @@ def ask_command(args, *, at_commit: str, make_run_folder: Callable[[Path, str, s
 
 
 def _in_force(file: str | None) -> dict:
-    """What run.toml keeps of the file `settings --out` wrote: the settings the run named, every wiki-wide setting in
-    force and the two limits; nothing for a run that names no such file."""
+    """What run.toml keeps of the file `settings --out` wrote: the settings the run named, each with its value before,
+    every wiki-wide setting in force and the two limits, and what the file was told since (a rebuild of the search
+    index, the check of the expected quotes after it); nothing for a run that names no such file."""
     if not file:
         return {}
     try:

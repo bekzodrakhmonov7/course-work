@@ -16,7 +16,13 @@ not with the wiki-wide settings: each is entered by its own route and read back 
 checking model. Every run names and enters its own two limits, so a limit measured for a candidate that is not kept
 does not stay in force. A refusal ends the command with 1, so that the run asks nothing. A refusal by the wiki after
 a change (the second group, a limit) leaves what was changed before it in force: the command names it, and writes no
-file.
+file. The indexing settings are set first: the wiki refuses a group as a whole, so a passage overlap outside its
+bounds, or not smaller than the passage size, is refused by the wiki's own rule before anything is changed.
+
+The file also says what the run changed: beside each named setting's value (`named_settings`) the value it had before
+(`named_settings_before`). The commands that follow `settings` in a run with a rebuild of the search index tell the
+file what they did (`told`, `ALSO_KEPT`): the rebuild and when its work was done (search_index_rebuild.py), and the
+result of the check of the expected quotes made after it (expected_quotes.py). `ask --in-force` keeps all of it.
 """
 
 from __future__ import annotations

@@ -541,6 +541,8 @@ def test_a_run_sets_its_settings_and_limits_and_its_folder_holds_them_the_commit
         "relevance": {"limit": 0.31, "provider": "reranking", "model": RERANKING},
         "checking": {"limit": 0.62, "provider": "checking", "model": CHECKING},
     }
+    # A run not asked for a rebuild of the search index: none was started, and its folder speaks of none and no check.
+    assert installation.rebuilds == [] and not {"rebuild", "expected_quotes_check"} & set(run)
     assert run["where_models_ran"] == [
         {"purpose": "answering", "model": "qwen3:8b", "ran_on": "GPU", "as_listed": "100% GPU"},
         {"purpose": "embedding", "model": "bge-m3", "ran_on": "processor", "as_listed": "100% CPU"},
