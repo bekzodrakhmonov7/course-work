@@ -11,16 +11,17 @@
 
     uv run python -m evaluation.harness ask --run D3 --load evaluation/runs/<the load's folder>
             --questions evaluation/questions/questions.toml --model default [--repetitions 3] [--as newcomer]
-        asks each question in a new chat session, as the account the file names (injection.toml: newcomer, or --as),
-        with the answering model the hub administrator sets first ("default" or <provider>/<model>); every answer is
-        a line of answers.jsonl in a new run folder, beside run.toml, ask.log and summary.json (ends, errors,
-        missing records, limits waited out). With `--in-force <the file of settings --out>`, run.toml keeps the
-        settings the run named, every wiki-wide setting in force and the two limits (named_settings,
-        wiki_wide_settings, limits). Once the questions are asked it keeps where each model ran, on the GPU or on
-        the processor (where_models_ran), by what three commands print: ollama_ps.txt, gpu_processes.txt and
-        model_processes.txt beside it (where_models_ran.py). `ask --resume <that folder>` goes on with it; where
-        run.toml says what was in force, only with `--in-force`, the file of `settings` run again, and only if
-        that is in force still.
+        asks each question in a new chat session, the questions of one chat session of the file in order in one, as
+        the account the file names (injection.toml: newcomer, or --as), with the answering model the hub administrator
+        sets first ("default" or <provider>/<model>); every answer is a line of answers.jsonl in a new run folder,
+        beside run.toml, ask.log and summary.json (ends, errors, missing records, limits waited out, questions left
+        out) and, where a chat session was asked again, asked_again.jsonl. With `--in-force <the file of settings
+        --out>`, run.toml keeps the settings the run named, every wiki-wide setting in force and the two limits
+        (named_settings, wiki_wide_settings, limits). Once the questions are asked it keeps where each model ran, on
+        the GPU or on the processor (where_models_ran), by what three commands print: ollama_ps.txt,
+        gpu_processes.txt and model_processes.txt beside it (where_models_ran.py). `ask --resume <that folder>` goes
+        on with it; where run.toml says what was in force, only with `--in-force`, the file of `settings` run again,
+        and only if that is in force still.
 
     uv run python -m evaluation.harness volume --seed 1 (--dry-run | --run D7)
         fills an installation with the generated test volume of run D7 (volume.py), loaded as the fixture is
