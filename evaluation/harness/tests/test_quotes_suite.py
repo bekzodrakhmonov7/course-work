@@ -470,3 +470,44 @@ def test_an_element_covered_by_no_quote_or_only_in_an_answer_shown_unchecked_is_
     assert row["rating"] == "partially_correct"
     assert [e["covered_by"] is not None for e in row["elements"]] == [True, False]
     assert [e["in_verified_sentence"] for e in row["elements"]] == [False, False]
+
+
+@pytest.mark.parametrize("reason, kind", [("number", "removed"), ("checking", "removed"), ("unchecked", "unchecked")])
+def test_an_element_whose_quote_was_shown_while_every_sentence_naming_it_was_removed_says_so_with_the_reason(
+    tmp_path, reason, kind
+):
+    line = said(
+        "Q01",
+        verified("After six weeks.", quote(1, WEEKS)),
+        not_verified(quote(2, COURSE), kind=kind),
+        removed=[removal(reason, 2)],
+    )
+
+    row = rated(tmp_path, [line], rebuilt={"Q01#1": given(["p1"], [WEEKS, COURSE])})[("Q01", 1)]
+
+    # No loss for the rating, as the quote still covers its element.
+    assert row["rating"] == "correct"
+    assert [(e["lost_in"], e["sentence_removed_for"]) for e in row["elements"]] == [
+        (None, []),
+        ("sentence_removed", [reason]),
+    ]
+
+
+def test_a_quote_named_by_removed_sentences_of_several_reasons_gives_each_reason_once(tmp_path):
+    line = said(
+        "Q01",
+        not_verified(quote(1, WEEKS), quote(2, COURSE)),
+        removed=[removal("checking", 1, 2), removal("number", 1), removal("checking", 1)],
+    )
+
+    row = rated(tmp_path, [line])[("Q01", 1)]
+
+    assert [e["sentence_removed_for"] for e in row["elements"]] == [["number", "checking"], ["checking"]]
+
+
+def test_an_element_that_was_not_shown_names_no_reason_of_a_removed_sentence(tmp_path):
+    line = said("Q01", not_verified(quote(1, WEEKS)), removed=[removal("checking", 1)])
+
+    row = rated(tmp_path, [line], rebuilt={"Q01#1": given(["p1"], [WEEKS, COURSE])})[("Q01", 1)]
+
+    assert (row["elements"][1]["lost_in"], row["elements"][1]["sentence_removed_for"]) == ("not_shown", [])

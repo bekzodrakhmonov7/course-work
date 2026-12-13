@@ -65,6 +65,10 @@ LOST_IN = {
     "not_in_found_or_not_given": (None, False),
     "not_given_or_not_shown": (True, None),
 }
+# The fourth stage, the `lost_in` of a key element that is covered: its expected quote was shown, while every sentence
+# naming it was removed (`sentence_removed_for` gives why). No loss for the rating, as the quote still covers its
+# element; a loss for the second figure, the key elements covered by a verified sentence.
+SENTENCE_REMOVED = "sentence_removed"
 
 
 def stages(element: dict) -> tuple[bool | None, bool | None]:
@@ -139,6 +143,18 @@ def _named_by_verified_sentences(line: dict, shown: list[dict]) -> set[str]:
     }
 
 
+def _removed_for(line: dict, shown: list[dict]) -> dict[str, set[str]]:
+    """Why the sentences naming each shown quote were removed, by the quote's text: the reasons the question record
+    keeps of its removed sentences (`removed`), a sentence left unchecked among them."""
+    text_of = {quote["number"]: normal(quote["text"]) for quote in shown}
+    reasons: dict[str, set[str]] = {}
+    for sentence in line.get("removed") or []:
+        for number in sentence.get("quote_numbers") or []:
+            if number in text_of:
+                reasons.setdefault(text_of[number], set()).add(sentence["reason"])
+    return reasons
+
+
 def decide(line: dict, question: dict, texts: dict, rebuilt: dict) -> dict:
     """The decision of one answer of `question`."""
     outcome = _outcome(line)
@@ -166,15 +182,21 @@ def decide(line: dict, question: dict, texts: dict, rebuilt: dict) -> dict:
     counted = outcome == "answered"
     by_text = {normal(q["text"]): q for q in shown} if counted else {}
     named = _named_by_verified_sentences(line, shown) if counted else set()
+    removed_for = _removed_for(line, shown) if counted else {}
     elements = []
     for element, expected in enumerate(question["expected_quotes"]):
         covering = next((by_text[normal(q)] for q in expected if normal(q) in by_text), None)
+        in_verified_sentence = any(normal(q) in named for q in expected)
+        # The fourth stage: shown, and every sentence naming it removed.
+        sentence_removed = covering is not None and not in_verified_sentence
+        reasons = {reason for q in expected for reason in removed_for.get(normal(q), ())} if sentence_removed else ()
         elements.append(
             {
                 "element": element,
                 "covered_by": covering,
-                "in_verified_sentence": any(normal(q) in named for q in expected),
-                "lost_in": None if covering else stages.lost_in(expected),
+                "in_verified_sentence": in_verified_sentence,
+                "lost_in": SENTENCE_REMOVED if sentence_removed else None if covering else stages.lost_in(expected),
+                "sentence_removed_for": [reason for reason in REMOVAL_REASONS if reason in reasons],
             }
         )
     every_expected = {normal(q) for expected in question["expected_quotes"] for q in expected}
