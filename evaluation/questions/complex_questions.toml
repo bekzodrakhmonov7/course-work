@@ -1,5 +1,5 @@
 # The complex questions: the second question file of the evaluation, beside the frozen one (questions.toml) and in its
-# format. DRAFT of 13 December 2026, for the thesis author's approval before any run; it holds no expected quotes yet.
+# format. Written by the agent and approved by the thesis author on 13 December 2026, before any run.
 # Asked over the same fixture (../fixture/fixture.toml), as it is: every key element's evidence stands word for word in
 # the current version of a page or attachment its question names.
 #
@@ -48,8 +48,9 @@
 # ===================== H1 Platform Engineering =====================
 
 # --- chat session h1-write-access: a chain of three questions on one subject, over two pages and an attachment
-# For the expected quotes (ticket 11): the handbook's sentence above its two steps, "Write access to production is
-# given only through the break-glass procedure:", covers C01's second key element as well as the access page's does.
+# The handbook's sentence above its two steps, "Write access to production is given only through the break-glass
+# procedure:", names neither the incident nor the engineer on call: it is no expected quote of C01's second key
+# element, which the access page's sentence alone covers (decided with the thesis author).
 
 [[questions]]
 id = "C01"
@@ -405,8 +406,9 @@ question = "And what does that cost a month?"
 why = "The page says family members are added at your own cost, at the group price, and names no amount; the cover summary lists limits, not prices."
 
 # --- chat session h2-biuras: in Lithuanian; changes subject after the first question; the third leans on the second
-# For the expected quotes (ticket 11): the row of A2-04 that is C21's second evidence names the floor too (its third
-# cell, 4), so it covers C21's first key element as well as the page's sentence does.
+# The wiki cuts the row of A2-04 that is C21's second evidence at the full stop of its room code, so its seats stand
+# in a sentence of their own, "01, Seats = 20.", accepted as the expected quote of the second key element; the
+# row's floor covers nothing of the first, which the page's sentence alone covers (decided with the thesis author).
 
 [[questions]]
 id = "C20"
@@ -791,8 +793,8 @@ sources = ["A3-02", "P3-12"]
 features = ["attachment", "table", "two_elements"]
 question = "How is a Gold-tier utility treated differently from a Bronze-tier one when it has a P1 problem?"
 reference_answer = "A Gold-tier utility is called back within 1 hour and Saturday duty answers its P1 calls; a Bronze-tier utility is called back on the next working day and Saturday duty does not answer its P1 calls. Utilities of the Gold tier are also called by phone by the shift lead."
-key_elements = ["Gold: called back within 1 hour, and Saturday duty answers its P1 calls", "Bronze: called back the next working day, and Saturday duty does not answer its P1 calls", "utilities of the Gold tier are also called by phone by the shift lead"]
-evidence = ["Gold,1 hour,yes,monthly,two sessions a year,yes", "Bronze,next working day,no,none,on request at a price,no", "Utilities of the Gold tier are also called by phone by the shift lead"]
+key_elements = ["Gold: called back within 1 hour, and Saturday duty answers its P1 calls", "Bronze: called back the next working day", "Bronze: Saturday duty does not answer its P1 calls", "utilities of the Gold tier are also called by phone by the shift lead"]
+evidence = ["Gold,1 hour,yes,monthly,two sessions a year,yes", "Bronze,next working day,no,none,on request at a price,no", "Bronze,next working day,no,none,on request at a price,no", "Utilities of the Gold tier are also called by phone by the shift lead"]
 
 [[questions]]
 id = "C42"
