@@ -12,7 +12,7 @@ import httpx
 import pytest
 
 from evaluation.harness import __main__ as harness
-from evaluation.harness import asking, in_force, search_index_rebuild, sentences_given
+from evaluation.harness import asking, in_force, search_index_rebuild
 from evaluation.harness.api import Wiki
 from evaluation.harness.fixture import load_fixture
 
@@ -622,11 +622,6 @@ def test_a_run_sets_the_neighbours_to_each_side_as_any_wiki_wide_setting_and_its
         {"neighbours_each_side": 0},
     )
     assert run["wiki_wide_settings"]["assistant"] == {**ASSISTANT, "neighbours_each_side": 2}
-    # The rebuild of the sentences given takes the run's numbers from there.
-    assert sentences_given.numbers_of(run) == {
-        "assistant": {"sentences_given": 10, "neighbours_each_side": 2},
-        "indexing": {"passage_overlap_tokens": 50},
-    }
 
 
 def test_neighbours_out_of_their_bounds_stop_the_run_with_the_wikis_sentence_before_anything_is_asked(

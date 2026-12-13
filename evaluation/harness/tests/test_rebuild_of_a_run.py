@@ -11,7 +11,7 @@ from evaluation.harness.__main__ import main
 REBUILT = {
     "reranking_model": "bge-reranker",
     "found": [{"passage_id": "p1", "text": "Weeks are six. Ask your lead."}],
-    "given": [{"text": "Weeks are six.", "passage_id": "p1", "score": 0.9}],
+    "given": [{"number": 1, "text": "Weeks are six.", "passage_id": "p1", "score": 0.9, "given_as": "chosen"}],
 }
 
 

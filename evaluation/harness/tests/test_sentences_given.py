@@ -11,7 +11,6 @@ import pytest
 from evaluation.harness.sentences_given import (
     RebuildFailed,
     checked,
-    numbers_of,
     read_output,
     requests_of,
     script,
@@ -147,7 +146,7 @@ def test_the_script_asks_the_assistants_own_module_as_the_wiki_did_with_the_numb
     assert (numbers.sentences_given, numbers.neighbours_each_side, numbers.passage_overlap) == (2, 1, 50)
     read = read_output(capsys.readouterr().out)
     assert read["database_account"] == "wiki_api"
-    assert read["numbers"] == {"sentences_given": 2, "neighbours_each_side": 1, "passage_overlap_tokens": 50}
+    assert read["numbers"] == {"sentences_given": 2, "neighbours_each_side": 1, "passage_overlap": 50}
     rebuilt = read["rebuilt"]["Q01#1"]
     assert rebuilt["reranking_model"] == "bge-reranker"
     assert rebuilt["found"] == [
@@ -176,22 +175,7 @@ def test_the_script_asks_the_module_with_the_numbers_of_the_run_where_it_is_told
     numbers = searched[1][-2]
     assert (numbers.sentences_given, numbers.neighbours_each_side, numbers.passage_overlap) == (12, 3, 0)
     asked_with = read_output(capsys.readouterr().out)["numbers"]
-    assert asked_with == {"sentences_given": 12, "neighbours_each_side": 3, "passage_overlap_tokens": 0}
-
-
-def test_the_numbers_of_a_run_are_those_its_folder_says_were_in_force_with_no_neighbours_where_it_names_none():
-    assistant = {"chat_exchanges_sent": 3, "sentences_given": 12, "prompt_max_tokens": 16500}
-    indexing = {"passage_size_tokens": 500, "passage_overlap_tokens": 50}
-    before = {"wiki_wide_settings": {"assistant": assistant, "indexing": indexing}}
-    since = {"wiki_wide_settings": {"assistant": assistant | {"neighbours_each_side": 2}, "indexing": indexing}}
-
-    assert numbers_of(before) == {
-        "assistant": {"sentences_given": 12, "neighbours_each_side": 0},
-        "indexing": {"passage_overlap_tokens": 50},
-    }
-    assert numbers_of(since)["assistant"] == {"sentences_given": 12, "neighbours_each_side": 2}
-    # A run asked without `--in-force` says nothing of what was in force.
-    assert numbers_of({"run": "E1"}) is None
+    assert asked_with == {"sentences_given": 12, "neighbours_each_side": 3, "passage_overlap": 0}
 
 
 def test_an_answer_whose_answering_model_was_asked_is_rebuilt_with_as_many_sentences_as_its_record_keeps_scores():
@@ -236,9 +220,9 @@ REBUILT = {
         {"passage_id": "p3", "text": "The course comes first."},
     ],
     "given": [
-        {"text": "Weeks are six.", "passage_id": "p1", "score": 0.9},
-        {"text": "The course comes first.", "passage_id": "p3", "score": 0.7},
-        {"text": "Ask your lead.", "passage_id": "p1", "score": 0.5},
+        {"number": 1, "text": "Weeks are six.", "passage_id": "p1", "score": 0.9, "given_as": "chosen"},
+        {"number": 2, "text": "The course comes first.", "passage_id": "p3", "score": 0.7, "given_as": "chosen"},
+        {"number": 3, "text": "Ask your lead.", "passage_id": "p1", "score": 0.5, "given_as": "chosen"},
     ],
 }
 

@@ -10,7 +10,7 @@ chat session, with the installation's search index and reranking model and the n
 given, the neighbours to each side and the passage overlap, as the run folder says the assistant's wiki-wide settings
 and those of indexing were in force for it (`numbers_of`; run.toml, kept there by `ask --in-force`), whatever the
 installation holds since. A run folder whose settings name no neighbours is of a run made before they were a
-setting, and is rebuilt with none. Only a run folder that says nothing of what was in force is rebuilt with the
+setting, and is asked with none. Only a run folder that says nothing of what was in force is rebuilt with the
 numbers in force in the installation at the rebuild, which are those of its answers only while unchanged since the
 run; the file says which of the two it was.
 The module searches, cuts, deduplicates, reranks, chooses, adds the neighbours, orders and numbers as it did for the
@@ -23,21 +23,25 @@ since the run; the rebuild is then checked against the record (`checked`): the r
 in order (all of them when no answering model was asked, otherwise those that gave a sentence), the scores must be
 the record's `reranking_scores` within float tolerance, in the order of the quote numbers, the marks the record's
 `given_as` in the same order, the reranking model must be the record's, and every shown quote must be the sentence of
-its quote number. A record made before sentences were given with their neighbours keeps no marks, and none is
-compared. A mismatch is written beside the rebuild, never hidden; the quotes suite then leaves the stage it would
-decide untold.
+its quote number. A record made before sentences were given with their neighbours keeps no marks, and none is compared;
+its scores stand best first, while this wiki's module numbers in the order of reading even with no neighbours, so such a
+record matches only the rebuild made by the wiki of its run. A run folder of before the candidate is therefore not
+rebuilt again once the candidate is installed: its sentences_given.json would be written anew, almost every record
+differing from it, and the quotes suite would leave the middle stage untold. A mismatch is written beside the rebuild,
+never hidden; the quotes suite then leaves the stage it would decide untold.
 
     uv run python -m evaluation.harness sentences-given --folder <ask run folder>
 
 Written into the ask run folder: sentences_given.json, {database_account, rebuilt_at, numbers {sentences_given,
-neighbours_each_side, passage_overlap_tokens}, numbers_of, answers: {"<id>#<repetition>": {found [{passage_id,
-text}], given [{number, text, passage_id, score, given_as}], mismatches}}, errors: {key: message}, records,
-records_matched, matched_every_record}. `numbers` are those the module was asked with and `numbers_of` whose they
-are: "run", as the run folder says were in force for the run, or "installation", as in force when the rebuild was
-made. `given` is what the answering model was given, in the order of the quote numbers, each sentence with its quote
-number and its mark, "chosen" or "neighbour", as the module gives them: nothing when it was not asked. `records`
-counts the answers that have a question record, `records_matched` those of them that were rebuilt with no mismatch,
-and `matched_every_record` says whether that is all of them and at least one: a run counts only then.
+neighbours_each_side, passage_overlap, ...}, numbers_of, answers: {"<id>#<repetition>": {found [{passage_id, text}],
+given [{number, text, passage_id, score, given_as}], mismatches}}, errors: {key: message}, records, records_matched,
+matched_every_record}. `numbers` are those the module was asked with, as it names them, and `numbers_of` whose they are:
+"run", as the run folder says were in force for the run, or "installation", as in force when the rebuild was made; both
+null when the module was asked nothing, the run having no question record. `given` is what the answering model was
+given, in the order of the quote numbers, each sentence with its quote number and its mark, "chosen" or "neighbour", as
+the module gives them: nothing when it was not asked. `records` counts the answers that have a question record,
+`records_matched` those of them that were rebuilt with no mismatch, and `matched_every_record` says whether that is all
+of them and at least one: a run counts only then.
 """
 
 from __future__ import annotations
@@ -146,12 +150,8 @@ async def main():
                 for s in given.sentences
             ],
         }
-    asked_with = {
-        "sentences_given": numbers.sentences_given,
-        "neighbours_each_side": numbers.neighbours_each_side,
-        "passage_overlap_tokens": numbers.passage_overlap,
-    }
-    result = {"database_account": account, "numbers": asked_with, "rebuilt": rebuilt, "errors": errors}
+    # The numbers as the module names them, each of them: one a later candidate adds is written with no change here.
+    result = {"database_account": account, "numbers": vars(numbers), "rebuilt": rebuilt, "errors": errors}
     print(__MARK__ + json.dumps(result))
 
 
@@ -164,22 +164,25 @@ class RebuildFailed(RuntimeError):
 
 
 def numbers_of(description: dict) -> dict | None:
-    """The numbers of a run as its folder's run.toml, `description`, says they were in force for it (`ask
-    --in-force`): of the assistant's wiki-wide settings the sentences given and the neighbours to each side, of
-    indexing's the passage overlap, each under its group as the wiki names it. A folder whose assistant's settings
-    name no neighbours is of a run made before they were a setting: its sentences were given with none. Nothing for
-    a folder that does not say what was in force."""
+    """The groups of wiki-wide settings a run's folder's run.toml, `description`, says were in force for it (`ask
+    --in-force`), the assistant's and indexing's, each whole and named as the wiki names it: the module makes its
+    numbers of them as the wiki does for an answer, so a number a later candidate adds to either group needs no change
+    here. A folder whose assistant's settings name no neighbours is of a run made before they were a setting: its
+    sentences were given with none. Nothing for a folder that does not say what was in force."""
     in_force = description.get("wiki_wide_settings") or {}
     if "assistant" not in in_force or "indexing" not in in_force:
         return None
-    assistant, indexing = in_force["assistant"], in_force["indexing"]
     return {
-        "assistant": {
-            "sentences_given": assistant["sentences_given"],
-            "neighbours_each_side": assistant.get("neighbours_each_side", NO_NEIGHBOURS),
-        },
-        "indexing": {"passage_overlap_tokens": indexing["passage_overlap_tokens"]},
+        "assistant": {"neighbours_each_side": NO_NEIGHBOURS} | in_force["assistant"],
+        "indexing": in_force["indexing"],
     }
+
+
+def _whose(asked_with: dict | None, of_the_run: dict | None) -> str | None:
+    """Whose numbers the module was asked with: the run's, or the installation's at the rebuild; none if not asked."""
+    if asked_with is None:
+        return None
+    return OF_THE_INSTALLATION if of_the_run is None else OF_THE_RUN
 
 
 def _surviving(answer: dict) -> int:
@@ -258,7 +261,8 @@ def checked(answer: dict, rebuilt: dict) -> dict:
     shown quote must be the sentence of its quote number. A rebuild asked with how many sentences survived the cut of
     the prompt's limit (`requests_of`) arrives cut by the module. Only against a record without marks, made before
     sentences were given with their neighbours and best first, is a longer rebuild shortened here to the record's
-    scores, as it was then."""
+    scores, as it was then; such a record matches only a rebuild made by the wiki of its run, whose module gave the
+    sentences best first."""
     asked = answer.get("model") is not None
     found = [p["passage_id"] for p in rebuilt["found"]]
     recorded = [p["passage_id"] for p in answer.get("found") or []]
@@ -272,15 +276,15 @@ def checked(answer: dict, rebuilt: dict) -> dict:
         math.isclose(g["score"], s, rel_tol=1e-4, abs_tol=1e-5) for g, s in zip(within, scores)
     ):
         mismatches.append(f"scores: the record keeps {scores}, the rebuild gave {[g['score'] for g in within]}")
-    if marks is not None and marks != [g.get(MARKS) for g in within]:
-        mismatches.append(f"marks: the record keeps {marks}, the rebuild gave {[g.get(MARKS) for g in within]}")
+    if marks is not None and marks != [g[MARKS] for g in within]:
+        mismatches.append(f"marks: the record keeps {marks}, the rebuild gave {[g[MARKS] for g in within]}")
     if answer.get("reranking_model") and answer["reranking_model"] != rebuilt["reranking_model"]:
         mismatches.append(
             f"reranking model: the record names {answer['reranking_model']}, the rebuild {rebuilt['reranking_model']}"
         )
     given = within if asked else []
-    # By the quote number the module gave each sentence; one that names none has that of its place, from 1.
-    sentence_of = {g.get("number", place): g["text"] for place, g in enumerate(given, 1)}
+    # By the quote number the module gave each sentence.
+    sentence_of = {g["number"]: g["text"] for g in given}
     for quote in answer.get("references") or []:
         number = quote["number"]
         sentence = sentence_of.get(number)
@@ -302,7 +306,7 @@ def rebuild(folder: Path, command: str = DEFAULT_API_PYTHON) -> dict:
         "rebuilt_at": f"{datetime.now(UTC):%Y-%m-%dT%H:%M:%SZ}",
         # What the module was asked with, and whose numbers they are: the run's, or the installation's now.
         "numbers": read.get("numbers"),
-        "numbers_of": OF_THE_INSTALLATION if numbers is None else OF_THE_RUN,
+        "numbers_of": _whose(read.get("numbers"), numbers),
         "answers": {key_of(a): checked(a, read["rebuilt"][key_of(a)]) for a in answers if key_of(a) in read["rebuilt"]},
         "errors": read["errors"],
     }

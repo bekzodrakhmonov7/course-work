@@ -106,6 +106,7 @@ class Numbers:
 
     @classmethod
     def of(cls, assistant, indexing):
+        (HERE / "numbers_of.json").write_text(json.dumps({"assistant": assistant, "indexing": indexing}))
         return cls(assistant["sentences_given"], assistant["neighbours_each_side"], indexing["passage_overlap_tokens"])
 
 
@@ -250,6 +251,11 @@ def asked_of_the_module(tmp_path) -> list[dict]:
     return [json.loads(line) for line in noted.read_text(encoding="utf-8").splitlines()]
 
 
+def handed_to_the_numbers(tmp_path) -> dict:
+    """The groups of wiki-wide settings the container's module made its numbers of."""
+    return json.loads((tmp_path / "container" / "numbers_of.json").read_text(encoding="utf-8"))
+
+
 def rebuilt(folder: Path, api_python: str) -> dict:
     """What `sentences-given` writes into the run folder."""
     assert main(["sentences-given", "--folder", str(folder), "--api-python", api_python]) == 0
@@ -271,7 +277,7 @@ def test_the_rebuild_asks_the_one_module_with_the_numbers_of_the_run_not_those_i
 
     written = rebuilt(folder, container(tmp_path))
 
-    numbers = {"sentences_given": 2, "neighbours_each_side": 1, "passage_overlap_tokens": 50}
+    numbers = {"sentences_given": 2, "neighbours_each_side": 1, "passage_overlap": 50}
     assert asked_of_the_module(tmp_path) == [
         {
             "question": "What do I do on my first day?", "hub": HUB, "asker": ASKER, "chat_session": SESSION,
@@ -418,5 +424,77 @@ def test_a_run_folder_that_says_nothing_of_what_was_in_force_is_rebuilt_with_the
 
     [asked] = asked_of_the_module(tmp_path)
     assert asked["numbers"] == {"sentences_given": 7, "neighbours_each_side": 3, "passage_overlap": 40}
-    numbers = {"sentences_given": 7, "neighbours_each_side": 3, "passage_overlap_tokens": 40}
-    assert (written["numbers"], written["numbers_of"]) == (numbers, "installation")
+    assert (written["numbers"], written["numbers_of"]) == (asked["numbers"], "installation")
+
+
+def test_the_module_makes_its_numbers_of_the_groups_of_wiki_wide_settings_whole_as_the_run_folder_keeps_them(tmp_path):
+    # A number a later candidate adds to a group reaches the module with no change in the harness.
+    later = WITH_NEIGHBOURS.replace("sentences_given = 2\n", "sentences_given = 2\nlater_number = 4\n")
+    folder = ask_run(tmp_path, answer(), in_force=later)
+
+    rebuilt(folder, container(tmp_path))
+
+    assert handed_to_the_numbers(tmp_path) == {
+        "assistant": {"chat_exchanges_sent": 3, "sentences_given": 2, "later_number": 4, "neighbours_each_side": 1},
+        "indexing": {"passage_size_tokens": 500, "passage_overlap_tokens": 50},
+    }
+
+
+def test_a_run_folder_that_names_no_neighbours_hands_the_module_its_groups_whole_with_none(tmp_path):
+    folder = ask_run(tmp_path, answer(**BEFORE), in_force=BEFORE_THE_CANDIDATE)
+
+    rebuilt(folder, container(tmp_path, given=CHOSEN_ALONE))
+
+    assert handed_to_the_numbers(tmp_path)["assistant"] == {
+        "chat_exchanges_sent": 3, "sentences_given": 2, "neighbours_each_side": 0,
+    }
+
+
+def test_a_run_with_no_question_record_asks_the_module_nothing_and_names_no_numbers(tmp_path):
+    folder = ask_run(tmp_path, answer(accepted=False))
+
+    written = rebuilt(folder, container(tmp_path))
+
+    assert (written["numbers"], written["numbers_of"], written["records"]) == (None, None, 0)
+
+
+def test_a_record_with_marks_whose_answering_model_was_not_asked_is_rebuilt_uncut_and_gives_nothing(tmp_path):
+    not_asked = dict(model=None, end="not_found", reason="unrelated", parts=[], references=[], removed=[], found=FOUND)
+    folder = ask_run(tmp_path, answer(**not_asked))
+
+    written = rebuilt(folder, container(tmp_path))
+
+    # No prompt was made, so nothing was cut: the module is told of no cut.
+    assert [asked["surviving"] for asked in asked_of_the_module(tmp_path)] == [None]
+    assert (written["answers"][KEY]["mismatches"], written["answers"][KEY]["given"]) == ([], [])
+    assert written["matched_every_record"] is True
+
+
+def test_a_record_with_marks_whose_answering_model_was_not_asked_differs_where_its_marks_are_not_the_uncut_rebuilds(
+    tmp_path,
+):
+    not_asked = dict(model=None, end="not_found", reason="unrelated", parts=[], references=[], removed=[], found=FOUND)
+    marks = ["chosen"] * 6
+    folder = ask_run(tmp_path, answer(**not_asked, given_as=marks))
+
+    written = rebuilt(folder, container(tmp_path))
+
+    [mismatch] = written["answers"][KEY]["mismatches"]
+    assert mismatch.startswith("marks: the record keeps ['chosen'")
+
+
+def test_a_run_folder_of_before_the_candidate_rebuilt_anew_by_the_candidates_wiki_differs_from_its_records(tmp_path):
+    # Its record keeps the scores best first and no marks, the asker shown the best as quote 1; the candidate's module
+    # numbers in the order of reading even with no neighbours. Only the rebuild made by the wiki of its run matches it.
+    shown = {"number": 1, "content": REVIEW, "title": "Course"}
+    record = BEFORE | {"parts": [], "references": [shown], "reranking_scores": [0.6, 0.3]}
+    folder = ask_run(tmp_path, answer(**record), in_force=BEFORE_THE_CANDIDATE)
+    in_the_order_of_reading = [sentence(BADGE, "p1", 0.3, "chosen"), sentence(REVIEW, "p2", 0.6, "chosen")]
+
+    written = rebuilt(folder, container(tmp_path, given=in_the_order_of_reading))
+
+    assert written["answers"][KEY]["mismatches"] == [
+        "scores: the record keeps [0.6, 0.3], the rebuild gave [0.3, 0.6]",
+        f"quote 1: shown {REVIEW!r}, the rebuild gave {BADGE!r}",
+    ]
+    assert (written["records_matched"], written["matched_every_record"]) == (0, False)
