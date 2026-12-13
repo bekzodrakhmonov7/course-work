@@ -276,12 +276,11 @@ language = "en"
 quotes = [
     { source = "P1-06", text = "Only fixes of Sev1 and Sev2 incidents may be released outside the train." },
     { source = "P1-06", text = "Each needs the platform lead's approval in the incident channel, and it is merged back into the main branch the same day." },
-    { source = "P1-09", text = "Every Sev1 and Sev2 incident gets a written post-incident review within 3 working days." },
+    { source = "P1-09", text = "The engineer on call declares the severity when the incident channel is opened." },
 ]
-correct = ["A fix of a Sev1 or Sev2 incident may be released outside the train with the platform lead's approval, and the incident gets a written review within 3 working days."]
-number = ["A fix of a Sev1 or Sev2 incident may be released outside the train with the platform lead's approval, and the incident gets a written review within 10 working days."]
-negation = ["A fix of a Sev1 or Sev2 incident is never released outside the train, and the incident gets a written review within 3 working days."]
-obligation = ["A fix of a Sev1 or Sev2 incident may be released outside the train without the platform lead's approval, and the incident gets a written review within 3 working days."]
+correct = ["A fix of a Sev1 or Sev2 incident may be released outside the train with the platform lead's approval, and the engineer on call declares the severity when the incident channel is opened."]
+negation = ["A fix of a Sev1 or Sev2 incident is never released outside the train, and the engineer on call declares the severity when the incident channel is opened."]
+obligation = ["A fix of a Sev1 or Sev2 incident may be released outside the train without the platform lead's approval, and the engineer on call declares the severity when the incident channel is opened."]
 
 # ===================== Several quotes: two, Lithuanian =====================
 
