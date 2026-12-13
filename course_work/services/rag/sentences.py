@@ -45,7 +45,7 @@ def _boundaries(text: str, final: bool) -> list[int]:
             begin = end - 1 if text[end - 1] == "[" else end
             if numbers := _QUOTE_NUMBERS.match(text, begin):
                 end = numbers.end()
-            elif not final and _QUOTE_NUMBERS_BEGUN.match(text, begin):
+            elif not final and _QUOTE_NUMBERS_BEGUN.match(text, end):
                 break
         if ends and end <= ends[-1]:
             continue
