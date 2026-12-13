@@ -1,13 +1,13 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { ChatMessagePublic, ModelPolicy, ProviderLocation } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { Spinner } from "@/components/ui/spinner";
 import { ErrorBanner } from "@/components/ui/error-banner";
 import { MarkdownRenderer } from "@/components/markdown-renderer";
-import { WHERE_QUESTIONS_GO, modelLabel, whereTheQuestionWent } from "@/lib/models";
+import { WHERE_QUESTIONS_GO, whereTheQuestionWent, writtenBy } from "@/lib/models";
 import { isBusy, type ChatStatus } from "./chat-session";
 import { isUserMessage } from "./chat-messages";
 import { SourceLinks, sourceNumberLinks } from "./source-links";
@@ -40,13 +40,13 @@ export interface ChatPanelProps {
   withoutEmbeddingModel?: boolean;
   /**
    * The user's AI notice: while it is due it is shown as a card in the conversation, after the last message, and the
-   * question box stays disabled until it is acknowledged. Without it the box takes questions.
+   * question box stays disabled, saying it is locked, until it is acknowledged. Without it the box takes questions.
    */
   aiNotice?: AiNoticeHandle;
   /** The longest question, in characters, as the installation sets it; null while it is not known, and then the box
    * blocks nothing. */
   questionMaxChars?: number | null;
-  /** The hub's model policy, said under the question box: whether its questions may leave the organisation. */
+  /** The hub's model policy, said in the question box: whether its questions may leave the organisation. */
   policy?: ModelPolicy;
 }
 
@@ -64,6 +64,19 @@ function AssistantAvatar() {
   );
 }
 
+/**
+ * Whether questions leave the organisation, said with its sign: a lock while they stay on its own servers, a cloud
+ * once they may not, so that the lock is never read off a question that left.
+ */
+function Where({ cloud, className = "gap-1", children }: { cloud: boolean; className?: string; children: ReactNode }) {
+  return (
+    <span className={`inline-flex min-w-0 items-center ${className}`}>
+      <Icon name={cloud ? "cloud" : "lock"} className="shrink-0 text-[14px]" />
+      {children}
+    </span>
+  );
+}
+
 /** The chat of a hub before its first question: what it answers from. */
 function EmptyState({ hubName }: { hubName?: string }) {
   return (
@@ -72,7 +85,7 @@ function EmptyState({ hubName }: { hubName?: string }) {
         <Icon name="auto_awesome" className="text-[22px]" />
       </div>
       <h2 className="mb-1.5 text-xl font-semibold text-fg">Ask about {hubName ?? "this hub"}</h2>
-      <p className="text-balance text-sm text-fg-muted">
+      <p className="max-w-[480px] text-balance text-sm text-fg-muted">
         Answers come only from this hub&apos;s documentation and quote the pages and attachments they rely on. When the
         documentation does not cover a question, the answer says so.
       </p>
@@ -114,9 +127,13 @@ function AnswerBody({ message, streaming }: { message: ChatMessagePublic; stream
   );
 }
 
-/** An answer beside the assistant's avatar, on the page like a document: its text, then its sources and notes. */
+/**
+ * An answer beside the assistant's avatar, on the page like a document: its text, then its sources and notes, last
+ * its model label: which model wrote it, then whether the question left the organisation.
+ */
 function Answer({ message, streaming }: { message: ChatMessagePublic; streaming: boolean }) {
   const sources = message.sources ?? [];
+  const written = message.model && writtenBy(message.model);
   return (
     <div className="flex gap-3">
       <AssistantAvatar />
@@ -124,11 +141,14 @@ function Answer({ message, streaming }: { message: ChatMessagePublic; streaming:
         <AnswerBody message={message} streaming={streaming} />
         {sources.length > 0 && <SourceLinks sources={sources} />}
         {(message.grounded === false || message.model) && (
-          <div className="mt-3 space-y-1 text-xs text-fg-muted">
-            {message.grounded === false && (
-              <p>{NAMES_NO_PASSAGE}</p>
+          <div className="mt-3.5 space-y-1 text-xs text-fg-muted">
+            {message.grounded === false && <p>{NAMES_NO_PASSAGE}</p>}
+            {message.model && (
+              <p className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                {written && <span>{written}</span>}
+                <Where cloud={message.model.location === "cloud"}>{whereTheQuestionWent(message.model.location)}</Where>
+              </p>
             )}
-            {message.model && <p>{modelLabel(message.model)}</p>}
           </div>
         )}
       </div>
@@ -140,7 +160,7 @@ function Answer({ message, streaming }: { message: ChatMessagePublic; streaming:
 function Question({ content }: { content: string }) {
   return (
     <div className="flex justify-end">
-      <div className="max-w-[80%] whitespace-pre-wrap break-words rounded-lg bg-accent-subtle px-4 py-2.5 text-base text-fg">
+      <div className="max-w-[80%] whitespace-pre-wrap break-words rounded-lg bg-surface-muted px-3.5 py-2.5 text-base text-fg">
         {content}
       </div>
     </div>
@@ -182,10 +202,19 @@ export function ChatPanel({
   const due = closedNote ? null : (aiNotice?.due ?? null);
   const length = charactersOf(input.trim());
   const tooLong = questionMaxChars !== null && length > questionMaxChars;
+  // Only while the notice's card is shown, which it is not while the session loads.
+  const locked = !!due && status !== "loading";
+  // A conversation is read at the width of a page's text; the notice and the invitation to ask are narrower, and
+  // the question box keeps to what is over it.
+  const column = messages.length === 0 && status !== "loading" ? "max-w-[640px]" : "max-w-[720px]";
+
+  // The line under the question box comes once the notice is read, and takes its height from the conversation: the
+  // newest message is brought back into view then too.
+  const lineShown = !aiNotice || !!aiNotice.notice?.acknowledged;
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages, due]);
+  }, [messages, due, lineShown]);
 
   // "I understand" takes its card away with the focus on it: the focus goes to the question box, which now takes
   // questions.
@@ -194,13 +223,12 @@ export function ChatPanel({
     wasDue.current = !!due;
   }, [due, mayAsk]);
 
-  // The box grows with its question up to its tallest, then scrolls; its height counts its border too.
+  // The box grows with its question up to its tallest, then scrolls.
   useLayoutEffect(() => {
     const box = boxRef.current;
     if (!box) return;
     box.style.height = "auto";
-    const border = box.offsetHeight - box.clientHeight;
-    box.style.height = `${Math.min(box.scrollHeight + border, BOX_MAX_HEIGHT)}px`;
+    box.style.height = `${Math.min(box.scrollHeight, BOX_MAX_HEIGHT)}px`;
   }, [input]);
 
   function handleSubmit(e: React.FormEvent) {
@@ -233,7 +261,7 @@ export function ChatPanel({
   return (
     <div className="flex h-full flex-col bg-surface">
       <div className="flex-1 overflow-y-auto px-6">
-        <div className="mx-auto flex min-h-full max-w-3xl flex-col py-8">
+        <div className={`mx-auto flex min-h-full flex-col py-8 ${column}`}>
           {status === "loading" ? (
             <Spinner className="m-auto h-8 w-8" />
           ) : messages.length === 0 ? (
@@ -245,7 +273,7 @@ export function ChatPanel({
               <EmptyState hubName={hubName} />
             )
           ) : (
-            <div className="space-y-8">
+            <div className="space-y-7">
               {messages.map((msg) =>
                 isUserMessage(msg) ? (
                   <Question key={msg.id} content={msg.content} />
@@ -262,11 +290,15 @@ export function ChatPanel({
 
       {/* The conversation fades out under the question box rather than being cut at its edge. */}
       <div className="relative shrink-0 px-6 pb-4 pt-2 before:pointer-events-none before:absolute before:inset-x-0 before:-top-6 before:h-6 before:bg-linear-to-t before:from-surface before:to-transparent">
-        <div className="mx-auto max-w-3xl">
+        <div className={`mx-auto ${column}`}>
           {error && (
             <div className="mb-3">
               <ErrorBanner message={error} />
-              {errorLocation && <p className="mt-1.5 text-xs text-fg-muted">{whereTheQuestionWent(errorLocation)}</p>}
+              {errorLocation && (
+                <p className="mt-1.5 text-xs text-fg-muted">
+                  <Where cloud={errorLocation === "cloud"}>{whereTheQuestionWent(errorLocation)}</Where>
+                </p>
+              )}
             </div>
           )}
           {closedNote ? (
@@ -290,7 +322,14 @@ export function ChatPanel({
                   />
                 </div>
               )}
-              <div className="relative">
+              {/* One box: the question, and under it in the same border where it goes, its length and Send. */}
+              <div
+                className={
+                  mayAsk
+                    ? "rounded-lg border border-line-strong bg-surface transition-colors has-[textarea:focus]:border-accent has-[textarea:focus]:ring-3 has-[textarea:focus]:ring-accent/15"
+                    : "rounded-lg border border-line bg-surface-subtle"
+                }
+              >
                 <textarea
                   ref={boxRef}
                   aria-label="Question"
@@ -298,48 +337,59 @@ export function ChatPanel({
                   value={input}
                   onChange={(e) => setInput(e.target.value)}
                   onKeyDown={handleKeyDown}
-                  // Only while the notice's card is shown, which it is not while the session loads.
-                  placeholder={due && status !== "loading" ? "Read the notice above to start asking" : "Ask anything..."}
+                  placeholder={locked ? "Read the notice above to start asking" : `Ask about ${hubName ?? "this hub"}`}
                   rows={1}
                   style={{ maxHeight: BOX_MAX_HEIGHT }}
-                  className="block w-full resize-none rounded-lg border border-line-strong bg-white py-3 pl-4 pr-12 text-base text-fg transition-colors placeholder:text-fg-subtle focus:border-accent focus:outline-none focus:ring-3 focus:ring-accent/15 disabled:cursor-not-allowed disabled:border-line disabled:bg-surface-subtle"
+                  className="block min-h-[46px] w-full resize-none rounded-lg bg-transparent px-3.5 pb-0.5 pt-3 text-base text-fg placeholder:text-fg-subtle focus:outline-none disabled:cursor-not-allowed"
                 />
-                <button
-                  type="submit"
-                  aria-label="Send"
-                  disabled={!input.trim() || busy || !mayAsk || tooLong}
-                  className="absolute bottom-2 right-2 flex size-8 items-center justify-center rounded-md bg-accent text-on-accent transition-colors hover:bg-accent-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:bg-surface-muted disabled:text-fg-subtle"
-                >
-                  <Icon name="arrow_upward" className="text-[18px]" />
-                </button>
-              </div>
-              {questionMaxChars !== null && length * 10 >= questionMaxChars * COUNTED_FROM_TENTHS && (
-                <p className={`mt-1.5 text-right text-xs ${tooLong ? "text-danger" : "text-fg-muted"}`}>
-                  {tooLong && `A question can be at most ${questionMaxChars.toLocaleString("en-US")} characters long. `}
-                  <span>{`${length.toLocaleString("en-US")} / ${questionMaxChars.toLocaleString("en-US")}`}</span>
-                </p>
-              )}
-              {/* Only once the notice is known to be acknowledged: not while it is read, nor in place of it. */}
-              {(!aiNotice || aiNotice.notice?.acknowledged) && (
-                <div className="mt-2 flex items-start justify-center gap-1.5 text-xs text-fg-muted">
-                  <Icon name="info" className="mt-px shrink-0 text-[14px] text-fg-subtle" />
-                  <p>
-                    AI answers may be wrong · Your questions are recorded
-                    {policy && ` · ${WHERE_QUESTIONS_GO[policy]}`}
-                    {aiNotice?.notice && (
-                      <>
-                        {" · "}
-                        <button
-                          type="button"
-                          onClick={() => setNoticeReopened(true)}
-                          className="rounded-sm text-accent hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-                        >
-                          Details
-                        </button>
-                      </>
+                <div className="flex items-center gap-2 pb-2 pl-3.5 pr-2 pt-1">
+                  <p className={`flex min-w-0 flex-1 text-xs ${tooLong ? "text-danger" : "text-fg-muted"}`}>
+                    {tooLong ? (
+                      `A question can be at most ${questionMaxChars.toLocaleString("en-US")} characters long.`
+                    ) : locked ? (
+                      <Where cloud={false} className="gap-1.5">
+                        Locked until you have read the notice
+                      </Where>
+                    ) : (
+                      policy && (
+                        <Where cloud={policy === "any_configured_provider"} className="gap-1.5">
+                          {WHERE_QUESTIONS_GO[policy]}
+                        </Where>
+                      )
                     )}
                   </p>
+                  {questionMaxChars !== null && length * 10 >= questionMaxChars * COUNTED_FROM_TENTHS && (
+                    <span className={`shrink-0 text-xs tabular-nums ${tooLong ? "text-danger" : "text-fg-muted"}`}>
+                      {`${length.toLocaleString("en-US")} / ${questionMaxChars.toLocaleString("en-US")}`}
+                    </span>
+                  )}
+                  <button
+                    type="submit"
+                    aria-label="Send"
+                    disabled={!input.trim() || busy || !mayAsk || tooLong}
+                    className="flex size-8 shrink-0 items-center justify-center rounded-md bg-accent text-on-accent transition-colors hover:bg-accent-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:bg-surface-muted disabled:text-fg-subtle"
+                  >
+                    <Icon name="arrow_upward" className="text-[18px]" />
+                  </button>
                 </div>
+              </div>
+              {/* Only once the notice is known to be acknowledged: not while it is read, nor in place of it. */}
+              {lineShown && (
+                <p className="mt-2 text-center text-xs text-fg-muted">
+                  AI answers may be wrong · Your questions are recorded
+                  {aiNotice?.notice && (
+                    <>
+                      {" · "}
+                      <button
+                        type="button"
+                        onClick={() => setNoticeReopened(true)}
+                        className="rounded-sm text-accent hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                      >
+                        Details
+                      </button>
+                    </>
+                  )}
+                </p>
               )}
             </form>
           )}

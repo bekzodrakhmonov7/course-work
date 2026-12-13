@@ -125,4 +125,17 @@ describe("Modal", () => {
     expect(document.activeElement).toBe(trigger);
     trigger.remove();
   });
+
+  it("shows what it is over its title, which still names the dialog alone, and its closing bar under its body", () => {
+    render(
+      <Modal isOpen onClose={vi.fn()} title="Before you ask" eyebrow="AI notice" footer={<button type="button">Done</button>}>
+        <p>Its text.</p>
+      </Modal>
+    );
+    const dialog = screen.getByRole("dialog", { name: "Before you ask" });
+    expect(dialog.textContent).toMatch(/AI notice.*Before you ask.*Its text\..*Done/);
+    expect(screen.getByRole("button", { name: "Done" }).compareDocumentPosition(screen.getByText("Its text."))).toBe(
+      Node.DOCUMENT_POSITION_PRECEDING
+    );
+  });
 });

@@ -12,6 +12,10 @@ interface ModalProps {
    */
   onClose: () => void;
   title: string;
+  /** What kind of thing the dialog shows, small over its title, which is then set larger: a text to read, not a form. */
+  eyebrow?: ReactNode;
+  /** A bar closing the dialog, under its body. With it the body is the caller's to pad: its rules run edge to edge. */
+  footer?: ReactNode;
   /** Panel width. `sm` fits a short form, `lg` a preview. */
   size?: "sm" | "md" | "lg";
   children: ReactNode;
@@ -33,7 +37,7 @@ const FIRST_CONTROL =
  * to the opener on `close()`. Mounted only while open, so the children's
  * state resets by unmounting.
  */
-export function Modal({ isOpen, onClose, title, size = "sm", children }: ModalProps) {
+export function Modal({ isOpen, onClose, title, eyebrow, footer, size = "sm", children }: ModalProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
@@ -106,22 +110,30 @@ export function Modal({ isOpen, onClose, title, size = "sm", children }: ModalPr
         PANEL_WIDTH[size]
       )}
     >
-      <div className="flex items-center justify-between px-5 pt-4">
-        <h2 id={titleId} className="text-lg font-semibold text-fg">
-          {title}
-        </h2>
+      <div className={eyebrow ? "flex items-start justify-between gap-4 px-6 pb-4 pt-5" : "flex items-center justify-between px-5 pt-4"}>
+        <div className="min-w-0">
+          {eyebrow && <p className="mb-1.5 flex items-center gap-1.5 text-xs font-medium text-fg-muted">{eyebrow}</p>}
+          <h2 id={titleId} className={cn("font-semibold text-fg", eyebrow ? "text-xl" : "text-lg")}>
+            {title}
+          </h2>
+        </div>
         <button
           type="button"
           aria-label="Close"
           onClick={onClose}
-          className="flex h-7 w-7 items-center justify-center rounded-md text-fg-muted transition-colors hover:bg-surface-muted hover:text-fg"
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-fg-muted transition-colors hover:bg-surface-muted hover:text-fg"
         >
           <Icon name="close" className="text-[18px]" />
         </button>
       </div>
-      <div ref={bodyRef} className="px-5 pb-5 pt-3">
+      <div ref={bodyRef} className={footer ? undefined : "px-5 pb-5 pt-3"}>
         {children}
       </div>
+      {footer && (
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-b-lg border-t border-line bg-surface-subtle px-6 py-3">
+          {footer}
+        </div>
+      )}
     </dialog>
   );
 }

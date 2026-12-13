@@ -11,17 +11,46 @@ import { Modal } from "@/components/ui/modal";
  * server's own words. */
 const LEAD = "You acknowledge this once for the whole wiki, and again whenever its text changes.";
 
-/** The notice's points as the server words them, one under another, each with the same plain marker. */
-function NoticePoints({ points }: { points: string[] }) {
+/** Over the notice's title, on its card and in its dialog: what this text is. */
+function Eyebrow() {
   return (
-    <ul className="space-y-3 text-sm leading-[22px] text-fg">
-      {points.map((point) => (
-        <li key={point} className="flex gap-3">
-          <span aria-hidden className="mt-[9px] size-1.5 shrink-0 rounded-full bg-fg-subtle" />
-          {point}
-        </li>
-      ))}
-    </ul>
+    <>
+      <Icon name="info" className="text-[14px]" />
+      AI notice
+    </>
+  );
+}
+
+/** A point's first sentence and what follows it. The first says the point, the rest explains it: both are the
+ * server's words, cut here and nowhere changed. */
+function firstSentence(point: string): [string, string] {
+  const cut = /^(.*?[.!?])(\s[\s\S]*)$/.exec(point);
+  return cut ? [cut[1], cut[2]] : [point, ""];
+}
+
+/** The notice's points as the server words them, numbered, a hairline between two; `roomy` on the card, which is
+ * read once, closer in the dialog. */
+function NoticePoints({ points, roomy = false }: { points: string[]; roomy?: boolean }) {
+  return (
+    <ol className="border-t border-line text-base text-fg">
+      {points.map((point, i) => {
+        const [first, rest] = firstSentence(point);
+        return (
+          <li
+            key={point}
+            className={`flex gap-3.5 border-b border-surface-muted px-6 last:border-b-0 ${roomy ? "py-3.5" : "py-3"}`}
+          >
+            <span aria-hidden className="w-4 shrink-0 text-xs font-medium leading-[22px] tabular-nums text-fg-muted">
+              {i + 1}
+            </span>
+            <p>
+              <span className="font-medium">{first}</span>
+              {rest}
+            </p>
+          </li>
+        );
+      })}
+    </ol>
   );
 }
 
@@ -41,27 +70,23 @@ export interface AiNoticeCardProps {
 export function AiNoticeCard({ notice, onAcknowledge, acknowledging = false, error = "" }: AiNoticeCardProps) {
   const titleId = useId();
   return (
-    <section aria-labelledby={titleId} className="rounded-lg border border-line bg-white">
-      <div className="flex items-start gap-3 px-6 pt-5">
-        <div className="flex size-9 shrink-0 items-center justify-center rounded-md bg-accent-subtle text-accent">
-          <Icon name="info" className="text-[20px]" />
-        </div>
-        <div className="min-w-0">
-          <h2 id={titleId} className="text-lg font-semibold text-fg">
-            {notice.title}
-          </h2>
-          <p className="text-sm text-fg-muted">{LEAD}</p>
-        </div>
+    <section aria-labelledby={titleId} className="mx-auto w-full max-w-[640px] rounded-lg border border-line bg-surface">
+      <div className="px-6 pb-4 pt-5">
+        <p className="flex items-center gap-1.5 text-xs font-medium text-fg-muted">
+          <Eyebrow />
+        </p>
+        <h2 id={titleId} className="mt-1.5 text-xl font-semibold text-fg">
+          {notice.title}
+        </h2>
+        <p className="mt-1 text-sm text-fg-muted">{LEAD}</p>
       </div>
-      <div className="px-6 pb-5 pt-4">
-        <NoticePoints points={notice.points} />
-        {error && (
-          <div role="alert" className="mt-4">
-            <ErrorBanner message={error} />
-          </div>
-        )}
-      </div>
-      <div className="flex items-center justify-between gap-4 rounded-b-lg border-t border-line bg-surface-subtle px-6 py-3">
+      <NoticePoints points={notice.points} roomy />
+      {error && (
+        <div role="alert" className="border-t border-line px-6 py-3">
+          <ErrorBanner message={error} />
+        </div>
+      )}
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-b-lg border-t border-line bg-surface-subtle px-6 py-3">
         <p className="text-xs text-fg-muted">You can read it again from Details under the question box.</p>
         <Button onClick={onAcknowledge} disabled={acknowledging}>
           I understand
@@ -71,10 +96,27 @@ export function AiNoticeCard({ notice, onAcknowledge, acknowledging = false, err
   );
 }
 
-/** The AI notice reopened read only from "Details": its full text in a modal, with no "I understand". */
+/** The AI notice reopened read only from "Details": its full text in a dialog, with no "I understand". */
 export function AiNoticeModal({ notice, isOpen, onClose }: { notice: AiNotice; isOpen: boolean; onClose: () => void }) {
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title={notice.title} size="md">
+    <Modal
+      isOpen={isOpen}
+      onClose={onClose}
+      title={notice.title}
+      eyebrow={<Eyebrow />}
+      size="md"
+      footer={
+        <>
+          <p className="flex items-center gap-1.5 text-xs text-success">
+            <Icon name="check" className="text-[14px]" />
+            You have acknowledged this notice.
+          </p>
+          <Button variant="secondary" onClick={onClose}>
+            Close
+          </Button>
+        </>
+      }
+    >
       <NoticePoints points={notice.points} />
     </Modal>
   );
