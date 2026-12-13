@@ -12,6 +12,7 @@ from evaluation.questions.check_questions import (
     COMPLEX_SET,
     FROZEN_SET,
     CategoryCounts,
+    FeatureCounts,
     check,
     expected_quote_problems,
     main,
@@ -39,6 +40,18 @@ problems: 0
 
 def test_the_frozen_file_given_with_its_counts_has_no_problem():
     assert check(FROZEN_FILE, FROZEN_SET).problems == []
+
+
+def test_the_frozen_file_given_other_counts_misses_each_target_they_set():
+    other = FeatureCounts(
+        exactly={"not covered by kind": {"near_miss": 9, "absent": 5}}, at_least={"superseded": 8}, formats=("odt",)
+    )
+
+    assert check(FROZEN_FILE, other).problems == [
+        "target missed: not covered by kind is {'near_miss': 10, 'absent': 4}, not {'near_miss': 9, 'absent': 5}",
+        "target missed: superseded is 7, fewer than 8",
+        "target missed: no attachment source of the format odt",
+    ]
 
 
 def test_the_check_prints_of_the_frozen_file_what_it_printed_before_whether_the_file_is_named_or_not(capsys):

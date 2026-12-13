@@ -228,7 +228,9 @@ class FeatureCounts:
                 q["language"] == "lt" and items[q["source"]]["language"] == "lt" for q in ans
             ),
         }
-        missed = [f"{name} is {counts[name]}, not {value}" for name, value in self.exactly.items() if counts[name] != value]
+        missed = [
+            f"{name} is {counts[name]}, not {value}" for name, value in self.exactly.items() if counts[name] != value
+        ]
         missed += [
             f"{name} is {counts[name]}, fewer than {least}"
             for name, least in self.at_least.items()
