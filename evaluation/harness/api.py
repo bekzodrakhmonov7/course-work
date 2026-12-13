@@ -102,12 +102,25 @@ class Session:
         self._wiki = wiki
         self._client = client
 
-    def request(self, method: str, path: str, *, expect: tuple[int, ...] = (200, 201, 204), **kwargs) -> httpx.Response:
+    def request(
+        self,
+        method: str,
+        path: str,
+        *,
+        expect: tuple[int, ...] = (200, 201, 204),
+        waited_out: Callable[[httpx.Response, float], None] | None = None,
+        **kwargs,
+    ) -> httpx.Response:
+        """The response to a request, of a status of `expect`. A refusal by a limit is waited out and the request sent
+        again, up to `TRIES` times; `waited_out` is first given each such refusal and the seconds it is waited for."""
         for _ in range(TRIES):
             self._wiki._wait_for_turn()
             response = self._client.request(method, path, **kwargs)
             if response.status_code == 429 and _code(response) != "lockout":
-                self._wiki.sleep(float(response.headers.get("retry-after", "60")))
+                seconds = float(response.headers.get("retry-after", "60"))
+                if waited_out:
+                    waited_out(response, seconds)
+                self._wiki.sleep(seconds)
                 continue
             if response.status_code not in expect:
                 raise ApiError(method, path, response.status_code, response.text)

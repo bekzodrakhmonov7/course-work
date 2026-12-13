@@ -13,7 +13,14 @@ query only reads; nothing in the wiki is changed. The command writes a proposal 
 it: the author merges it and approves it.
 
     uv run python -m evaluation.harness expected-quotes --load <the load's run folder> --out <a folder>
-    uv run python -m evaluation.harness expected-quotes --load <the load's run folder> --check
+    uv run python -m evaluation.harness expected-quotes --load <the load's run folder> --check [--in-force <file>]
+
+After a rebuild of the search index that a run started, the passages are cut anew, and the run checks the expected
+quotes of its question file before anything is asked: with `--in-force`, the file `settings --out` wrote, the check
+tells that file its result (`expected_quotes_checks`, one of each question file checked: when, of which question
+file, whether it passed, every key element refused and every expected quote noted). A file checked again replaces its
+own result alone, so both sets' files are checked into one file before either is asked. `ask --in-force` keeps the
+results in the run folder, and asks nothing while one of them failed.
 """
 
 from __future__ import annotations
@@ -24,9 +31,11 @@ import sys
 import tomllib
 import uuid
 from pathlib import Path
+from datetime import UTC, datetime
 from typing import Callable
 
 from course_work.services.rag.sentences import sentences
+from evaluation.harness import in_force
 from evaluation.harness.state_check import DEFAULT_PSQL, PsqlFailed, run_psql
 from evaluation.questions.check_questions import expected_quote_problems, sources_of
 
@@ -203,25 +212,38 @@ def run_command(args, run: Callable[[str, str], str] = run_psql) -> int:
     if args.check:
         shape = [p for q in questions for p in expected_quote_problems(q)]
         if shape:
-            print("\n".join(shape), file=sys.stderr)
-            return 1
+            return _checked(args, shape, [])
     identifiers = json.loads((Path(args.load) / "identifiers.json").read_text(encoding="utf-8"))
     sources = sorted({source for q in _answerable(questions) for source in sources_of(q)})
     passages = stored_passages(sources, identifiers, args.psql, run)
     if args.check:
-        refused, noted = check(questions, passages)
-        for note in noted:
-            print(f"Noted: {note}")
-        if refused:
-            print("\n".join(refused), file=sys.stderr)
-            return 1
-        print(
-            "Every key element has an expected quote that is a sentence of the current version of what its question "
-            "names."
-        )
-        return 0
+        return _checked(args, *check(questions, passages))
     left = write_proposal(questions, passages, Path(args.out))
     print(f"Proposal: {Path(args.out) / 'expected_quotes.toml'}; {left} key element(s) need attention.")
+    return 0
+
+
+def _checked(args, refused: list[str], noted: list[str]) -> int:
+    """Prints what the check found, `refused` and `noted`, and tells it to the file `settings --out` wrote where the
+    run names one (`args.in_force`), as the result of the check of this question file; 1 when anything is refused."""
+    for note in noted:
+        print(f"Noted: {note}")
+    # A caller that knows nothing of the file of what is in force names none.
+    if file := getattr(args, "in_force", None):
+        result = {
+            "checked_at": f"{datetime.now(UTC):%Y-%m-%dT%H:%M:%SZ}",
+            "questions": str(Path(args.questions).resolve()),
+            "passed": not refused,
+            "refused": refused,
+            "noted": noted,
+        }
+        in_force.checked(Path(file), result)
+    if refused:
+        print("\n".join(refused), file=sys.stderr)
+        return 1
+    print(
+        "Every key element has an expected quote that is a sentence of the current version of what its question names."
+    )
     return 0
 
 
@@ -233,6 +255,11 @@ def add_command(commands, *, evaluation: Path) -> None:
     built.add_argument("--out", help="the folder the proposal is written to (needed unless --check)")
     built.add_argument("--check", action="store_true", help="check the approved expected quotes instead")
     built.add_argument("--psql", default=DEFAULT_PSQL, help="the command the query is given to")
+    built.add_argument(
+        "--in-force",
+        help="with --check, the file `settings --out` wrote for a run: it is told the result of the check, for "
+        "`ask --in-force`",
+    )
     built.set_defaults(command_function=_guarded)
 
 
