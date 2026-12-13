@@ -267,13 +267,30 @@ def test_a_score_within_the_reranking_models_own_variation_matches():
     assert checked(record(reranking_scores=Q11_RECORD), Q11_REBUILT)["mismatches"] == []
 
 
-def test_a_score_differing_by_a_hundredth_of_itself_does_not_match():
-    mismatches = checked(record(reranking_scores=[0.9, 0.7 * 1.01, 0.5]), REBUILT)["mismatches"]
+@pytest.mark.parametrize("recorded", [0.7 * 1.01, 0.7 * 1.002])
+def test_a_score_differing_by_more_than_a_thousandth_of_itself_does_not_match(recorded):
+    mismatches = checked(record(reranking_scores=[0.9, recorded, 0.5]), REBUILT)["mismatches"]
 
     assert len(mismatches) == 1 and "scores" in mismatches[0]
 
 
-def test_sentences_in_another_order_do_not_match_whatever_their_scores():
+def rebuilt_with_last_score(score):
+    return {**REBUILT, "given": [*REBUILT["given"][:2], {**REBUILT["given"][2], "score": score}]}
+
+
+@pytest.mark.parametrize("recorded, rebuilt", [(0.000009, 0.0), (0.0018986597, 0.0018986597 * 1.0009)])
+def test_a_score_near_0_matches_within_a_hundred_thousandth(recorded, rebuilt):
+    assert checked(record(reranking_scores=[0.9, 0.7, recorded]), rebuilt_with_last_score(rebuilt))["mismatches"] == []
+
+
+@pytest.mark.parametrize("recorded, rebuilt", [(0.00002, 0.0), (0.0019, 0.00193)])
+def test_a_score_near_0_beyond_a_hundred_thousandth_and_a_thousandth_of_itself_does_not_match(recorded, rebuilt):
+    mismatches = checked(record(reranking_scores=[0.9, 0.7, recorded]), rebuilt_with_last_score(rebuilt))["mismatches"]
+
+    assert len(mismatches) == 1 and "scores" in mismatches[0]
+
+
+def test_a_quoted_sentence_moved_to_another_place_does_not_match_whatever_the_scores():
     reordered = {**REBUILT, "given": [REBUILT["given"][1], REBUILT["given"][0], REBUILT["given"][2]]}
 
     mismatches = checked(record(reranking_scores=[0.7, 0.9, 0.5]), reordered)["mismatches"]
@@ -281,7 +298,7 @@ def test_sentences_in_another_order_do_not_match_whatever_their_scores():
     assert len(mismatches) == 1 and "quote 2" in mismatches[0]
 
 
-def test_other_sentences_do_not_match_whatever_their_scores():
+def test_a_quoted_sentence_changed_does_not_match_whatever_the_scores():
     other = {**REBUILT, "given": [REBUILT["given"][0], {**REBUILT["given"][1], "text": "Lunch is at noon."},
                                    REBUILT["given"][2]]}
 

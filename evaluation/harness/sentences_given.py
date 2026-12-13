@@ -49,8 +49,9 @@ MARK = "SENTENCES-GIVEN "
 FILE = "sentences_given.json"
 # How far a rebuilt score may stand from the record's and still match: the reranking model on the processor does not
 # give a sentence the same score every time, the texts and their order the same (one sentence 0.03579533 or 0.0358066,
-# a relative 3e-4, at the baseline run again); so a relative 1e-3, and an absolute 1e-5 for scores near 0. No wider:
-# other sentences, another order or another quote are told by the passages and the quotes, not by the scores.
+# a relative 3e-4, at the baseline run again); so a relative 1e-3, and an absolute 1e-5 for scores near 0. No wider.
+# Other sentences or another order are told only through the passages and the shown quotes, not by the scores: the
+# record keeps no sentence texts, so a sentence no quote shows may differ unseen.
 SCORE_TOLERANCE = {"rel_tol": 1e-3, "abs_tol": 1e-5}
 
 _SCRIPT = r'''
