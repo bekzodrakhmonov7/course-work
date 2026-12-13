@@ -41,6 +41,15 @@
 
     uv run python -m evaluation.harness summary <quotes run folder> [...] --out summary.md
         compares the models of several quotes runs in one markdown table, H6 apart (summary.py)
+
+    uv run python -m evaluation.harness settings --relevance-limit 0.31 --checking-limit 0.62
+            [--setting <name>=<value> ...] --out in_force.json
+        sets a run's wiki-wide settings, each by its name, and its two limits as a system administrator, and writes
+        what is then in force; `ask --in-force in_force.json` keeps it in the run folder (in_force.py)
+
+    evaluation/harness/run.sh --name <run> --load <the load's folder> --questions <question file> ...
+        a whole run on Linux by one command: the installation brought to the commit, settings, ask, passages,
+        sentences-given, quotes and summary in turn (run.sh; --dry-run prints the chain)
 """
 
 from __future__ import annotations

@@ -1,0 +1,235 @@
+"""The run as one command on Linux, run.sh, in a dry run: it prints the chain of a run in order and runs none of it.
+Docker and uv are invented commands on the PATH that would note being run."""
+
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+SCRIPT = Path(__file__).resolve().parents[1] / "run.sh"
+BASH = shutil.which("bash")
+HARNESS = "uv run python -m evaluation.harness"
+STACK = "-f compose.production.yaml -f compose.gpu.yaml"
+COMPOSE = f"docker compose --env-file production.env {STACK}"
+# What a run is given, but for its name's options: the load, the question file, its settings and its two limits.
+GIVEN = [
+    "--name", "B1", "--load", "load-folder", "--questions", "evaluation/questions/questions.toml",
+    "--relevance-limit", "0.31", "--checking-limit", "0.62",
+    "--setting", "sentences_given=12", "--setting", "passage_overlap_tokens=0",
+]
+
+pytestmark = pytest.mark.skipif(BASH is None, reason="no bash")
+
+
+# An invented docker and an invented uv: each notes the command it was given, and fails when the command holds the
+# words of FAILING. The uv makes the run folder that the harness's `ask` or `quotes` would make.
+NOTED = 'echo "{tool} $*" >> "{ran}"\ncase "{tool} $*" in *"${{FAILING:-no command fails}}"*) echo "it failed" >&2; exit 1 ;; esac\n'
+RUN_FOLDER = (
+    'command=$5 run= runs=\n'
+    'while [ $# -gt 0 ]; do case $1 in --run) run=$2 ;; --runs) runs=$2 ;; esac; shift; done\n'
+    'case $command in ask | quotes) mkdir "$runs/${run}_abc1234_2026-12-13" ;; esac\n'
+)
+
+
+def run(tmp_path, *options: str, environment: dict[str, str] | None = None) -> subprocess.CompletedProcess:
+    """run.sh with `options`, its run folders under `tmp_path`, with a docker and a uv that note being run."""
+    tools = tmp_path / "tools"
+    tools.mkdir(exist_ok=True)
+    for tool, does in (("docker", ""), ("uv", RUN_FOLDER)):
+        noted = NOTED.format(tool=tool, ran=tmp_path / "ran.txt")
+        (tools / tool).write_text(f"#!/bin/sh\n{noted}{does}", encoding="utf-8")
+        (tools / tool).chmod(0o755)
+    (tmp_path / "runs").mkdir(exist_ok=True)
+    kept = {name: value for name, value in os.environ.items() if not name.startswith("WIKI_EVAL_")}
+    return subprocess.run(
+        [BASH, str(SCRIPT), *options, "--runs", str(tmp_path / "runs")],
+        capture_output=True, text=True, encoding="utf-8",
+        env={**kept, "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}", **(environment or {})},
+    )
+
+
+def chain(tmp_path, *options: str) -> list[str]:
+    """The commands a dry run of a run prints, in order, having run none of them and written nothing."""
+    done = run(tmp_path, *GIVEN, "--compose-files", STACK, "--dry-run", *options)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert not (tmp_path / "ran.txt").exists(), "a dry run ran a command"
+    assert list((tmp_path / "runs").iterdir()) == [], "a dry run wrote into the run folders"
+    return [line.removeprefix("> ") for line in done.stdout.splitlines() if line.startswith("> ")]
+
+
+def link(line: str) -> str:
+    """The link of the chain a printed command is: what is done to the installation, or the harness's command."""
+    if line.startswith(HARNESS + " "):
+        return line.removeprefix(HARNESS + " ").split()[0]
+    assert line.startswith(COMPOSE + " "), line
+    return line.removeprefix(COMPOSE + " ")
+
+
+def test_the_dry_run_prints_the_chain_of_a_run_with_the_cloud_model_in_order_and_runs_none_of_it(tmp_path):
+    lines = chain(tmp_path, "--repetitions", "3", "--cloud-model", "anthropic/claude-sonnet-5-5")
+
+    # The installation brought to the commit, the settings and limits, then each model's asking, passages, sentences
+    # given and rating, and the summary of both at the end.
+    assert [link(line) for line in lines] == [
+        "build", "run --rm migrate", "up --detach --wait",
+        "settings",
+        "ask", "passages", "sentences-given", "quotes",
+        "ask", "passages", "sentences-given", "quotes",
+        "summary",
+    ]
+    settings, local, cloud = lines[3], lines[4], lines[8]
+    assert "--relevance-limit 0.31 --checking-limit 0.62" in settings
+    assert "--setting sentences_given=12 --setting passage_overlap_tokens=0" in settings
+    in_force = settings.split("--out ")[1].split()[0]
+    load = "--load load-folder --questions evaluation/questions/questions.toml"
+    assert f"--run B1local {load} --model default --repetitions 3 " in local and f"--in-force {in_force}" in local
+    assert f"--run B1cloud {load} --model anthropic/claude-sonnet-5-5 --repetitions 1 " in cloud
+    assert f"--in-force {in_force}" in cloud
+    assert lines[5:8] == [
+        f"{HARNESS} passages --folder <B1local>",
+        f"{HARNESS} sentences-given --folder <B1local>",
+        f"{HARNESS} quotes --run B1local-quotes --asked <B1local> --runs {tmp_path / 'runs'}",
+    ]
+    assert lines[9].endswith("passages --folder <B1cloud>") and "--asked <B1cloud>" in lines[11]
+    assert lines[12].startswith(f"{HARNESS} summary <B1local-quotes> <B1cloud-quotes> --out {tmp_path / 'runs'}")
+
+
+def test_without_the_cloud_model_the_run_asks_the_local_model_alone_and_needs_no_anthropic_key(tmp_path):
+    lines = chain(tmp_path, "--repetitions", "3")
+
+    assert [link(line) for line in lines] == [
+        "build", "run --rm migrate", "up --detach --wait",
+        "settings",
+        "ask", "passages", "sentences-given", "quotes",
+        "summary",
+    ]
+    assert "--model default --repetitions 3 " in lines[4]
+    assert lines[8].startswith(f"{HARNESS} summary <B1local-quotes> --out ")
+    assert not any("anthropic" in line.lower() for line in lines)
+    assert "ANTHROPIC" not in SCRIPT.read_text(encoding="utf-8")
+
+
+def test_a_run_starts_no_rebuild_of_the_search_index_no_check_of_expected_quotes_and_none_of_the_wikis_tests(tmp_path):
+    lines = chain(tmp_path, "--cloud-model", "anthropic/claude-sonnet-5-5")
+
+    # Every command of the chain is one of these: nothing of the harness but them, nothing else of Docker.
+    assert {link(line) for line in lines} == {
+        "build", "run --rm migrate", "up --detach --wait",
+        "settings", "ask", "passages", "sentences-given", "quotes", "summary",
+    }
+
+
+def test_a_run_of_a_few_questions_asks_only_those_of_every_model(tmp_path):
+    lines = chain(tmp_path, "--ids", "Q01,Q13,U01", "--cloud-model", "anthropic/claude-sonnet-5-5")
+
+    asks = [line for line in lines if link(line) == "ask"]
+    assert len(asks) == 2 and all("--ids Q01,Q13,U01" in ask and "--repetitions 1 " in ask for ask in asks)
+
+
+@pytest.mark.parametrize("missing", ["--name", "--load", "--questions", "--relevance-limit", "--checking-limit"])
+def test_a_run_that_does_not_name_all_it_needs_is_refused_before_anything_is_run(tmp_path, missing):
+    at = GIVEN.index(missing)
+
+    done = run(tmp_path, *GIVEN[:at], *GIVEN[at + 2:], "--compose-files", STACK, "--dry-run")
+
+    assert done.returncode == 2
+    assert missing in done.stderr and "> " not in done.stdout
+
+
+def test_a_run_is_refused_without_the_files_of_the_installations_stack_or_the_administrators_password(tmp_path):
+    no_stack = run(tmp_path, *GIVEN, "--dry-run")
+    no_password = run(tmp_path, *GIVEN, "--compose-files", STACK)
+
+    assert (no_stack.returncode, no_password.returncode) == (2, 2)
+    assert "--compose-files" in no_stack.stderr and "WIKI_EVAL_ADMIN_PASSWORD" in no_password.stderr
+    assert not (tmp_path / "ran.txt").exists()
+
+
+def test_the_files_of_the_installations_stack_can_come_from_the_environment(tmp_path):
+    done = run(tmp_path, *GIVEN, "--dry-run", environment={"WIKI_EVAL_COMPOSE_FILES": STACK})
+
+    assert done.returncode == 0
+    assert f"> {COMPOSE} build" in done.stdout.splitlines()
+
+
+# The run itself, with an invented docker and an invented harness --------------------------------------------------
+
+
+def ran(tmp_path, *options: str, failing: str | None = None) -> tuple[int, list[str]]:
+    """A run that is no dry run: its exit code and the commands it ran, in order."""
+    environment = {"WIKI_EVAL_ADMIN_PASSWORD": "a password", **({"FAILING": failing} if failing else {})}
+    done = run(tmp_path, *GIVEN, "--compose-files", STACK, *options, environment=environment)
+    noted = tmp_path / "ran.txt"
+    return done.returncode, noted.read_text(encoding="utf-8").splitlines() if noted.exists() else []
+
+
+def test_a_run_runs_its_chain_each_step_on_the_run_folder_the_step_before_it_made_and_logs_how_each_ended(tmp_path):
+    code, commands = ran(tmp_path, "--cloud-model", "anthropic/claude-sonnet-5-5")
+
+    runs = tmp_path / "runs"
+    assert code == 0
+    assert [link(command) for command in commands] == [
+        "build", "run --rm migrate", "up --detach --wait",
+        "settings",
+        "ask", "passages", "sentences-given", "quotes",
+        "ask", "passages", "sentences-given", "quotes",
+        "summary",
+    ]
+    # Every ask is told what is in force by the file the settings were written to.
+    in_force = commands[3].split("--out ")[1]
+    assert commands[4].endswith(f"--in-force {in_force}") and commands[8].endswith(f"--in-force {in_force}")
+    assert commands[5] == f"{HARNESS} passages --folder {runs}/B1local_abc1234_2026-12-13"
+    assert commands[6] == f"{HARNESS} sentences-given --folder {runs}/B1local_abc1234_2026-12-13"
+    assert commands[7].endswith(f"--asked {runs}/B1local_abc1234_2026-12-13 --runs {runs}")
+    assert commands[11].endswith(f"--asked {runs}/B1cloud_abc1234_2026-12-13 --runs {runs}")
+    assert commands[12].startswith(
+        f"{HARNESS} summary {runs}/B1local-quotes_abc1234_2026-12-13 {runs}/B1cloud-quotes_abc1234_2026-12-13 --out "
+    )
+    (log,) = runs.glob("run_B1_*.log")
+    assert log.read_text(encoding="utf-8").splitlines()[-13:] == [
+        f"OK        {step}  (0 min)"
+        for step in (
+            "installation: images built", "installation: database migrated", "installation: up and waited for",
+            "settings and limits",
+            "ask B1local (default, x1)", "passages B1local", "sentences-given B1local", "quotes B1local-quotes",
+            "ask B1cloud (anthropic/claude-sonnet-5-5, x1)", "passages B1cloud", "sentences-given B1cloud",
+            "quotes B1cloud-quotes",
+            "summary",
+        )
+    ]
+
+
+def test_a_run_folder_of_the_same_name_made_before_the_run_is_not_taken_for_its_own(tmp_path):
+    older = tmp_path / "runs" / "B1local_fffffff_2026-12-12"
+    older.mkdir(parents=True)
+
+    _, commands = ran(tmp_path)
+
+    assert commands[5] == f"{HARNESS} passages --folder {tmp_path / 'runs'}/B1local_abc1234_2026-12-13"
+
+
+@pytest.mark.parametrize(
+    ("failing", "ran_before_it"), [("build", 0), ("run --rm migrate", 1), ("up --detach --wait", 2), ("settings", 3)]
+)
+def test_an_installation_not_brought_to_the_commit_or_a_refused_setting_stops_the_run_before_any_question_is_asked(
+    tmp_path, failing, ran_before_it
+):
+    code, commands = ran(tmp_path, "--cloud-model", "anthropic/claude-sonnet-5-5", failing=failing)
+
+    assert code == 1
+    # The step that failed is the last one run.
+    assert len(commands) == ran_before_it + 1 and failing in commands[-1]
+    (log,) = (tmp_path / "runs").glob("run_B1_*.log")
+    assert "FAILED(1)" in log.read_text(encoding="utf-8").splitlines()[-1]
+
+
+def test_a_model_whose_asking_failed_is_not_rated_and_the_other_model_is_still_asked_and_summarised(tmp_path):
+    code, commands = ran(tmp_path, "--cloud-model", "anthropic/claude-sonnet-5-5", failing="--run B1local ")
+
+    assert code == 1
+    assert [link(command) for command in commands[3:]] == [
+        "settings", "ask", "ask", "passages", "sentences-given", "quotes", "summary",
+    ]
+    assert commands[-1].startswith(f"{HARNESS} summary {tmp_path / 'runs'}/B1cloud-quotes_abc1234_2026-12-13 --out ")
