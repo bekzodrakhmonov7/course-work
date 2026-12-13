@@ -46,7 +46,9 @@ class Numbers:
     """The numbers that shape what the answering model is given, each a wiki-wide setting: of the assistant, how many
     sentences are chosen (its setting "sentences given") and how many neighbours to each side are given with each; of
     indexing, the passage overlap in tokens, since while it is not 0 a passage after the first of its page's text or
-    attachment may begin with the cut tail of the one before. Left out, each is the wiki's default."""
+    attachment may begin with the cut tail of the one before. The overlap is the one in force when the question is
+    asked, which is the one the passages were cut with only once the search index was rebuilt after its last change.
+    Left out, each is the wiki's default."""
 
     sentences_given: int = SENTENCES_GIVEN
     neighbours_each_side: int = NEIGHBOURS_EACH_SIDE
@@ -78,7 +80,7 @@ class Sentence:
     text: str
     passage: Passage
     score: float
-    given_as: GivenAs = CHOSEN
+    given_as: GivenAs
 
     @property
     def page_or_attachment(self) -> tuple[UUID, UUID | None]:
@@ -93,12 +95,12 @@ def _page_or_attachment(passage: Passage) -> tuple[UUID, UUID | None]:
 @dataclass(frozen=True)
 class _Scored:
     """Every sentence of the passages found, each once, as the reranking model scored it: what any cut of the sentences
-    given is made from again. A sentence found twice, as in the overlap of two passages, stands with the passage it was
-    first found in, at its first place there."""
+    given is made from again. A sentence found twice, as in the overlap of two passages, stands as a chosen sentence
+    with the passage it was first found in, at its first place there."""
 
     # The sentences of each passage found, by the passage's id, in the order they stand in it.
     cut: Mapping[UUID, Sequence[str]]
-    # Of each sentence, the passage it stands with and its place among that passage's sentences, from 0.
+    # Of each sentence, the passage it stands with when chosen and its place among that passage's sentences, from 0.
     place: Mapping[str, tuple[Passage, int]]
     scores: Mapping[str, float]
     # Every sentence, best first; of two scored alike, the one found first.
@@ -113,28 +115,34 @@ class _Scored:
 
         A neighbour is one of the sentences next to a chosen one in the passage it stands with, as many to each side
         as the numbers say; while passages overlap, never the first sentence of a passage that is not the first of its
-        page's text or attachment, which may be a cut tail. The order of reading: the page or attachment of the best
-        sentence first, then that of the best sentence of another, and so on; within one, its passages as they follow
-        one another, and within a passage its sentences."""
+        page's text or attachment, which may be a cut tail. A neighbour is given in the passage of its chosen
+        sentence, also when its text was first found in another passage, as in the overlap of two or on another page;
+        needed by several chosen sentences, in the passage of the best of them. The order of reading: the page or
+        attachment of the best sentence first, then that of the best sentence of another, and so on; within one, its
+        passages as they follow one another, and within a passage its sentences."""
         beside = self.numbers.neighbours_each_side
         given_as: dict[str, GivenAs] = dict.fromkeys(self.best_first[:chosen], CHOSEN)
+        # Where each sentence given stands: its passage and its place among that passage's sentences, from 0.
+        stands = {text: self.place[text] for text in given_as}
         for text in self.best_first[:chosen]:
             passage, at = self.place[text]
             first = 1 if self.numbers.passage_overlap and passage.position else 0
-            for near in self.cut[passage.id][max(at - beside, first) : at + beside + 1]:
-                given_as.setdefault(near, NEIGHBOUR)
+            start = max(at - beside, first)
+            for near_at, near in enumerate(self.cut[passage.id][start : at + beside + 1], start):
+                if near not in given_as:
+                    given_as[near], stands[near] = NEIGHBOUR, (passage, near_at)
         # A page or attachment stands where its best sentence given does among all the sentences scored.
         rank: dict[tuple[UUID, UUID | None], int] = {}
         for place, text in enumerate(self.best_first):
             if text in given_as:
-                rank.setdefault(_page_or_attachment(self.place[text][0]), place)
+                rank.setdefault(_page_or_attachment(stands[text][0]), place)
 
         def in_the_order_of_reading(text: str) -> tuple[int, int, int, int]:
-            passage, at = self.place[text]
+            passage, at = stands[text]
             return rank[_page_or_attachment(passage)], passage.position, self.found_at[passage.id], at
 
         return [
-            Sentence(number, text, self.place[text][0], self.scores[text], given_as[text])
+            Sentence(number, text, stands[text][0], self.scores[text], given_as[text])
             for number, text in enumerate(sorted(given_as, key=in_the_order_of_reading), 1)
         ]
 
@@ -199,8 +207,8 @@ class Searched:
         """What the answering model is given, before any cut of the prompt's limit: of the sentences of the passages
         found, those `reranking`, the reranking model, scores best against the question as searched, as many as the
         numbers say, each with its neighbours (`_Scored.given`). A sentence found twice, as in the overlap of two
-        passages, counts once, with the passage it was first found in. Raises what reaching the reranking model raises
-        (`tei.ModelUnreachable`)."""
+        passages, counts once: chosen, with the passage it was first found in; as a neighbour, with the passage of its
+        chosen sentence. Raises what reaching the reranking model raises (`tei.ModelUnreachable`)."""
         cut: dict[UUID, list[str]] = {}
         place: dict[str, tuple[Passage, int]] = {}
         for passage in self.found:

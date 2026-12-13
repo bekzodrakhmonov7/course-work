@@ -32,9 +32,10 @@ FILLER = " ".join(["filler"] * 200)
 SENTENCE_IN_THE_PROMPT = re.compile(r'<sentence id="(\d+)">\n(.*?)\n</sentence>', flags=re.DOTALL)
 
 
-def passage(position: int, text: str) -> Passage:
+def passage(position: int, text: str, page: int = 4) -> Passage:
+    """The passage at `position` of the text of the page numbered `page`."""
     return Passage(
-        id=uuid.UUID(int=10 + position), page_id=uuid.UUID(int=4), hub_id=HUB, attachment_id=None,
+        id=uuid.UUID(int=10 * (page - 3) + position), page_id=uuid.UUID(int=page), hub_id=HUB, attachment_id=None,
         page_version_id=uuid.UUID(int=5), attachment_version_id=None, source_type="page", position=position,
         text=text, distance=0.3, meaning_place=position + 1, word_place=None,
     )  # fmt: skip
@@ -122,6 +123,38 @@ async def test_the_first_sentence_of_a_later_passage_is_a_neighbour_only_with_pa
         ["Sign it.", "Send it to HR."],
         ["the form by Friday.", "Sign it.", "Send it to HR."],
     ]
+
+
+async def test_a_neighbour_that_also_stands_in_a_passage_found_earlier_is_given_in_the_passage_of_its_chosen_sentence():
+    parking = passage(0, "Parking is free. Contact HR for questions. Bikes go in the shed.", page=6)
+    form = passage(0, "Open the form. Sign it. Contact HR for questions.")
+    first, later = passage(0, "Open the form. Fill it in. Sign it."), passage(1, "Sign it. Send it to HR. Wait a day.")
+    asked = dict(question="How do I sign?", earlier_questions=[], hub=HUB)
+    numbers = Numbers(sentences_given=1, neighbours_each_side=1)
+
+    # Two pages share a sentence, and the one that holds no chosen sentence is found first.
+    shared = await given_for(
+        IndexFinding(parking, form), FakeRerankingModel({"Sign it.": 0.9}, otherwise=0.1), **asked, numbers=numbers
+    )
+    # Passages overlap, and the later one, which begins with the last sentence of the first, is found first.
+    overlapping = await given_for(
+        IndexFinding(later, first), FakeRerankingModel({"Fill it in.": 0.9}, otherwise=0.1), **asked, numbers=numbers
+    )
+
+    # The shared sentence follows the procedure it is a step of, in that page's group, with that page as its source.
+    assert [(s.number, s.text, s.given_as, s.passage) for s in shared.sentences] == [
+        (1, "Open the form.", "neighbour", form),
+        (2, "Sign it.", "chosen", form),
+        (3, "Contact HR for questions.", "neighbour", form),
+    ]
+    assert shared.passages_kept == [form]
+    # The neighbour stands whole at the end of the chosen sentence's passage, not as the first of the later one.
+    assert [(s.number, s.text, s.given_as, s.passage) for s in overlapping.sentences] == [
+        (1, "Open the form.", "neighbour", first),
+        (2, "Fill it in.", "chosen", first),
+        (3, "Sign it.", "neighbour", first),
+    ]
+    assert overlapping.passages_kept == [first]
 
 
 async def test_the_question_as_searched_is_the_question_as_asked_for_a_first_and_for_a_later_question():
