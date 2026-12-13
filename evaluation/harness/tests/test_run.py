@@ -10,7 +10,8 @@ import pytest
 
 SCRIPT = Path(__file__).resolve().parents[1] / "run.sh"
 BASH = shutil.which("bash")
-HARNESS = "uv run python -m evaluation.harness"
+# With the group of the entry point's own imports (openpyxl), which a plain `uv sync` removes.
+HARNESS = "uv run --group evaluation python -m evaluation.harness"
 STACK = "-f compose.production.yaml -f compose.gpu.yaml"
 COMPOSE = f"docker compose --env-file production.env {STACK}"
 # What a run is given, but for its name's options: the load, the question file, its settings and its two limits.
@@ -30,7 +31,7 @@ NOTED = (
     'case "{tool} $*" in *"${{FAILING:-no command fails}}"*) echo "it failed" >&2; exit 1 ;; esac\n'
 )
 RUN_FOLDER = (
-    'command=$5 run= runs=\n'
+    'command=$7 run= runs=\n'
     'while [ $# -gt 0 ]; do case $1 in --run) run=$2 ;; --runs) runs=$2 ;; esac; shift; done\n'
     'case $command in ask | quotes) mkdir "$runs/${run}_abc1234_2026-12-13" ;; esac\n'
 )

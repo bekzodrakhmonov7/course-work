@@ -93,7 +93,9 @@ password of the first system administrator, who sets the run's settings and limi
 
 read -r -a STACK_FILES <<< "$STACK"
 COMPOSE=(docker compose --env-file production.env "${STACK_FILES[@]}")
-HARNESS=(uv run python -m evaluation.harness)
+# With the group of the entry point's own imports, which a plain `uv sync` removes: else the run would stop at its
+# settings, the installation already rebuilt.
+HARNESS=(uv run --group evaluation python -m evaluation.harness)
 ONLY=()
 [ -z "$IDS" ] || ONLY=(--ids "$IDS")
 STAMP=$(date +%Y-%m-%d_%H%M)
