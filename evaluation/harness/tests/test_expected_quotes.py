@@ -218,6 +218,19 @@ def test_expected_quotes_are_proposed_from_every_page_and_attachment_a_question_
     assert (tmp_path / "questions.toml").read_text(encoding="utf-8") == SEVERAL
 
 
+def test_the_check_refuses_every_key_element_of_an_answerable_question_without_expected_quotes(tmp_path, capsys):
+    assert command(tmp_path, check=True, questions=SEVERAL, psql=FakePsql(STORED_SEVERAL)) == 1
+
+    printed = capsys.readouterr()
+    assert printed.err.splitlines() == [
+        "C01: key element 1 ('by the break-glass procedure') has no expected quote",
+        "C01: key element 2 ('two engineers approve') has no expected quote",
+        "C01: key element 3 ('for 4 hours') has no expected quote",
+        "C01: key element 4 ('the request is logged') has no expected quote",
+    ]
+    assert printed.out == ""
+
+
 APPROVED_SEVERAL = SEVERAL.replace(
     'evidence = ["break-glass", "Two engineers approve", "after 4 hours", "is logged"]',
     """evidence = ["break-glass", "Two engineers approve", "after 4 hours", "is logged"]

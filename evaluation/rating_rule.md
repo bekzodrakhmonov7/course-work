@@ -19,10 +19,10 @@ element's expected quotes covers it.
 - They are proposed by `expected-quotes` from the passages the wiki stored, never guessed: an element whose evidence is
   found in no sentence, only across two sentences, or in several list items is marked `needs_attention` and settled by
   the author by hand.
-- The author approves them and commits them before any run. `expected-quotes --check` refuses a key element none of
-  whose expected quotes is a sentence of the current version of a page or attachment the question names, and notes an
-  expected quote that is none beside one that is; the quotes suite refuses a question file with an unresolved
-  `needs_attention`.
+- The author approves them and commits them before any run. `expected-quotes --check` refuses a key element that has
+  no expected quote, or none of whose expected quotes is a sentence of the current version of a page or attachment the
+  question names, and notes an expected quote that is none beside one that is; the quotes suite refuses a question
+  file with an unresolved `needs_attention`.
 - An error found later in an expected quote is corrected in a new commit and the stored runs are rated again (the suite
   reads only the run folder and the question file); the question is listed in 4.3.
 

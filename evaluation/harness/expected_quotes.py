@@ -59,11 +59,10 @@ def _crosses(passages: list[str], evidence: str) -> bool:
 def propose(passages: list[str], evidence: list[str], elements: int) -> dict:
     """The expected quotes of the `elements` key elements of a question, `passages` being those of the current version
     of every page and attachment it names (their texts in order), each element shown by the `evidence` string of its
-    place: every sentence holding it, its
-    spaces normalised and its case kept. An element the evidence cannot settle has no expected quote and is marked
-    `needs_attention` with the reason: `evidence_not_found`, `crosses_sentences` (only in two adjacent sentences), or
-    `in_several_items` (the evidence is not one string per key element, so which string shows which element is the
-    author's to say; the sentences holding each string are given)."""
+    place: every sentence holding it, its spaces normalised and its case kept. An element the evidence cannot settle
+    has no expected quote and is marked `needs_attention` with the reason: `evidence_not_found`, `crosses_sentences`
+    (only in two adjacent sentences), or `in_several_items` (the evidence is not one string per key element, so which
+    string shows which element is the author's to say; the sentences holding each string are given)."""
     cut = current_sentences(passages)
     if len(evidence) != elements:
         held = list(dict.fromkeys(s for e in evidence for s in _holding(cut, e)))
@@ -176,12 +175,13 @@ def write_proposal(questions: list[dict], passages: dict[str, list[str]], out: P
 def check(questions: list[dict], passages: dict[str, list[str]]) -> tuple[list[str], list[str]]:
     """The key elements refused and the expected quotes noted. A key element passes when at least one of its expected
     quotes is a sentence of the current version of one of its question's pages or attachments (spaces normalised); an
-    expected quote that is none is noted beside one that is, and the element is refused when none of its is."""
+    expected quote that is none is noted beside one that is, and the element is refused when none of its is: every
+    key element of an answerable question without `expected_quotes` is refused, as one whose list is empty."""
     refused, noted = [], []
     for q in _answerable(questions):
         current = {normal(s) for s in current_sentences(_passages_of(q, passages))}
         where = f"the current version of {' or '.join(sources_of(q))}"
-        for n, entry in enumerate(q.get("expected_quotes", [])):
+        for n, entry in enumerate(q.get("expected_quotes", [[] for _ in q.get("key_elements", [])])):
             element = f"key element {n + 1} ({q['key_elements'][n]!r})"
             strangers = [quote for quote in entry if normal(quote) not in current]
             if not entry:
@@ -215,7 +215,10 @@ def run_command(args, run: Callable[[str, str], str] = run_psql) -> int:
         if refused:
             print("\n".join(refused), file=sys.stderr)
             return 1
-        print("Every key element has an expected quote that is a sentence of the current version of what its question names.")
+        print(
+            "Every key element has an expected quote that is a sentence of the current version of what its question "
+            "names."
+        )
         return 0
     left = write_proposal(questions, passages, Path(args.out))
     print(f"Proposal: {Path(args.out) / 'expected_quotes.toml'}; {left} key element(s) need attention.")
