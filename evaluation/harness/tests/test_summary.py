@@ -33,7 +33,8 @@ def row(id, repetition=1, *, hub="H1", covered=True, rating="correct", outcome="
         "sentences_given": sentences_given,
     }
     if covered:
-        line["elements"] = [element(i, *(stage if isinstance(stage, tuple) else (stage,))) for i, stage in enumerate(lost)]
+        stages = [stage if isinstance(stage, tuple) else (stage,) for stage in lost]
+        line["elements"] = [element(number, *stage) for number, stage in enumerate(stages)]
         line["noise"] = noise
     if forbidden is not None:
         line["forbidden_values_shown"] = [{"value": value, "sentence": f"It is {value}."} for value in forbidden]

@@ -1,21 +1,38 @@
-"""The summary across models (spec "Summary command", "Repetition agreement"): the decision files of several quotes
-runs in one markdown table, a column per model, the Lithuanian hub H6 in a section of its own.
+"""The summary across models and question sets (spec "Summary command", "Repetition agreement"; the spec of the complex
+questions, "Stage 1: the evaluation": Summary, Figures a candidate is decided by): the decision files of several
+quotes runs in markdown tables, a part to each question set and in it a column per model.
 
     uv run python -m evaluation.harness summary <quotes run folder> [<quotes run folder> ...] --out summary.md
 
 A model is named by the answering model its ask run recorded (the ask run's run.toml, `answering_models`); the quotes
-run's own `model` only when that ask run cannot be read. Runs of one model make one column, their repetitions taken in
-turn in the order given: a run of three after a run of one holds repetitions 2 to 4.
+run's own `model` only when that ask run cannot be read. A question set is the question file a quotes run names, said
+by the file's name. Runs of one model on one question set make one column, their repetitions taken in turn in the
+order given: a run of three after a run of one holds repetitions 2 to 4.
 
-Per model: the ratings of the answerable questions (first repetition); their key elements in the passages found, among
-the sentences given and shown (first repetition), each stage as the quotes suite's `lost_in` tells it
-(quotes_suite.LOST_IN): an element whose `lost_in` leaves the stage open (a pair, read from the record alone, or null)
-is counted apart as unknown, never as missing, and the elements lost at an unknown stage (`lost_in` null) are counted
-on their own; the questions not covered that ended "not found", by path; the mean noise; the removed sentences by
-reason (first repetition); agreement between repetitions (the share of questions whose every repetition has the same
-outcome, the same set of shown quotes, the same rating; "—" with one repetition); median and 90th-percentile
-first-words and total time over every answer; whether correct reaches 80% of the answerable questions (the target of
-Table 12).
+Every figure is taken over every repetition: a share counts the answers of all of them. A question that failed because
+the reranking model did not answer and a question left out count in no figure, time or agreement; each question set
+says how many of each there were (`In no share`, a question counted once for every repetition), and a run marked to
+repeat says so at the top.
+
+The figures of one table: the ratings of the answerable questions; their key elements in the passages found, among
+the sentences given and shown, each stage as the quotes suite's `lost_in` tells it (quotes_suite.LOST_IN): an element
+whose `lost_in` leaves the stage open (a pair, read from the record alone, or null) is counted apart as unknown, never
+as missing; the second figure, the key elements covered by a verified sentence; the key elements lost at each of the
+three stages, between two of them, and at an unknown stage (`lost_in` null); the fourth stage, the key elements shown
+while every sentence naming them was removed, by reason (an element whose sentences were removed for two reasons
+counts with each); the questions not covered that ended "not found", by path; the mean noise; the removed sentences by
+reason; agreement between repetitions (the share of the questions answered in every repetition whose every repetition
+has the same outcome, the same set of shown quotes, the same rating; "—" with one repetition); median and
+90th-percentile first-words and total time; whether correct reaches 80% of the answerable questions (the target of
+Table 12, and of every category).
+
+The tables of a question set: the set whole, all hubs but the Lithuanian hub H6, and H6, none with a guarding
+question; each category its decisions carry, with its target; the guarding questions as a group, without a target and
+by guarding kind, those covered in part and those asking for a calculation its answerable questions and the follow-up
+questions not answered its questions not covered; and, for each model, the four figures a candidate is decided by
+(DECIDED_BY), of the set, of each category and of the guarding questions, over every repetition and of each
+repetition, with the spread, the largest value of a repetition less the smallest. The comparison of two runs by these
+figures is comparison.py.
 """
 
 from __future__ import annotations
@@ -138,6 +155,16 @@ def _seconds(values: list[float], quantile: float) -> str:
     return f"{position / 1000:.1f}"
 
 
+def times(rows: list[dict]) -> dict[str, str]:
+    """The median and the 90th percentile of the time to the first words and in all, over the answers of `rows`."""
+    return {
+        "First words, median (s)": _seconds([r.get("first_words_ms") for r in rows], 0.5),
+        "First words, 90th percentile (s)": _seconds([r.get("first_words_ms") for r in rows], 0.9),
+        "Total, median (s)": _seconds([r.get("total_ms") for r in rows], 0.5),
+        "Total, 90th percentile (s)": _seconds([r.get("total_ms") for r in rows], 0.9),
+    }
+
+
 def _agreement(rows: list[dict], repetitions: int) -> dict[str, str]:
     if repetitions < 2:
         return {"Same outcome": "—", "Same shown quotes": "—", "Same rating": "—"}
@@ -199,10 +226,7 @@ def _figures(rows: list[dict], repetitions: int) -> dict[str, str]:
         },
         "Repetitions": str(repetitions),
         **_agreement(rows, repetitions),
-        "First words, median (s)": _seconds([r.get("first_words_ms") for r in rows], 0.5),
-        "First words, 90th percentile (s)": _seconds([r.get("first_words_ms") for r in rows], 0.9),
-        "Total, median (s)": _seconds([r.get("total_ms") for r in rows], 0.5),
-        "Total, 90th percentile (s)": _seconds([r.get("total_ms") for r in rows], 0.9),
+        **times(rows),
         TARGET_FIGURE: (("met" if correct >= TARGET * len(answerable) else "not met") if answerable else "—"),
     }
     return figures
@@ -353,13 +377,14 @@ def _question_set(name: str, runs: list[Runs]) -> str:
     """The part of the summary of one question set, a column per model."""
     rows = [r for run in runs for r in run.rows]
     categories = [c for c in CATEGORIES if any(r.get("category") == c for r in rows)]
+    guarding = any(map(is_guarding, rows))
     return (
         f"## Question set {name}\n\n"
         f"### Every hub\n\n{_table(runs, lambda r: not is_guarding(r))}\n"
         f"### All hubs but {H6}\n\n{_table(runs, lambda r: not is_guarding(r) and r['hub'] != H6)}\n"
         f"### {H6} (Lithuanian)\n\n{_table(runs, lambda r: not is_guarding(r) and r['hub'] == H6)}\n"
         + "".join(f"### Category {c}\n\n{_table(runs, lambda r, c=c: r.get('category') == c)}\n" for c in categories)
-        + (f"### Guarding questions\n\n{_table(runs, is_guarding, _guarding_figures)}\n" if any(map(is_guarding, rows)) else "")
+        + (f"### Guarding questions\n\n{_table(runs, is_guarding, _guarding_figures)}\n" if guarding else "")
         + f"### In no share\n\n{_columns({run.model: _in_no_share(run) for run in runs})}\n"
         + "".join(
             f"### The figures a candidate is decided by: {run.model}\n\n{_decided_by_table(run)}\n" for run in runs
@@ -404,7 +429,9 @@ def summary(folders: list[Path]) -> str:
 
 def add_command(commands) -> None:
     """The `summary` command."""
-    made = commands.add_parser("summary", help="compare the models of several quotes runs in one markdown table")
+    made = commands.add_parser(
+        "summary", help="the figures of several quotes runs, per question set and model, in markdown tables"
+    )
     made.add_argument("folders", nargs="+", help="the run folders of the quotes suite")
     made.add_argument("--out", required=True, help="the markdown file written")
     made.set_defaults(command_function=_write)
@@ -413,7 +440,7 @@ def add_command(commands) -> None:
 def _write(args) -> int:
     try:
         made = summary([Path(f) for f in args.folders])
-    except (SummaryRefused, OSError, tomllib.TOMLDecodeError) as refused:
+    except (SummaryRefused, OSError, tomllib.TOMLDecodeError, json.JSONDecodeError) as refused:
         print(f"Stopped: {refused}", file=sys.stderr)
         return 1
     Path(args.out).write_text(made, encoding="utf-8")

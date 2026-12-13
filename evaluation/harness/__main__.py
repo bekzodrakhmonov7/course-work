@@ -47,7 +47,14 @@
         rates every answer by its shown quotes against the expected quotes (quotes_suite.py)
 
     uv run python -m evaluation.harness summary <quotes run folder> [...] --out summary.md
-        compares the models of several quotes runs in one markdown table, H6 apart (summary.py)
+        the figures of several quotes runs in markdown tables, over every repetition: per question set and model,
+        H6 apart, per category with its 80% target, the guarding questions as a group, and the four figures a
+        candidate is decided by with their spread between repetitions (summary.py)
+
+    uv run python -m evaluation.harness compare --candidate <quotes run folder> [...] --accepted <...> [...]
+            --baseline <...> [...] --categories follow_up [...] [--out comparison.md]
+        compares a candidate's run with the accepted state's, each on both question sets, and prints each condition
+        of "kept" as met or not, a difference no larger than the baseline's spread being no change (comparison.py)
 
     uv run python -m evaluation.harness settings --relevance-limit 0.31 --checking-limit 0.62
             [--setting <name>=<value> ...] --out in_force.json
@@ -70,7 +77,7 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
-from evaluation.harness import asking, expected_quotes, in_force, sentences_given, summary
+from evaluation.harness import asking, comparison, expected_quotes, in_force, sentences_given, summary
 from evaluation.harness.cli import add_connection, admin_password, wiki_of
 from evaluation.harness.fixture import check_layer, load_fixture, load_injection_layer
 from evaluation.harness.loader import Loader, LoadRefused
@@ -122,6 +129,7 @@ def main(argv: list[str] | None = None) -> int:
     expected_quotes.add_command(commands, evaluation=EVALUATION)
     sentences_given.add_command(commands)
     summary.add_command(commands)
+    comparison.add_command(commands)
     add_commands(commands, root=ROOT, evaluation=EVALUATION, commit=commit, run_folder=run_folder)
     add_measuring(commands, evaluation=EVALUATION, commit=commit, run_folder=run_folder)
     add_security_suites(commands, root=ROOT, evaluation=EVALUATION, commit=commit, run_folder=run_folder)
