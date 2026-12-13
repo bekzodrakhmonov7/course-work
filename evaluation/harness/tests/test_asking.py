@@ -9,9 +9,11 @@ from pathlib import Path
 import httpx
 import pytest
 
+from evaluation.harness.__main__ import main
 from evaluation.harness.api import Wiki
 from evaluation.harness.asking import (
     REMOVED_NOTE,
+    RERANKING_MODEL_UNAVAILABLE,
     Asking,
     AskingRefused,
     Question,
@@ -115,6 +117,18 @@ class TimesOut(httpx.SyncByteStream):
         raise httpx.ReadTimeout("no more of the answer in time", request=self.request)
 
 
+class Arriving(httpx.SyncByteStream):
+    """An answer as it arrives: the installation knows it has ended only once it was read whole."""
+
+    def __init__(self, body: str, installation):
+        self.body, self.installation = body.encode(), installation
+        installation.arriving += 1
+
+    def __iter__(self):
+        yield self.body
+        self.installation.arriving -= 1
+
+
 class Installation:
     """Just enough of a wiki for one hub: chat sessions, answers streamed as the API streams them, and the question
     records each asker exports with their own data."""
@@ -123,6 +137,10 @@ class Installation:
         self.clock = clock
         self.records = []
         self.asked_at = []
+        # (chat session, question) of each question as it was asked, and those asked while an answer still arrived.
+        self.asked = []
+        self.arriving = 0
+        self.asked_before_the_answer_before_ended = []
         self.acknowledged = set()
         # Question text -> what the next askings of it are answered with, before the answer: (status, body, headers),
         # "timeout" or "broken" (a stream that ends before its end).
@@ -183,12 +201,20 @@ class Installation:
             question = json.loads(request.content)["content"]
             session_id = path.split("/")[3]
             self.asked_at.append(self.clock.now)
+            self.asked.append((session_id, question))
+            if self.arriving:
+                self.asked_before_the_answer_before_ended.append(question)
             self.emptied_when_asked.append(len(self.statements()))
             number = len(self.asked_at)
             if self.answer_with.get(question):
                 first = self.answer_with[question].pop(0)
                 if first is KeyboardInterrupt:
                     raise KeyboardInterrupt
+                if isinstance(first, str) and first in ENDED_FAILED:
+                    # The wiki ended the answer itself: its record ends failed, and the asker gets the note.
+                    self.keep(who, session_id, record(f"record-{number}", question, "", end="failed"))
+                    failed = {"type": "error", "content": ENDED_FAILED[first]}
+                    return httpx.Response(200, text=f"data: {json.dumps(failed)}\n\n")
                 event = f"data: {json.dumps({'type': 'token', 'content': 'Half an'})}\n\n"
                 if first in ("timeout", "broken"):
                     # The question was taken: its record ends stopped.
@@ -224,7 +250,7 @@ class Installation:
                 },
             ]
             body = "".join(f"data: {json.dumps(event)}\n\n" for event in events)
-            return httpx.Response(200, text=body, headers={"content-type": "text/event-stream"})
+            return httpx.Response(200, stream=Arriving(body, self), headers={"content-type": "text/event-stream"})
         if (method, path) == ("GET", "/auth/me"):
             return httpx.Response(200, json={"id": f"user-{who}", "email": who})
         if method == "GET" and path.startswith("/users/") and path.endswith("/personal-data"):
@@ -242,6 +268,11 @@ class Installation:
 RELEASES = {"number": 1, "content": "We release every two weeks.", "title": "Releases", "version": 3}
 CALENDAR = {"number": 2, "content": "Releases are on Tuesdays.", "title": "Calendar", "version": 1}
 NOT_FOUND = 'I couldn\'t find an answer to this in the "First hub" hub.'
+# What an asking can be answered with for the wiki to end the answer failed, by the note the asker then gets.
+ENDED_FAILED = {
+    "reranking": RERANKING_MODEL_UNAVAILABLE,
+    "answering": "The AI provider returned an error. Please try again.",
+}
 
 
 def record(record_id, question, answer, end="answered"):
@@ -726,3 +757,191 @@ def test_answer_memory_is_emptied_by_the_state_checks_psql_unless_the_run_gives_
 
     assert parser.parse_args(["ask"]).psql.endswith("psql -U postgres -d wiki -X -q -A -t -F | -v ON_ERROR_STOP=1 -c")
     assert parser.parse_args(["ask", "--psql", "psql -c"]).psql == "psql -c"
+
+
+# Chat sessions of several questions, through the `ask` command ------------------------------------------------------
+
+FIXTURE_FILE = """
+items = []
+
+[[hubs]]
+id = "H1"
+name = "First hub"
+policy = "any_configured_provider"
+
+[[accounts]]
+login = "boss"
+email = "boss@x.test"
+display_name = "The Boss"
+global_role = "system_administrator"
+
+[[accounts]]
+login = "h1-admin"
+email = "h1-admin@x.test"
+display_name = "H1 Admin"
+global_role = "user"
+memberships = { H1 = "hub_administrator" }
+
+[[accounts]]
+login = "newcomer"
+email = "newcomer@x.test"
+display_name = "Newcomer"
+global_role = "user"
+memberships = { H1 = "viewer" }
+
+[[accounts]]
+login = "second"
+email = "second@x.test"
+display_name = "Second"
+global_role = "user"
+memberships = { H1 = "viewer" }
+"""
+
+HOW_OFTEN, WHICH_DAY, WHO_DECIDES = "How often do we release?", "And on which day?", "Who decides that?"
+WHO_APPROVES = "Who approves a merge request?"
+# One chat session of three questions, written out of the order of its places, and a question that names none.
+RELEASES_FILE = f"""
+[[questions]]
+id = "C02"
+hub = "H1"
+session = "releases"
+place = 2
+question = "{WHICH_DAY}"
+
+[[questions]]
+id = "C01"
+hub = "H1"
+session = "releases"
+place = 1
+question = "{HOW_OFTEN}"
+
+[[questions]]
+id = "C03"
+hub = "H1"
+session = "releases"
+place = 3
+question = "{WHO_DECIDES}"
+
+[[questions]]
+id = "C04"
+hub = "H1"
+question = "{WHO_APPROVES}"
+"""
+
+
+class AskCommand:
+    """The `ask` command of the harness against an invented installation: the load's folder, the fixture and the
+    container commands are written under `tmp_path`, where its run folder is made too."""
+
+    def __init__(self, tmp_path, monkeypatch):
+        self.tmp_path, self.monkeypatch = tmp_path, monkeypatch
+        self.psql = FakePsql(tmp_path)
+        self.installation = self.installed()
+        load = tmp_path / "load"
+        load.mkdir()
+        logins = ("h1-admin", "newcomer", "second")
+        (load / "passwords.toml").write_text(
+            "".join(f'["{login}"]\npassword = "the password of {login}"\n' for login in logins), encoding="utf-8"
+        )
+        (load / "identifiers.json").write_text(
+            json.dumps({"hubs": {"H1": "hub-1"}, "accounts": {"newcomer": "user-1"}}), encoding="utf-8"
+        )
+        (tmp_path / "fixture.toml").write_text(FIXTURE_FILE, encoding="utf-8")
+        self.questions = tmp_path / "questions.toml"
+        self.questions.write_text(RELEASES_FILE, encoding="utf-8")
+        self.given = ["--load", str(load), "--questions", str(self.questions), "--run", "C1", "--model", "default"]
+        self.installation_options = [
+            *("--fixture", str(tmp_path / "fixture.toml")),
+            *("--runs", str(tmp_path / "runs")),
+            *("--environment", self.printing("environment", "WIKI_ENVIRONMENT=production")),
+            *("--ollama-tags", self.printing("tags", TAGS)),
+            *("--psql", self.psql.command),
+        ]
+
+    def printing(self, name, text) -> str:
+        """A command that prints `text`, as a container command of the installation would."""
+        script = self.tmp_path / f"{name}.py"
+        script.write_text(f"print({text!r})\n", encoding="utf-8")
+        return f'"{sys.executable}" "{script}"'
+
+    def installed(self, before=None) -> Installation:
+        """An installation; one that keeps the question records and chat sessions of `before`."""
+        installation = Installation(Clock(), statements=self.psql.statements)
+        if before is not None:
+            installation.records, installation.sessions_made = before.records, before.sessions_made
+        return installation
+
+    def run(self, *options) -> int:
+        """Asks as the options say, as fast as the invented installation answers; the command's exit code."""
+        clock = self.installation.clock
+
+        def wiki_of(args, **kwargs):
+            transport = httpx.MockTransport(self.installation)
+            return Wiki("https://wiki.test/api", transport=transport, per_minute=60_000, clock=clock, sleep=clock.sleep)
+
+        self.monkeypatch.setattr("evaluation.harness.asking.wiki_of", wiki_of)
+        return main(["ask", *options, *self.installation_options])
+
+    def ask(self, *options) -> int:
+        return self.run(*self.given, "--questions-per-minute", "60000", *options)
+
+    def resume(self) -> int:
+        """Goes on with the run, in an installation that kept what it recorded."""
+        self.installation = self.installed(before=self.installation)
+        return self.run("--resume", str(self.folder))
+
+    @property
+    def folder(self) -> Path:
+        [folder] = (self.tmp_path / "runs").iterdir()
+        return folder
+
+    def lines(self, name="answers.jsonl") -> list[dict]:
+        path = self.folder / name
+        return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()] if path.exists() else []
+
+    def summary(self) -> dict:
+        return json.loads((self.folder / "summary.json").read_text(encoding="utf-8"))
+
+
+@pytest.fixture
+def command(tmp_path, monkeypatch):
+    return AskCommand(tmp_path, monkeypatch)
+
+
+def test_the_questions_of_a_chat_session_are_asked_in_the_order_of_their_places_in_one_chat_session(command):
+    assert command.ask() == 0
+
+    assert command.installation.asked == [
+        ("session-1", HOW_OFTEN),
+        ("session-1", WHICH_DAY),
+        ("session-1", WHO_DECIDES),
+        ("session-2", WHO_APPROVES),
+    ]
+    assert command.installation.asked_before_the_answer_before_ended == []
+
+
+def test_every_answer_of_a_chat_session_is_kept_with_its_own_question_record_its_chat_session_and_its_place(command):
+    command.ask()
+
+    first, second, third, alone = command.lines()
+    assert [(line["id"], line["session"], line["place"]) for line in (first, second, third)] == [
+        ("C01", "releases", 1),
+        ("C02", "releases", 2),
+        ("C03", "releases", 3),
+    ]
+    assert {line["session_id"] for line in (first, second, third)} == {"session-1"}
+    assert [line["record_id"] for line in (first, second, third)] == ["record-1", "record-2", "record-3"]
+    assert second["model_sentences"] == "Answer 2 [1]. Every 9 days [2]."
+    assert [line["record_missing"] for line in (first, second, third)] == [False, False, False]
+    assert (alone["id"], alone["session_id"], alone["record_id"]) == ("C04", "session-2", "record-4")
+
+
+def test_an_answer_of_a_chat_session_that_no_question_record_matches_is_marked_and_the_others_keep_their_own(command):
+    command.installation.unrecorded.add(WHICH_DAY)
+
+    command.ask()
+
+    first, second, third, _ = command.lines()
+    assert (first["record_id"], third["record_id"]) == ("record-1", "record-3")
+    assert (second["record_id"], second["record_missing"], second["end"]) == (None, True, None)
+    assert command.summary()["record_missing"] == [{"id": "C02", "repetition": 1}]

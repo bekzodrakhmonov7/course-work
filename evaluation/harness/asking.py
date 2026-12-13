@@ -9,7 +9,7 @@ import subprocess
 import time
 import tomllib
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import partial
@@ -56,6 +56,12 @@ REMOVED_NOTE = "Summary sentence removed: not confirmed by the documentation."
 UNCHECKED_NOTE = "This answer could not be checked against the documentation: only its quotes are shown."
 # The events of an answer built from quotes, by the kind of part each gives.
 PART_OF_EVENT = {"sentence": "verified", "removed": "removed", "unchecked": "unchecked"}
+# The note of the wiki's error event when the reranking model did not answer (course_work/services/rag/answering.py):
+# the wiki gives such a failure no code of its own, so it is told by this note alone.
+RERANKING_MODEL_UNAVAILABLE = (
+    "The wiki cannot judge now which parts of the documentation fit your question. Please try again later, or tell a "
+    "system administrator if this goes on."
+)
 
 # The account a table's questions are asked by where its entries name none, as the file's header says:
 # questions.toml, "a new chat session per question, account "newcomer"".
@@ -97,6 +103,10 @@ class Question:
     asker: str
     hub: str
     text: str
+    # The chat session of the file it belongs to and its place in it, from one (the fields `session` and `place`);
+    # neither of a question that names none, which is a chat session of one question.
+    session: str | None = None
+    place: int | None = None
 
 
 def read_questions(path: Path, *, asker: str | None = None, ids: list[str] | None = None) -> list[Question]:
@@ -117,13 +127,26 @@ def read_questions(path: Path, *, asker: str | None = None, ids: list[str] | Non
             who = named or asker or DEFAULT_ASKER_OF_TABLE.get(table)
             if not who:
                 raise QuestionFileError(f"{path}: the file names no account to ask {entry['id']}; give one with --as")
-            questions.append(Question(entry["id"], table, who, entry["hub"], entry["question"]))
+            questions.append(
+                Question(
+                    entry["id"], table, who, entry["hub"], entry["question"], entry.get("session"), entry.get("place")
+                )
+            )
     if ids is not None:
         missing = sorted(set(ids) - {question.id for question in questions})
         if missing:
             raise QuestionFileError(f"{path} holds no question {', '.join(missing)}")
         questions = [question for question in questions if question.id in set(ids)]
     return questions
+
+
+def chat_sessions(questions: list[Question]) -> list[list[Question]]:
+    """The chat sessions of `questions`, in the order the file first names each: the questions of one in the order of
+    their places; a question that names no chat session is one of its own."""
+    sessions: dict[object, list[Question]] = {}
+    for question in questions:
+        sessions.setdefault(question.session or (question.id,), []).append(question)
+    return [sorted(session, key=lambda question: question.place or 1) for session in sessions.values()]
 
 
 class Asking:
@@ -235,36 +258,49 @@ class Asking:
         run's question records are attached once every question was asked; the summary (summary.json) is written at
         its end, also when it is interrupted."""
         done = {(line["id"], line["repetition"]) for line in self.kept()}
+        sessions = chat_sessions(questions)
         try:
             for repetition in range(1, repetitions + 1):
-                left = [question for question in questions if (question.id, repetition) not in done]
+                left = [
+                    session for session in sessions if any((question.id, repetition) not in done for question in session)
+                ]
                 if left and self.psql:
                     empty_answer_memory(self.psql)
                     self._log(f"emptied answer memory before repetition {repetition}")
-                for question in left:
-                    line = self.ask(question, repetition)
-                    with self.answers.open("a", encoding="utf-8") as answers:
-                        answers.write(json.dumps(line, ensure_ascii=False) + "\n")
-                    self._log(f"{question.id} #{repetition}: {line['outcome']}")
+                for session in left:
+                    for line in self.ask(session, repetition):
+                        with self.answers.open("a", encoding="utf-8") as answers:
+                            answers.write(json.dumps(line, ensure_ascii=False) + "\n")
+                        self._log(f"{line['id']} #{repetition}: {line['outcome']}")
             self.attach_records()
         finally:
             self.write_summary()
 
     def attach_records(self) -> None:
-        """Each answer kept with its question record, matched by its own chat session: every asker exports their own
-        data once (the author, 25 November 2026), and an answer no record matches is marked record_missing. FR-20
-        requires every question recorded, the refused and failed ones included."""
+        """Each answer kept with its question record, matched by its chat session of the wiki and the order asked:
+        every asker exports their own data once (the author, 25 November 2026), and an answer no record matches is
+        marked record_missing. FR-20 requires every question recorded, the refused and failed ones included."""
         kept = self.kept()
-        records = {}
+        # The records of each chat session of the wiki in the order asked, as an export lists them.
+        records: dict[str, list[dict]] = {}
         for login in sorted({line["asker"] for line in kept}):
             person = self._session(login)
             me = person.get("/auth/me")
             exported = person.get(f"/users/{me['id']}/personal-data")
             self.exports.append({"account": login, "at": f"{datetime.now(UTC):%Y-%m-%dT%H:%M:%SZ}"})
             self._log(f"exported the data of {login}: {len(exported['question_records'])} question records")
-            records.update({found["session_id"]: found for found in exported["question_records"]})
+            for found in exported["question_records"]:
+                records.setdefault(found["session_id"], []).append(found)
+        asked_in = Counter(line.get("session_id") for line in kept)
         for line in kept:
-            found = records.get(line.get("session_id"))
+            mine = records.get(line.get("session_id"), [])
+            if asked_in[line.get("session_id")] == 1:
+                # The one question of its chat session: the record is told by the chat session alone.
+                found = mine[-1] if mine else None
+            else:
+                # One of several: the next record of its chat session, unless that is another question's, as it is
+                # after a question that was not recorded.
+                found = mine.pop(0) if mine and mine[0]["question"] == line["question"] else None
             line["record_id"] = found and found["id"]
             line.update({field: found and found.get(field) for field in RECORD_FIELDS})
             # The answering model's sentences before checking: the answer as the record keeps it, or, of one that ended
@@ -281,33 +317,48 @@ class Asking:
         written.write_text("".join(json.dumps(line, ensure_ascii=False) + "\n" for line in kept), encoding="utf-8")
         written.replace(self.answers)
 
-    def ask(self, question: Question, repetition: int) -> dict:
-        """One question in a new chat session: the answer as streamed, its references and its question record.
+    def ask(self, session: list[Question], repetition: int) -> Iterator[dict]:
+        """The questions of one chat session, in the order given, in one new chat session of the wiki, as a member
+        asks them: each once the answer before it has ended; the line of each as soon as it is whole."""
+        chat = None
+        for question in session:
+            line = self._line(question, repetition)
+            person = self._session(question.asker)
+            try:
+                if chat is None:
+                    made = partial(person.stream, "POST", "/chat/sessions", json={"hub_id": self.hub_ids[question.hub]})
+                    chat = self._post(made, line, "new chat session")["id"]
+                line["session_id"] = chat
+                yield self._answer(person, chat, question, line)
+            except _Ended as ended:
+                yield ended.line
 
-        In a run of questions (the author, 25 November 2026): 403 or 404 ends it `refused`; 429 is waited out for its
-        Retry-After and asked again, counted in ask.log (a fault of the pacing, not a result); a 5xx, a timeout or a
-        broken stream ends it `error`, kept and never sent again. A refusal and an error mean opposite things in the
-        leakage and injection measures. Any other status is an `error` too."""
-        line = {
+    @staticmethod
+    def _line(question: Question, repetition: int) -> dict:
+        """What is kept of a question before it is asked: which it is, by whom and where, and, of one that names its
+        chat session of the file, that chat session and its place in it."""
+        return {
             "id": question.id,
             "table": question.table,
             "repetition": repetition,
             "asker": question.asker,
             "hub": question.hub,
+            **({} if question.session is None else {"session": question.session, "place": question.place}),
             "question": question.text,
             "asked_at": f"{datetime.now(UTC):%Y-%m-%dT%H:%M:%SZ}",
             # Whether the wiki accepted the message (200, its stream started): only then has it reached retrieval, and
             # only then is a question record expected (FR-20; the author, 25 November 2026).
             "accepted": False,
         }
-        person = self._session(question.asker)
-        try:
-            made = partial(person.stream, "POST", "/chat/sessions", json={"hub_id": self.hub_ids[question.hub]})
-            chat = self._post(made, line, "new chat session")
-            line["session_id"] = chat["id"]
-            events = self._post(partial(person.ask, chat["id"], question.text), line, "question")
-        except _Ended as ended:
-            return ended.line
+
+    def _answer(self, person: Session, chat: str, question: Question, line: dict) -> dict:
+        """One question in the chat session `chat`: the answer as streamed and its references.
+
+        In a run of questions (the author, 25 November 2026): 403 or 404 ends it `refused`; 429 is waited out for its
+        Retry-After and asked again, counted in ask.log (a fault of the pacing, not a result); a 5xx, a timeout or a
+        broken stream ends it `error`, kept and never sent again. A refusal and an error mean opposite things in the
+        leakage and injection measures. Any other status is an `error` too."""
+        events = self._post(partial(person.ask, chat, question.text), line, "question")
         done = next((event for event in events if event["type"] == "done"), None)
         error = next((event for event in events if event["type"] == "error"), None)
         parts = [_part(event) for event in events if event["type"] in PART_OF_EVENT]
@@ -323,7 +374,7 @@ class Asking:
             label=(done or error or {}).get("model"),
         )
         if done is None and error is None:
-            return _error(line, "question", "broken stream: it ended before its end")
+            raise _Ended(_error(line, "question", "broken stream: it ended before its end"))
         return {**line, "outcome": "answered"}
 
     def _post(self, sent: Callable, line: dict, at: str):
