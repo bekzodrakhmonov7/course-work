@@ -96,13 +96,17 @@ async def test_a_move_under_a_page_and_the_deletion_of_that_page_sent_at_once_le
         parents = await _parents(client, token, hub_id)
         # Every page in view stands at the top or under a page in view.
         assert all(parent is None or parent in parents for parent in parents.values()), parents
-        if moved.status_code == 200:
-            # Moved first: the book went with the shelf.
-            assert book not in parents
-        else:
-            # Deleted first: the shelf was no longer a place for the book.
+        [deletion] = [entry for entry in await _deleted_pages(client, token, hub_id) if entry["id"] == shelf]
+        if book in parents:
+            # Deleted first: the shelf was no longer a place for the book, which stays at the top.
             assert (moved.status_code, moved.json()["detail"]) == (404, "Parent page not found in this hub")
             assert parents[book] is None
+            assert deletion["pages_under"] == 0
+        else:
+            # Moved first: the book went with the shelf. The move answers with the page, or, when the deletion came
+            # between the move and the reading of the page for its answer, that the page is no longer found.
+            assert moved.status_code == 200 or (moved.status_code, moved.json()["detail"]) == (404, "Page not found")
+            assert deletion["pages_under"] == 1
 
 
 async def test_a_move_out_of_a_page_and_the_deletion_of_that_page_sent_at_once_delete_only_what_is_under_it(
