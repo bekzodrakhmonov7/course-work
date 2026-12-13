@@ -1,0 +1,219 @@
+"""What is in force for a run (spec: complex questions, "The run as one command on Linux", "The run's folder"): the
+wiki-wide settings the run names and its two limits, relevance and checking, set as a system administrator before
+anything is asked, and every wiki-wide setting and both limits as the wiki then holds them, written to a file that
+`ask --in-force` keeps in the run's folder.
+
+    uv run python -m evaluation.harness settings --relevance-limit 0.31 --checking-limit 0.62
+            [--setting sentences_given=12] [--setting passage_overlap_tokens=0] --out in_force.json
+
+A wiki-wide setting is named by its name alone, of the assistant or of indexing: the group it belongs to is the one
+whose settings, as the wiki lists them, hold that name, so a setting a later candidate adds is set with no change
+here. The wiki takes a group only as a whole, and drops a name it does not know without a word: a name neither group
+holds is refused here, before anything is changed, and so is a limit that is no number from 0 to 1. Every other group
+of the administration page (`ONLY_READ`: the usage limits, which decide whether a question is refused, among them) is
+only read and written as it is; of the mail settings the wiki gives no password. The limits are kept with the models,
+not with the wiki-wide settings: each is entered by its own route and read back from the installation's reranking or
+checking model. Every run names and enters its own two limits, so a limit measured for a candidate that is not kept
+does not stay in force. A refusal ends the command with 1, so that the run asks nothing. A refusal by the wiki after
+a change (the second group, a limit) leaves what was changed before it in force: the command names it, and writes no
+file.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import sys
+from datetime import UTC, datetime
+from pathlib import Path
+
+import httpx
+
+from evaluation.harness.api import ApiError, Session
+from evaluation.harness.cli import add_connection, admin_password, wiki_of
+from evaluation.harness.fixture import load_fixture
+
+# The groups of wiki-wide settings a run can name a setting of, each read and set as a whole at its path.
+GROUPS = {"assistant": "/admin/assistant", "indexing": "/admin/indexing-settings"}
+# Every other group of wiki-wide settings of the administration page, each only read at its path: a run sets none of
+# them, and its folder says what each held.
+ONLY_READ = {
+    "usage_limits": "/admin/usage-limits",
+    "request_limit": "/admin/request-limit",
+    "attachment_limits": "/admin/attachment-limits",
+    "question_records_period": "/admin/question-records-period",
+    "period_of_restoring": "/admin/period-of-restoring",
+    "link_lifetimes": "/admin/link-lifetimes",
+    "link_interval": "/admin/link-interval",
+    "sessions": "/admin/sessions",
+    "two_step_sign_in": "/admin/two-step-sign-in",
+    "lockout": "/admin/lockout",
+    "password_rule": "/admin/password-rule",
+    "mail": "/admin/mail",
+}
+# The purpose of the model each limit is kept with, as the list of providers names it.
+MODEL_OF_LIMIT = {"relevance": "reranking", "checking": "verification"}
+# What `ask --in-force` keeps of the file in the run's folder.
+KEPT = ("in_force_at", "named_settings", "wiki_wide_settings", "limits")
+# What of it must be in force still when a run is gone on with (`ask --resume`).
+COMPARED = ("wiki_wide_settings", "limits")
+
+
+class SettingsRefused(RuntimeError):
+    """The run's wiki-wide settings or limits cannot be set as it names them: nothing may be asked."""
+
+
+def named_settings(entries: list[str]) -> dict[str, object]:
+    """The settings a run names, from its `NAME=VALUE` entries: a whole number, a number, true or false as such, any
+    other value as text. An entry without a value, or a name given twice, is refused."""
+    named = {}
+    for entry in entries:
+        name, equals, value = entry.partition("=")
+        if not (name and equals and value):
+            raise SettingsRefused(f"--setting {entry}: a wiki-wide setting is given as NAME=VALUE")
+        if name in named:
+            raise SettingsRefused(f"--setting {name} is given twice")
+        try:
+            named[name] = json.loads(value)
+        except ValueError:
+            named[name] = value
+    return named
+
+
+def enter(admin: Session, named: dict[str, object], limits: dict[str, float]) -> dict:
+    """Sets the wiki-wide settings `named` and the two `limits` as the system administrator `admin`; every wiki-wide
+    setting and both limits as then in force. A name that not exactly one of `GROUPS` holds is refused before
+    anything is changed; a value the wiki refuses, or does not hold afterwards, is refused with what the wiki said."""
+    for which, limit in limits.items():
+        if not 0 <= limit <= 1:
+            raise SettingsRefused(f"The {which} limit is a number from 0 to 1, not {limit}")
+    in_force = {group: _asked(admin.get, path) for group, path in (GROUPS | ONLY_READ).items()}
+    for name in named:
+        holders = [group for group in GROUPS if name in in_force[group]]
+        if len(holders) != 1:
+            # A group a run only reads counts where neither of the two holds the name.
+            only_read = [f"{group}, which a run does not set" for group in ONLY_READ if name in in_force[group]]
+            holders = holders or only_read
+            known = "; ".join(f"of {group}: {', '.join(in_force[group])}" for group in GROUPS)
+            raise SettingsRefused(
+                f"{name} is a wiki-wide setting of {' and of '.join(holders) or 'no group'}. A run names a setting, "
+                f"{known}"
+            )
+    # What the wiki took so far: a refusal after it leaves that in force, and says so.
+    changed, entered = [], {}
+    try:
+        for group, path in GROUPS.items():
+            mine = {name: value for name, value in named.items() if name in in_force[group]}
+            if mine:
+                in_force[group] = _asked(admin.put, path, json=in_force[group] | mine)
+                changed += [f"{name} = {json.dumps(value)} ({group})" for name, value in mine.items()]
+                _held(mine, in_force[group])
+        for which, limit in limits.items():
+            providers = _asked(admin.put, f"/admin/limits/{which}", json={"limit": limit})
+            changed.append(f"the {which} limit = {limit}")
+            entered[which] = _limit(providers, MODEL_OF_LIMIT[which])
+            _held({f"the {which} limit": limit}, {f"the {which} limit": entered[which]["limit"]})
+    except SettingsRefused as refused:
+        if not changed:
+            raise
+        left = f"Changed before that and left in force: {'; '.join(changed)}"
+        raise SettingsRefused(f"{str(refused).rstrip('.')}. {left}") from refused
+    return {"named_settings": named, "wiki_wide_settings": in_force, "limits": entered}
+
+
+def kept(path: Path) -> dict:
+    """What the file `settings --out` wrote says was in force, as a run's folder keeps it."""
+    written = json.loads(Path(path).read_text(encoding="utf-8"))
+    return {name: written[name] for name in KEPT}
+
+
+def differences(then: dict, now: dict) -> list[str]:
+    """Each value that `then` and `now`, two of what was in force, do not both hold alike, by its place: "<group or
+    limit>.<name>: <value> then, <value> now"."""
+    before, after = dict(_by_place(then)), dict(_by_place(now))
+    return [
+        f"{place}: {json.dumps(before.get(place))} then, {json.dumps(after.get(place))} now"
+        for place in sorted(before.keys() | after.keys())
+        if before.get(place) != after.get(place)
+    ]
+
+
+def _by_place(values: dict, within: str = ""):
+    for name, value in values.items():
+        if isinstance(value, dict):
+            yield from _by_place(value, f"{within}{name}.")
+        else:
+            yield f"{within}{name}", value
+
+
+def _asked(send, path: str, **kwargs):
+    """What the wiki answered; its refusal as the run's, with the sentence it gave, and so a wiki that cannot be
+    reached."""
+    try:
+        return send(path, **kwargs)
+    except ApiError as refused:
+        raise SettingsRefused(f"{path}: the wiki refused ({refused.status}): {_sentence(refused.body)}") from refused
+    except httpx.TransportError as unreached:
+        raise SettingsRefused(f"{path}: the wiki could not be reached: {unreached!r}") from unreached
+
+
+def _sentence(body: str) -> str:
+    """The sentence of a refusal: its `detail`, or the message of each part of it."""
+    try:
+        detail = json.loads(body)["detail"]
+    except (ValueError, KeyError, TypeError):
+        return body
+    if isinstance(detail, list):
+        return " ".join(str(part.get("msg", part)) if isinstance(part, dict) else str(part) for part in detail)
+    return str(detail)
+
+
+def _held(wanted: dict[str, object], held: dict[str, object]) -> None:
+    """Refuses when the wiki does not hold a value as the run named it; a number may come back a hair off."""
+    for name, value in wanted.items():
+        numbers = all(isinstance(one, (int, float)) and not isinstance(one, bool) for one in (value, held[name]))
+        if not (math.isclose(value, held[name], rel_tol=1e-9) if numbers else held[name] == value):
+            raise SettingsRefused(f"{name} was set to {value!r}, but the wiki holds {held[name]!r}")
+
+
+def _limit(providers: list[dict], purpose: str) -> dict:
+    """The limit the installation's default model of `purpose` holds, with the model and its provider."""
+    for provider in providers:
+        for model in provider["models"]:
+            if model["purpose"] == purpose and model["default"]:
+                return {"limit": model["limit"], "provider": provider["name"], "model": model["name"]}
+    raise SettingsRefused(f"The wiki lists no default {purpose} model that holds the limit")
+
+
+def add_command(commands, *, root: Path, evaluation: Path) -> None:
+    """The `settings` command."""
+    made = commands.add_parser("settings", help="set a run's wiki-wide settings and its two limits, and write them")
+    made.add_argument(
+        "--setting",
+        action="append",
+        default=[],
+        metavar="NAME=VALUE",
+        help="a wiki-wide setting of the run, of the assistant or of indexing, by its name; any number of them",
+    )
+    made.add_argument("--relevance-limit", type=float, required=True, help="the run's relevance limit, from 0 to 1")
+    made.add_argument("--checking-limit", type=float, required=True, help="the run's checking limit, from 0 to 1")
+    made.add_argument("--out", required=True, help="the file written: what is then in force, for `ask --in-force`")
+    add_connection(made, root)
+    made.add_argument("--fixture", default=str(evaluation / "fixture" / "fixture.toml"))
+    made.set_defaults(command_function=_command)
+
+
+def _command(args) -> int:
+    limits = {"relevance": args.relevance_limit, "checking": args.checking_limit}
+    try:
+        named = named_settings(args.setting)
+        administrator = load_fixture(Path(args.fixture)).first_system_administrator.email
+        wiki = wiki_of(args)
+        admin = _asked(lambda path: wiki.sign_in(administrator, admin_password(administrator)), "/auth/token")
+        written = {"in_force_at": f"{datetime.now(UTC):%Y-%m-%dT%H:%M:%SZ}", **enter(admin, named, limits)}
+    except SettingsRefused as refused:
+        print(f"The run stopped: {refused}", file=sys.stderr)
+        return 1
+    Path(args.out).write_text(json.dumps(written, indent=2, ensure_ascii=False), encoding="utf-8")
+    print(f"In force: {args.out}")
+    return 0
