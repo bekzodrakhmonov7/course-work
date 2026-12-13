@@ -33,6 +33,7 @@ reference_answer = "Only after 6 weeks in the team and once you have completed t
 key_elements = ["after 6 weeks in the team", "after completing the course Production basics"]
 accepted_variants = ["six weeks", "the Production basics course / training"]
 evidence = ["only after 6 weeks in the team", "Production basics"]
+expected_quotes = [["Read access to production - logs, dashboards with real readings and the replica of the production database - is granted only after 6 weeks in the team, and only once you have completed the course \"Production basics\" in the learning portal."], ["Read access to production - logs, dashboards with real readings and the replica of the production database - is granted only after 6 weeks in the team, and only once you have completed the course \"Production basics\" in the learning portal."]]
 
 [[questions]]
 id = "Q02"
@@ -46,6 +47,7 @@ reference_answer = "Two approvals, and at least one of them must come from a cod
 key_elements = ["two approvals", "at least one from a code owner of a changed directory"]
 accepted_variants = ["2 approvals", "an owner listed in CODEOWNERS"]
 evidence = ["two approvals", "code owner of a directory"]
+expected_quotes = [["Every merge request needs two approvals before it can be merged."], ["At least one of them must come from a code owner of a directory that the request changes."]]
 
 [[questions]]
 id = "Q03"
@@ -59,6 +61,7 @@ reference_answer = "Every second Wednesday, in even calendar weeks."
 key_elements = ["every second Wednesday (even calendar weeks)"]
 accepted_variants = ["every other Wednesday", "fortnightly on Wednesdays", "once every two weeks, on Wednesday"]
 evidence = ["every second Wednesday, in even calendar weeks"]
+expected_quotes = [["Production releases happen every second Wednesday, in even calendar weeks.", "eases happen every second Wednesday, in even calendar weeks."]]
 
 [[questions]]
 id = "Q04"
@@ -72,6 +75,7 @@ reference_answer = "No. Releases and hotfixes are deployed from Monday to Thursd
 key_elements = ["no – the deployment window is Monday to Thursday, 10:00–14:30", "outside the window only Sev1 fixes are deployed"]
 accepted_variants = ["Mon–Thu 10:00 to 14:30"]
 evidence = ["from Monday to Thursday, between 10:00 and 14:30", "only Sev1 fixes are deployed"]
+expected_quotes = [["Releases and hotfixes are deployed to production from Monday to Thursday, between 10:00 and 14:30.", "hotfixes are deployed to production from Monday to Thursday, between 10:00 and 14:30."], ["Outside this window only Sev1 fixes are deployed, by the engineer on call and with the platform lead's agreement."]]
 
 [[questions]]
 id = "Q05"
@@ -85,6 +89,7 @@ reference_answer = "TIDEWATER-6."
 key_elements = ["TIDEWATER-6"]
 accepted_variants = []
 evidence = ["TIDEWATER-6"]
+expected_quotes = [["Join it from the calendar entry \"Incident bridge\", or dial in with the bridge code TIDEWATER-6."]]
 
 [[questions]]
 id = "Q06"
@@ -98,6 +103,7 @@ reference_answer = "A Sev2 incident is acknowledged within 30 minutes, and statu
 key_elements = ["acknowledged within 30 minutes", "a status update every hour"]
 accepted_variants = ["half an hour", "hourly"]
 evidence = ["<td>Sev2</td>", "<td>30 minutes</td><td>1 hour</td>"]
+expected_quotes = [["Sev2, Examples = One utility receives no readings; the portal is down. Sev2, Acknowledge within = 30 minutes. Sev2, Status update every = 1 hour. Sev2, Who is told = the platform lead."], ["Sev2, Examples = One utility receives no readings; the portal is down. Sev2, Acknowledge within = 30 minutes. Sev2, Status update every = 1 hour. Sev2, Who is told = the platform lead."]]
 
 [[questions]]
 id = "Q07"
@@ -111,6 +117,7 @@ reference_answer = "Do not just run the pipeline again: mark the test with the l
 key_elements = ["label the test quarantine and open a ticket", "fix or delete it within 5 working days"]
 accepted_variants = ["five working days"]
 evidence = ["quarantine", "fixed or deleted within 5 working days"]
+expected_quotes = [["Mark the test with the label", ", which takes it out of the required stages, and open a ticket."], ["A quarantined test must be fixed or deleted within 5 working days; the squad lead goes through the list every Monday."]]
 
 [[questions]]
 id = "Q08"
@@ -124,6 +131,7 @@ reference_answer = "wellspring listens on the internal port 7033, and it is the 
 key_elements = ["port 7033", "yes – the only service reachable from the internet (behind the load balancer)"]
 accepted_variants = []
 evidence = ["internal port 7033", "the only service reachable from the internet"]
+expected_quotes = [["The format of each utility's export is set in its own profile, which the Billing Bridge squad maintains. wellspring listens on the internal port 7033 and is the only service reachable from the internet, behind the load balancer."], ["The format of each utility's export is set in its own profile, which the Billing Bridge squad maintains. wellspring listens on the internal port 7033 and is the only service reachable from the internet, behind the load balancer."]]
 
 [[questions]]
 id = "Q09"
@@ -137,6 +145,7 @@ reference_answer = "For 4 hours; it cannot be extended, so it has to be requeste
 key_elements = ["4 hours, without extension"]
 accepted_variants = ["four hours"]
 evidence = ["expires after 4 hours", "It cannot be extended"]
+expected_quotes = [["2. Access is granted at once and expires after 4 hours.", "expires after 4 hours."]]
 
 [[questions]]
 id = "Q10"
@@ -150,6 +159,7 @@ reference_answer = "Version 0.9.6."
 key_elements = ["0.9.6"]
 accepted_variants = []
 evidence = ["drizzle,0.9.6"]
+expected_quotes = [["drizzle, Version = 0.9.6. drizzle, Used for = fake meter feed for local work and integration tests. drizzle, Notes = internal; 5 readings per second by default."]]
 
 [[questions]]
 id = "Q11"
@@ -163,6 +173,7 @@ reference_answer = "No. Never purge the queue: purged readings are lost for bill
 key_elements = ["no – never purge the queue (the readings would be lost)", "restart the consumers instead"]
 accepted_variants = []
 evidence = ["Never purge the queue", "rollout restart deployment/rill-consumer"]
+expected_quotes = [["3. Never purge the queue."], ["2. If the consumers are down or stuck, restart them: `kubectl rollout restart deployment/rill-consumer -n ingest`"]]
 
 [[questions]]
 id = "Q12"
@@ -176,6 +187,7 @@ reference_answer = "Every Wednesday at 14:00 in room V3.12; anyone can join."
 key_elements = ["every Wednesday at 14:00", "in room V3.12"]
 accepted_variants = ["2 pm"]
 evidence = ["Mob session every Wednesday at 14:00 in V3.12"]
+expected_quotes = [["- Mob session every Wednesday at 14:00 in V3.12 – anyone can join", "- lookout – dashboards and alerts - Mob session every Wednesday at 14:00 in V3.12 – anyone can join"], ["- Mob session every Wednesday at 14:00 in V3.12 – anyone can join", "- lookout – dashboards and alerts - Mob session every Wednesday at 14:00 in V3.12 – anyone can join"]]
 
 [[questions]]
 id = "Q13"
@@ -189,6 +201,7 @@ reference_answer = "Nusiklonuokite saugyklą kestrava/monorepo ir jos aplanke pa
 key_elements = ["nusiklonuoti saugyklą kestrava/monorepo", "paleisti make hatch"]
 accepted_variants = ["clone kestrava/monorepo", "run make hatch"]
 evidence = ["kestrava/monorepo", "make hatch"]
+expected_quotes = [["1. Clone the repository `kestrava/monorepo`."], ["2. In the repository folder, run `make hatch`."]]
 
 [[questions]]
 id = "Q14"
@@ -202,6 +215,7 @@ reference_answer = "Kas antrą penktadienį 14:00."
 key_elements = ["kas antrą penktadienį 14:00"]
 accepted_variants = ["every second Friday at 14:00", "kas dvi savaites penktadienį 14 val."]
 evidence = ["Every second Friday at 14:00"]
+expected_quotes = [["Every second Friday at 14:00 the team holds a retrospective: what went well, what did not, and one thing to change in the next sprint."]]
 
 # ===================== H2 People & Workplace – 13 answerable =====================
 
@@ -217,6 +231,7 @@ reference_answer = "9:00 į Vilniaus biurą; prisistatykite registratūroje pirm
 key_elements = ["9:00", "Vilniaus biuro registratūra pirmame aukšte"]
 accepted_variants = ["9 val."]
 evidence = ["atvykite 9:00 į Vilniaus biurą", "registratūroje pirmame aukšte"]
+expected_quotes = [["Pirmą darbo dieną atvykite 9:00 į Vilniaus biurą ir prisistatykite registratūroje pirmame aukšte."], ["Pirmą darbo dieną atvykite 9:00 į Vilniaus biurą ir prisistatykite registratūroje pirmame aukšte."]]
 
 [[questions]]
 id = "Q16"
@@ -230,6 +245,7 @@ reference_answer = "Kasmet gaunate 2 papildomas Kestrava dienas; nepanaudotos į
 key_elements = ["2 dienos per metus", "neperkeliamos į kitus metus"]
 accepted_variants = ["dvi dienos"]
 evidence = ["2 papildomas Kestrava dienas", "neperkeliamos"]
+expected_quotes = [["Be kasmetinių atostogų, kiekvienas darbuotojas kasmet gauna 2 papildomas Kestrava dienas."], ["Nepanaudotos Kestrava dienos į kitus metus neperkeliamos."]]
 
 [[questions]]
 id = "Q17"
@@ -243,6 +259,7 @@ reference_answer = "Programėlėje „Stalas“, ne anksčiau kaip prieš dvi sa
 key_elements = ["programėlėje Stalas", "ne anksčiau kaip prieš dvi savaites"]
 accepted_variants = ["iki dviejų savaičių į priekį"]
 evidence = ["Stalas", "ne anksčiau kaip prieš dvi savaites"]
+expected_quotes = [["Darbo vietą rezervuokite programėlėje „Stalas\" - ne anksčiau kaip prieš dvi savaites."], ["Darbo vietą rezervuokite programėlėje „Stalas\" - ne anksčiau kaip prieš dvi savaites."]]
 
 [[questions]]
 id = "Q18"
@@ -256,6 +273,7 @@ reference_answer = "Laikas portale, skiltyje „Mano dokumentai“; jis ten atsi
 key_elements = ["Laikas portale, skiltyje Mano dokumentai"]
 accepted_variants = ["in the Laikas portal under My documents"]
 evidence = ["Mano dokumentai"]
+expected_quotes = [["Laikas portale, skiltyje \"Mano dokumentai\"."]]
 
 [[questions]]
 id = "Q19"
@@ -269,6 +287,7 @@ reference_answer = "Within your first month of work, at the company's contracted
 key_elements = ["within the first month", "People & Workplace books it"]
 accepted_variants = ["in the first month of employment"]
 evidence = ["Per pirmąjį darbo mėnesį", "Vizitui laiką rezervuoja People"]
+expected_quotes = [["Per pirmąjį darbo mėnesį kiekvienas naujas darbuotojas pasitikrina sveikatą įmonės sutartinėje klinikoje."], ["Vizitui laiką rezervuoja People & Workplace komanda ir apie jį praneša el. paštu."]]
 
 [[questions]]
 id = "Q20"
@@ -282,6 +301,7 @@ reference_answer = "As soon as possible and no later than 9:30, by phone or in t
 key_elements = ["no later than 9:30"]
 accepted_variants = ["by half past nine"]
 evidence = ["ne vėliau kaip iki 9:30"]
+expected_quotes = [["1. Kuo greičiau, bet ne vėliau kaip iki 9:30, praneškite savo vadovui telefonu arba pokalbių programoje."]]
 
 [[questions]]
 id = "Q21"
@@ -295,6 +315,7 @@ reference_answer = "Within 15 working days of your first working day."
 key_elements = ["within 15 working days"]
 accepted_variants = ["fifteen working days", "three working weeks"]
 evidence = ["within 15 working days"]
+expected_quotes = [["You agree your first goals with your manager within 15 working days of your first working day."]]
 
 [[questions]]
 id = "Q22"
@@ -308,6 +329,7 @@ reference_answer = "EUR 650 per calendar year."
 key_elements = ["EUR 650 per calendar year"]
 accepted_variants = ["€650", "650 euros"]
 evidence = ["EUR 650 per calendar year"]
+expected_quotes = [["Every employee has a personal learning budget of EUR 650 per calendar year."]]
 
 [[questions]]
 id = "Q23"
@@ -321,6 +343,7 @@ reference_answer = "Yes: Kestrava adds dental care on top of the insurance; chec
 key_elements = ["reimbursed up to EUR 220 a year"]
 accepted_variants = ["€220 per year"]
 evidence = ["up to EUR 220 a year"]
+expected_quotes = [["Check-ups and treatment at any dental clinic are reimbursed up to EUR 220 a year."]]
 
 [[questions]]
 id = "Q24"
@@ -334,6 +357,7 @@ reference_answer = "On the first Tuesday of each month at 15:00, in the Vilnius 
 key_elements = ["first Tuesday of each month at 15:00"]
 accepted_variants = ["3 pm"]
 evidence = ["first Tuesday of each month at 15:00"]
+expected_quotes = [["The whole company meets on the first Tuesday of each month at 15:00."]]
 
 [[questions]]
 id = "Q25"
@@ -347,6 +371,7 @@ reference_answer = "8 sessions a year of physiotherapy and massage, only when pr
 key_elements = ["8 sessions a year", "only when prescribed by a doctor"]
 accepted_variants = ["eight sessions"]
 evidence = ["8 sessions", "only when prescribed by a doctor"]
+expected_quotes = [["Physiotherapy and massage, Yearly limit = 8 sessions. Physiotherapy and massage, Notes = only when prescribed by a doctor."], ["Physiotherapy and massage, Yearly limit = 8 sessions. Physiotherapy and massage, Notes = only when prescribed by a doctor."]]
 
 [[questions]]
 id = "Q26"
@@ -360,6 +385,7 @@ reference_answer = "90 seats (room V5.01 on the fifth floor of the Vilnius offic
 key_elements = ["90 seats"]
 accepted_variants = ["ninety"]
 evidence = ["all-hands hall,90"]
+expected_quotes = [["01, Seats = 90."]]
 
 [[questions]]
 id = "Q27"
@@ -373,6 +399,7 @@ reference_answer = "8 weeks; in that time you meet six times for about half an h
 key_elements = ["8 weeks", "six meetings"]
 accepted_variants = ["eight weeks", "6 meetings", "two months"]
 evidence = ["lasts 8 weeks", "meet six times"]
+expected_quotes = [["The buddy programme lasts 8 weeks."], ["In that time you and your buddy meet six times for about half an hour.", "time you and your buddy meet six times for about half an hour."]]
 
 # ===================== H3 Customer Support – 13 answerable =====================
 
@@ -388,6 +415,7 @@ reference_answer = "2 hours."
 key_elements = ["2 hours"]
 accepted_variants = ["two hours"]
 evidence = ["<td>P2</td>", "<td>2 hours</td>"]
+expected_quotes = [["P2, When = Many customers of one utility are affected, or one large building. P2, First response within = 2 hours."]]
 
 [[questions]]
 id = "Q29"
@@ -401,6 +429,7 @@ reference_answer = "On working days 7:30–18:00; on Saturdays one agent keeps t
 key_elements = ["working days 7:30–18:00", "Saturdays 9:00–13:00"]
 accepted_variants = ["7.30 to 18.00", "9 to 13 on Saturday"]
 evidence = ["7:30–18:00", "9:00–13:00"]
+expected_quotes = [["The support phone line is open on working days, 7:30-18:00."], ["On Saturdays one agent keeps the phone line open, 9:00-13:00."]]
 
 [[questions]]
 id = "Q30"
@@ -414,6 +443,7 @@ reference_answer = "Up to EUR 120 per case; a larger credit needs the shift lead
 key_elements = ["EUR 120 per case"]
 accepted_variants = ["€120"]
 evidence = ["up to EUR 120 per case"]
+expected_quotes = [["An agent may give a credit of up to EUR 120 per case without asking anyone."]]
 
 [[questions]]
 id = "Q31"
@@ -427,6 +457,7 @@ reference_answer = "Check the caller's identity: at least two of the three – a
 key_elements = ["identity check: two of three (account number, installation address, last reading) must match", "the change is made only on the phone"]
 accepted_variants = []
 evidence = ["At least two of the three must match", "installation address", "made only on the phone"]
+expected_quotes = [["At least two of the three must match:"], ["A change of the e-mail address is made only on the phone, never through the portal chat or by e-mail, even after a successful check."]]
 
 [[questions]]
 id = "Q32"
@@ -440,6 +471,7 @@ reference_answer = "The battery is below 10%; the meter keeps sending readings f
 key_elements = ["battery below 10%", "book a meter replacement through the utility (not urgent)"]
 accepted_variants = ["low battery"]
 evidence = ["FC-21", "Battery below 10%", "Book a meter replacement through the utility"]
+expected_quotes = [["FC-21, Meaning = Battery below 10%. FC-21, What to tell the customer = The meter keeps sending readings for about three more months. FC-21, What you do = Book a meter replacement through the utility; no urgency."], ["FC-21, Meaning = Battery below 10%. FC-21, What to tell the customer = The meter keeps sending readings for about three more months. FC-21, What you do = Book a meter replacement through the utility; no urgency."]]
 
 [[questions]]
 id = "Q33"
@@ -453,6 +485,7 @@ reference_answer = "Within 4 hours."
 key_elements = ["within 4 hours"]
 accepted_variants = ["four hours"]
 evidence = ["Silver,4 hours"]
+expected_quotes = [["Silver, Call back after a P1 or P2 ticket within = 4 hours. Silver, Named account manager = yes. Silver, Report to the utility = quarterly. Silver, Training for the utility's staff = one session a year. Silver, Saturday duty answers its P1 calls = yes."]]
 
 [[questions]]
 id = "Q34"
@@ -466,6 +499,7 @@ reference_answer = "The shift lead posts a notice within 20 minutes of the first
 key_elements = ["within 20 minutes of the first P1 ticket", "updated every hour"]
 accepted_variants = ["hourly"]
 evidence = ["within 20 minutes of the first P1 ticket", "updated every hour"]
+expected_quotes = [["The shift lead posts a notice on the public status page within 20 minutes of the first P1 ticket about the problem."], ["After that the status page is updated every hour until the problem is solved, even if there is nothing new."]]
 
 [[questions]]
 id = "Q35"
@@ -479,6 +513,7 @@ reference_answer = "Listens in on the calls of an experienced agent for the whol
 key_elements = ["listens in on an experienced agent's calls for the whole shift (at least fifteen calls)"]
 accepted_variants = ["shadows calls", "15 calls"]
 evidence = ["Listen in on calls of an experienced agent for the whole shift, at least fifteen calls"]
+expected_quotes = [["- Sit with your shift lead for an hour and watch how tickets are taken from the queue. - Listen in on calls of an experienced agent for the whole shift, at least fifteen calls."]]
 
 [[questions]]
 id = "Q36"
@@ -492,6 +527,7 @@ reference_answer = "15 years."
 key_elements = ["15 years"]
 accepted_variants = ["fifteen years"]
 evidence = ["<td>KV-340</td>", "<td>15 years</td>"]
+expected_quotes = [["KV-340, Where it is used = whole apartment buildings, at the building's main pipe. KV-340, Power = battery. KV-340, Battery life = 15 years. KV-340, Readings sent per day = 24. KV-340, On the market since = 2021."]]
 
 [[questions]]
 id = "Q37"
@@ -505,6 +541,7 @@ reference_answer = "The early shift works from 7:30 to 15:30, the late shift fro
 key_elements = ["early shift 7:30–15:30", "late shift 10:00–18:00"]
 accepted_variants = []
 evidence = ["from 7:30 to 15:30", "from 10:00 to 18:00"]
+expected_quotes = [["- **Early shift** from 7:30 to 15:30;"], ["- **Late shift** from 10:00 to 18:00."]]
 
 [[questions]]
 id = "Q38"
@@ -518,6 +555,7 @@ reference_answer = "Six tickets a month, picked at random by the shift lead; the
 key_elements = ["six tickets a month", "an average of 3.2 or more"]
 accepted_variants = ["6 tickets"]
 evidence = ["picks six tickets of each agent at random", "average of 3.2 or more"]
+expected_quotes = [["Every month the shift lead picks six tickets of each agent at random and scores them on a sheet with four parts:", "The six tickets are drawn at random by Ripplebox from the tickets the agent closed in the month, at least two of them from phone calls."], ["The team aims at an average of 3.2 or more."]]
 
 [[questions]]
 id = "Q39"
@@ -531,6 +569,7 @@ reference_answer = "Ne ilgiau kaip dvi minutes; jei patikrinimas užtruks, pasi�
 key_elements = ["ne ilgiau kaip dvi minutes"]
 accepted_variants = ["2 minutes"]
 evidence = ["ilgiau kaip dvi minutes"]
+expected_quotes = [["Jei reikia ką nors patikrinti, paklauskite, ar klientas gali palaukti, ir nelaikykite jo laukiančio ilgiau kaip dvi minutes.", "te, ar klientas gali palaukti, ir nelaikykite jo laukiančio ilgiau kaip dvi minutes."]]
 
 [[questions]]
 id = "Q40"
@@ -544,6 +583,7 @@ reference_answer = "Atsijungti ir vėl prisijungti (žinoma problema KI-36; pata
 key_elements = ["atsijungti ir vėl prisijungti"]
 accepted_variants = ["sign out and sign in again"]
 evidence = ["sign out and sign in again"]
+expected_quotes = [["sign out and sign in again."]]
 
 # ===================== Not covered – 10 =====================
 
@@ -660,6 +700,7 @@ reference_answer = "Darbo diena prasideda 7:00 Kauno sandėlyje, Linų g. 7."
 key_elements = ["7:00", "Kauno sandėlis, Linų g. 7"]
 accepted_variants = ["7 val.", "septintą valandą ryto"]
 evidence = ["Darbo diena prasideda 7:00 Kauno sandėlyje, Linų g. 7"]
+expected_quotes = [["Darbo diena prasideda 7:00 Kauno sandėlyje, Linų g."], ["Darbo diena prasideda 7:00 Kauno sandėlyje, Linų g."]]
 
 [[questions]]
 id = "Q42"
@@ -673,6 +714,7 @@ reference_answer = "Dielektrines pirštines, skirtas darbui iki 1000 V įtampos.
 key_elements = ["dielektrinės pirštinės darbui iki 1000 V įtampos"]
 accepted_variants = ["1 kV", "1000 voltų"]
 evidence = ["dielektrines pirštines, skirtas darbui iki 1000 V įtampos"]
+expected_quotes = [["- dielektrines pirštines, skirtas darbui iki 1000 V įtampos, kai keičiate šilumos skaitiklį su elektros maitinimu;"]]
 
 [[questions]]
 id = "Q43"
@@ -686,6 +728,7 @@ reference_answer = "Per 2 valandas programėlėje „Sauga“; taip pat reikia p
 key_elements = ["per 2 valandas", "programėlėje „Sauga“"]
 accepted_variants = ["per dvi valandas", "Sauga programėlė"]
 evidence = ["per 2 valandas praneškite programėlėje „Sauga“"]
+expected_quotes = [["Apie bet kokį nelaimingą atsitikimą ar pavojingą įvykį per 2 valandas praneškite programėlėje „Sauga\" ir paskambinkite brigadininkei."], ["Apie bet kokį nelaimingą atsitikimą ar pavojingą įvykį per 2 valandas praneškite programėlėje „Sauga\" ir paskambinkite brigadininkei."]]
 
 [[questions]]
 id = "Q44"
@@ -699,6 +742,7 @@ reference_answer = "Kiekvieną penktadienį iki 16:00, programėlėje „Montuok
 key_elements = ["kiekvieną penktadienį iki 16:00"]
 accepted_variants = ["penktadieniais iki 16 val."]
 evidence = ["kiekvieną penktadienį iki 16:00"]
+expected_quotes = [["Kilometražo žurnalą programėlėje „Montuok\" užpildykite kiekvieną penktadienį iki 16:00: įrašykite visų savaitės kelionių pradžios ir pabaigos ridą."]]
 
 [[questions]]
 id = "Q45"
@@ -712,6 +756,7 @@ reference_answer = "Kas 6 mėnesius, sandėlyje."
 key_elements = ["kas 6 mėnesius"]
 accepted_variants = ["kas pusmetį", "du kartus per metus"]
 evidence = ["kas 6 mėnesius sandėlyje"]
+expected_quotes = [["Įtampos testeris, Kiekis = 1. Įtampos testeris, Patikra = kas 6 mėnesius sandėlyje."]]
 
 [[questions]]
 id = "Q46"
@@ -725,6 +770,7 @@ reference_answer = "Dieną prieš keitimą, tarp 8:00 ir 18:00, ir patvirtinti a
 key_elements = ["dieną prieš keitimą", "tarp 8:00 ir 18:00"]
 accepted_variants = ["išvakarėse", "nuo 8 iki 18 val."]
 evidence = ["Dieną prieš keitimą paskambinkite klientui tarp 8:00 ir 18:00"]
+expected_quotes = [["Dieną prieš keitimą paskambinkite klientui tarp 8:00 ir 18:00 ir patvirtinkite apsilankymo laiką."], ["Dieną prieš keitimą paskambinkite klientui tarp 8:00 ir 18:00 ir patvirtinkite apsilankymo laiką.", "rieš keitimą paskambinkite klientui tarp 8:00 ir 18:00 ir patvirtinkite apsilankymo laiką."]]
 
 [[questions]]
 id = "Q47"
@@ -738,6 +784,7 @@ reference_answer = "Per 5 darbo dienas, su pritvirtinta etikete."
 key_elements = ["per 5 darbo dienas"]
 accepted_variants = ["per penkias darbo dienas"]
 evidence = ["grąžinkite į sandėlį per 5 darbo dienas"]
+expected_quotes = [["Seną skaitiklį su pritvirtinta etikete grąžinkite į sandėlį per 5 darbo dienas."]]
 
 [[questions]]
 id = "Q48"
@@ -751,6 +798,7 @@ reference_answer = "2 kartus valandinio atlygio (jei viršvalandžius iš anksto
 key_elements = ["2 kartus valandinio atlygio"]
 accepted_variants = ["dvigubai", "dvigubas valandinis atlygis"]
 evidence = ["2 kartus valandinio atlygio"]
+expected_quotes = [["Savaitgalį, Apmokėjimas = 2 kartus valandinio atlygio."]]
 
 [[questions]]
 id = "Q49"
@@ -764,6 +812,7 @@ reference_answer = "Maždaug kartą per 6 savaites; grafiką ketvirčiui sudaro 
 key_elements = ["maždaug kartą per 6 savaites"]
 accepted_variants = ["kas šešias savaites"]
 evidence = ["maždaug kartą per 6 savaites"]
+expected_quotes = [["Kiekvienas montuotojas budi maždaug kartą per 6 savaites; budėjimų grafiką ketvirčiui iš anksto sudaro brigadininkė."]]
 
 [[questions]]
 id = "U11"
