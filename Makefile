@@ -22,7 +22,8 @@
 #
 # GPU=1 gives the local model runtime the machine's NVIDIA GPUs (compose.gpu.yaml): `make up GPU=1`,
 # `make demo GPU=1`. Without it the runtime works on the processor. GPU=runtime gives them to the runtime alone, with
-# its settings for a GPU of 8 GB (compose.gpu-runtime.yaml): `make up GPU=runtime`, `make demo GPU=runtime`.
+# its settings for a GPU of 8 GB (compose.gpu-runtime.yaml): `make up GPU=runtime`, `make demo GPU=runtime`; beside
+# it, `make embedding-on-processor MODEL=<name>` keeps the embedding model on the processor.
 #
 # Ordinary settings are in production.env, made from production.env.example when missing; providers.toml (from
 # providers.example.toml) registers the providers of models.
@@ -53,10 +54,10 @@ COMPOSE = docker compose --env-file $(ENV_FILE) $(COMPOSE_FILES)
 SECRET_FILES := data_keys postgres_password database_url_superuser database_url_owner database_url_api \
 	database_url_worker database_url_expirer
 
-.PHONY: help secrets files models setup admin up down logs upgrade demo trust test-build scan backup recipient restore data-key
+.PHONY: help secrets files models embedding-on-processor setup admin up down logs upgrade demo trust test-build scan backup recipient restore data-key
 
 help:
-	@sed -n '3,25p' Makefile | sed 's/^# \{0,1\}//'
+	@sed -n '3,26p' Makefile | sed 's/^# \{0,1\}//'
 
 $(ENV_FILE):
 	cp production.env.example $@
@@ -113,6 +114,20 @@ models: files
 	if [ -z "$$models" ]; then echo "No default model is the local runtime's: nothing to fetch."; \
 	else echo "fetching:" $$models; $(COMPOSE) run --rm models $$models; fi; \
 	$(COMPOSE) run --rm tei-models
+
+# For a GPU the answering model fills (compose.gpu-runtime.yaml): the embedding model, named here by the operator as
+# providers.toml names it, so that no second list of models exists, is kept on the processor. In the runtime's volume
+# it is made anew under its own name, from itself, with the runtime's parameter `num_gpu 0`; the wiki, which asks for
+# it by its name and gives no option, then gets it on the processor. The wiki must be running and the model fetched.
+# The way back is to fetch the model again: `make models` writes its manifest as published, so after it this command
+# is run again where the model is to stay on the processor.
+embedding-on-processor: $(ENV_FILE)
+	@set -eu; \
+	refuse() { echo "make: $$1" >&2; exit 1; }; \
+	[ -n "$(MODEL)" ] || refuse "Name the embedding model as providers.toml names it: make embedding-on-processor MODEL=<name>"; \
+	$(COMPOSE) exec -T ollama /bin/sh -euc \
+		'file=$$(mktemp); printf "FROM %s\nPARAMETER num_gpu 0\n" "$$1" > "$$file"; ollama create "$$1" -f "$$file"; rm "$$file"' \
+		embedding-on-processor "$(MODEL)"
 
 # One-off containers, removed when done. Starting the wiki never changes the database's structure.
 setup: files

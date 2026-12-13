@@ -651,3 +651,68 @@ def test_make_gives_the_gpu_to_all_three_to_the_runtime_alone_or_to_none_as_the_
         ("GPU=1",): [PRODUCTION, GPU_TO_ALL_THREE, *its_own],
         ("GPU=runtime",): [PRODUCTION, GPU_TO_THE_RUNTIME, *its_own],
     }
+
+
+# Stands in for Docker: keeps what it was asked, then runs here what it was to run in the runtime's container.
+DOCKER_STAND_IN = """#!/bin/sh
+printf '%s\\n' "$*" >> "$ASKED/docker"
+while [ "$#" -gt 0 ] && [ "$1" != ollama ]; do shift; done
+shift
+exec "$@"
+"""
+# Stands in for the runtime's command in its container: keeps the model it was to create and what it was to create
+# it from.
+RUNTIME_STAND_IN = """#!/bin/sh
+[ "$1" = create ] && [ "$3" = -f ] || exit 2
+printf '%s' "$2" > "$ASKED/created"
+cat "$4" > "$ASKED/created-from"
+"""
+
+
+def make_with_stand_ins(folder: Path, *arguments: str) -> subprocess.CompletedProcess:
+    """`make` run where Docker and the runtime's command are stand-ins, which keep in `folder` what they were asked.
+
+    The installation's environment file is one in `folder` too, so none is made in the checkout.
+    """
+    commands = folder / "commands"
+    commands.mkdir()
+    for name, script in (("docker", DOCKER_STAND_IN), ("ollama", RUNTIME_STAND_IN)):
+        (commands / name).write_text(script, encoding="utf-8")
+        (commands / name).chmod(0o755)
+    path = f"{commands}:/usr/bin:/bin"
+    # Neither Docker nor a runtime of this machine is ever asked.
+    assert shutil.which("docker", path=path) == str(commands / "docker")
+    assert shutil.which("ollama", path=path) == str(commands / "ollama")
+    return subprocess.run(
+        ["make", *arguments, f"ENV_FILE={folder / 'production.env'}"],
+        cwd=ROOT,
+        env={"PATH": path, "ASKED": str(folder)},
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+
+
+@needs_make
+def test_the_embedding_model_the_operator_names_is_kept_on_the_processor_in_the_runtimes_container(
+    tmp_path: Path,
+) -> None:
+    result = make_with_stand_ins(tmp_path, "embedding-on-processor", "MODEL=bge-m3")
+
+    assert result.returncode == 0, result.stderr
+    [asked] = (tmp_path / "docker").read_text(encoding="utf-8").splitlines()
+    assert re.match(rf"compose .*-f {re.escape(PRODUCTION)} exec (-T )?ollama ", asked)
+    # The model is made anew under its own name from itself, with the runtime's parameter that keeps it off the GPU.
+    assert (tmp_path / "created").read_text(encoding="utf-8") == "bge-m3"
+    assert (tmp_path / "created-from").read_text(encoding="utf-8") == "FROM bge-m3\nPARAMETER num_gpu 0\n"
+
+
+@needs_make
+def test_keeping_the_embedding_model_on_the_processor_is_refused_before_docker_is_asked_when_no_model_is_named(
+    tmp_path: Path,
+) -> None:
+    result = make_with_stand_ins(tmp_path, "embedding-on-processor")
+
+    assert result.returncode != 0
+    assert "make embedding-on-processor MODEL=" in result.stderr
+    assert not (tmp_path / "docker").exists()
