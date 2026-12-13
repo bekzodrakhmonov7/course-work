@@ -14,8 +14,9 @@
 # or three quotes, every one a sentence of the current version of its page, word for word, in the order a sentence of
 # an answer would name them; the pages of one set may differ. Joined as the assistant joins them, they are the premise.
 # Each is also a sentence as the wiki gives it of the passages it stores, so none holds a dash or a quotation mark that
-# the reading of a page writes otherwise, and none begins with a number, which the cut into sentences joins to the
-# sentence before it where a passage begins with the end of the one before.
+# the reading of a page writes otherwise, none begins with a number, which the cut into sentences joins to the
+# sentence before it where a passage begins with the end of the one before, and none is the first sentence after a
+# table or list whose last line ends without a full stop, which is joined to that line in the same way.
 # A correct sentence follows from the quotes taken together; a distorted one changes one thing in it, as above. The
 # group is reported apart, by number of quotes and language, and takes no part in the checking limit.
 
