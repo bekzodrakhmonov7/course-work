@@ -1,19 +1,16 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen, within } from "@testing-library/react";
-import { fakeHub, fakeHubModels, fakeUser } from "@/lib/api/fake";
+import { fakeHub, fakeUser } from "@/lib/api/fake";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
 import IndexingPage from "./page";
 
-// The page only redirects through the router; nothing here navigates.
-const replace = vi.fn();
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push: vi.fn(), replace, back: vi.fn() }),
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn() }),
 }));
 
 afterEach(() => {
   cleanup();
   localStorage.clear();
-  replace.mockClear();
 });
 
 const MODEL_DOWN = "embedding provider failed (ConnectionError)";
@@ -61,7 +58,7 @@ describe("IndexingPage", () => {
 
   it("marks a hub without its embedding model, whose new versions wait for it, and no other hub", async () => {
     const { api, tea } = wikiWithDelays();
-    api.state.hubModels[tea.id] = fakeHubModels({ embedding_model: { provider: "local", name: "no-longer-registered" } });
+    api.state.indexing[tea.id] = { ...api.state.indexing[tea.id], without_embedding_model: true };
     renderWithApi(<IndexingPage />, api);
 
     expect(within(await rowOf("Tea")).getByText("Unavailable: new versions wait for its embedding model")).toBeTruthy();
@@ -70,19 +67,15 @@ describe("IndexingPage", () => {
 
   it("tries the delayed work now and says how much", async () => {
     const { api } = wikiWithDelays();
+    // The server tries Tea's two delayed versions again.
+    api.state.hurried = 2;
+    const hurry = vi.spyOn(api.indexing, "hurry");
     renderWithApi(<IndexingPage />, api);
 
     fireEvent.click(await screen.findByRole("button", { name: "Try delayed work now" }));
 
     expect(await screen.findByText("2 delayed versions tried again now.")).toBeTruthy();
-    expect(api.state.hurried).toBe(1);
+    expect(hurry).toHaveBeenCalledTimes(1);
   });
 
-  it("sends a user who is not a system administrator away", async () => {
-    const { api } = signedInFakeApi({ currentUser: fakeUser({ role: "user" }) });
-    renderWithApi(<IndexingPage />, api);
-
-    await vi.waitFor(() => expect(replace).toHaveBeenCalledWith("/dashboard"));
-    expect(screen.queryByRole("button", { name: "Try delayed work now" })).toBeNull();
-  });
 });

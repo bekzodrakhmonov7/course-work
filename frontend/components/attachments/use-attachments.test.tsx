@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import type { AttachmentPublic } from "@/lib/api";
 import { fakeHub, fakeMembership, fakePage, fakeUser, type FakeApi } from "@/lib/api/fake";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
+import { hubAccessRequired } from "@/test/refusals";
 import { useAttachments } from "./use-attachments";
 
 const HUB = "hub-1";
@@ -23,6 +24,7 @@ function attachment(overrides: Partial<AttachmentPublic>): AttachmentPublic {
     is_searchable: true,
     version_count: 1,
     current_version_number: 1,
+    index_status: null,
     ...overrides,
   };
 }
@@ -120,6 +122,7 @@ describe("useAttachments", () => {
   it("shows no image to someone who is no longer a member of the hub", async () => {
     const api = setup();
     api.state.members = [];
+    api.refuse("attachments.download", hubAccessRequired());
     const { container } = renderWithApi(
       <Content html='<img src="attachment:img-1">' attachments={[IMAGE, DOC]} />,
       api

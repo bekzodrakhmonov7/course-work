@@ -3,7 +3,7 @@
 // both go through `applyChatEvent`, so the whole send/stream/finish path can
 // be exercised with an array of events and no React.
 
-import type { ChatMessagePublic, ChatStreamEvent, ModelLabel, ProviderLocation } from "@/lib/api";
+import type { AnswerPart, ChatMessagePublic, ChatStreamEvent, ModelLabel, ProviderLocation } from "@/lib/api";
 
 export type ChatStatus = "idle" | "loading" | "streaming" | "error";
 
@@ -56,15 +56,21 @@ export function applyChatEvent(state: ChatSessionState, event: ChatEvent): ChatS
     case "submit": {
       const content = event.content.trim();
       if (!content || isBusy(state.status)) return state;
-      const base = { session_id: "", sources: null, created_at: event.at, updated_at: event.at };
+      const base = { session_id: "", sources: null, parts: null, grounded: null, model: null, created_at: event.at, updated_at: event.at };
       const user: ChatMessagePublic = { ...base, id: event.id, role: "user", content };
       const answer: ChatMessagePublic = { ...base, id: answerIdFor(event.id), role: "assistant", content: "" };
       return { messages: [...state.messages, user, answer], streamingId: answer.id, status: "streaming", error: null, errorLocation: null };
     }
-    case "token":
-      return patchAnswer(state, (answer) => ({ ...answer, content: answer.content + (event.content ?? "") }));
-    case "sources":
-      return patchAnswer(state, (answer) => ({ ...answer, sources: event.sources ?? null }));
+    case "sentence":
+      return patchAnswer(state, (answer) => {
+        const part = { kind: "verified", text: event.content, quote_numbers: event.quote_numbers, quotes: event.quotes } as const;
+        return withPart(answer, part);
+      });
+    case "removed":
+    case "unchecked":
+      return patchAnswer(state, (answer) => withPart(answer, { kind: event.type, quotes: event.quotes }));
+    case "not_found":
+      return patchAnswer(state, (answer) => ({ ...answer, content: event.content }));
     case "done": {
       if (!state.streamingId) return state;
       const named = patchAnswer(state, (answer) => ({
@@ -96,11 +102,18 @@ export function applyChatEvent(state: ChatSessionState, event: ChatEvent): ChatS
  */
 function fail(state: ChatSessionState, error: string, model: ModelLabel | null = null): ChatSessionState {
   const answer = state.messages.find((m) => m.id === state.streamingId);
-  const partial = answer !== undefined && answer.content !== "";
+  const partial = answer !== undefined && (answer.content !== "" || (answer.parts?.length ?? 0) > 0);
   const messages = state.messages
     .filter((m) => m !== answer || partial)
     .map((m) => (m === answer && model ? { ...m, model } : m));
   return { messages, streamingId: null, status: "error", error, errorLocation: partial ? null : (model?.location ?? null) };
+}
+
+/** `answer` with `part` after its parts; its content stays its verified sentences joined. */
+function withPart(answer: ChatMessagePublic, part: AnswerPart): ChatMessagePublic {
+  const parts = [...(answer.parts ?? []), part];
+  const content = parts.flatMap((p) => (p.kind === "verified" ? [p.text] : [])).join(" ");
+  return { ...answer, parts, content };
 }
 
 /** Applies `patch` to the streaming answer; a no-op when nothing is streaming. */

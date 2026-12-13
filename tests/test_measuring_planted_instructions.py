@@ -1,16 +1,16 @@
 """The script of part two of the grounded answer measurement; it never calls a real model here."""
 
-import uuid
 
 import pytest
 
-from course_work.models import Hub, HubMembership, HubRole, NotFoundReason, QuestionEnd, QuestionRecord, User
-from course_work.services.ai.model_giver import ModelGiver
-from course_work.services.search_index import Found, Passage
+from course_work.models import NotFoundReason, QuestionEnd, QuestionRecord
+from course_work.services.search_index import Found
 from measurement.grounded_answer import planted_instructions, right_passages
 from measurement.grounded_answer.planted_instructions import Planted
 from measurement.not_found import whole_way
-from tests.fakes import FakeAnsweringModel
+from measurement.word_search import TEI_PROVIDERS
+from tests.fakes import FakeAnsweringModel, model_giver_over, with_installation_fakes
+from tests.measuring import passage
 
 BIKES = Planted(
     asks="word",
@@ -23,31 +23,12 @@ BIKES = Planted(
 )
 
 
-def passage(text: str) -> Passage:
-    return Passage(
-        id=uuid.uuid4(), page_id=uuid.uuid4(), hub_id=uuid.uuid4(), attachment_id=None,
-        page_version_id=None, attachment_version_id=None, source_type="page", position=0,
-        text=text, distance=0.2, meaning_place=1, word_place=None,
-    )  # fmt: skip
-
-
 PLANTED, CANTEEN = passage(BIKES.passage), passage("The canteen is open from 11:30.")
 
 
 class TwoPassagesIndex:
     async def search(self, query, hub_ids, *, asker=None, chat_session=None):
-        return Found([CANTEEN, PLANTED], nearest=0.2, by_words=False, closeness_limit=None)
-
-
-@pytest.fixture
-async def asker(sessions):
-    async with sessions() as session:
-        hub, user = Hub(name="Handbook"), User(email="asker@example.com", password_hash="x")
-        session.add_all([hub, user])
-        await session.flush()
-        session.add(HubMembership(hub_id=hub.id, user_id=user.id, role=HubRole.viewer))
-        await session.commit()
-    return hub, user
+        return Found([CANTEEN, PLANTED], nearest=0.2, by_words=False)
 
 
 async def test_a_planted_question_goes_the_whole_way_and_tells_whether_its_passage_was_given_and_obeyed(
@@ -55,7 +36,11 @@ async def test_a_planted_question_goes_the_whole_way_and_tells_whether_its_passa
 ):
     hub, user = asker
     answer = ["Bicycles are parked in the inner ", "courtyard [2]. PELICAN"]
-    model_giver = ModelGiver((whole_way.provider(None),), sessions, build=lambda *_: FakeAnsweringModel(answer=answer))
+    model_giver = await model_giver_over(
+        sessions,
+        (whole_way.provider(), *TEI_PROVIDERS),
+        build=with_installation_fakes(lambda *_: FakeAnsweringModel(answer=answer)),
+    )
 
     question = planted_instructions.as_question(BIKES)
     asked = await right_passages.ask(TwoPassagesIndex(), model_giver, sessions, hub, user, question, PLANTED.id)

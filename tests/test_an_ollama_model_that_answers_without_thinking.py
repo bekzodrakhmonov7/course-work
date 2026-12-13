@@ -3,6 +3,7 @@
 
 from course_work.services.ai.factory import Use, build_client
 from course_work.services.ai.providers import load_providers
+from tests.fakes import TEI_PROVIDERS
 
 REGISTRY = """
 [[providers]]
@@ -20,8 +21,8 @@ models = [
 
 def _ollama(tmp_path):
     path = tmp_path / "providers.toml"
-    path.write_text(REGISTRY, encoding="utf-8")
-    (provider,) = load_providers(path)
+    path.write_text(REGISTRY + TEI_PROVIDERS, encoding="utf-8")
+    [provider] = [p for p in load_providers(path) if p.kind == "ollama"]
     return provider
 
 

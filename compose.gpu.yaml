@@ -3,12 +3,21 @@
 #
 #   docker compose -f compose.development.yaml -f compose.gpu.yaml up -d --wait
 #   make up GPU=1                                                                 (the production project)
+#
+# The reranking model and the checking model, where the file on top runs them, get the GPUs too, in TEI's CUDA image
+# (TEI_GPU_IMAGE, 1.10 or later; another tag for a GPU other than Ampere, see TEI's README).
 services:
   ollama:
-    deploy:
+    deploy: &gpus
       resources:
         reservations:
           devices:
             - driver: nvidia
               count: all
               capabilities: [gpu]
+  reranking:
+    image: &tei-gpu-image ${TEI_GPU_IMAGE:-ghcr.io/huggingface/text-embeddings-inference:cuda-1.10.1}
+    deploy: *gpus
+  checking:
+    image: *tei-gpu-image
+    deploy: *gpus

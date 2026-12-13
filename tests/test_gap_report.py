@@ -10,6 +10,7 @@ import asyncio
 from datetime import timedelta
 from types import SimpleNamespace
 
+from tests.answers import ask_writing, below_the_relevance_limit, handbook
 from tests.api import (
     WikiClient,
     add_system_administrator,
@@ -20,15 +21,14 @@ from tests.api import (
     signed_in,
     time_passes,
 )
-from tests.hubs import add_member, create_hub, remove_member
-from tests.test_archiving_hubs import archive
-from tests.test_chat import start_session
-from tests.test_keeping_question_records import ask_in_the_past, run_the_removal
-from tests.test_not_found import ask, handbook, records
-from tests.test_question_records import ask_and_leave
+from tests.chat import start_session
+from tests.hubs import add_member, archive, create_hub, remove_member
+from tests.question_records import ask_and_leave, ask_in_the_past, records, run_the_removal
 
-UNRELATED = ["[[NOT FOUND: unrelated]]"]
-UNANSWERED = ["[[NOT FOUND: unanswered]]"]
+# What a model writes that names no quote: the question ends "not found", unanswered. A question ends unrelated
+# without the model (the relevance limit, `below_the_relevance_limit`).
+UNANSWERED = ["The handbook does not tell."]
+UNRELATED = UNANSWERED  # the reason does not matter where it is used
 
 
 async def gap_report(client: WikiClient, hub_id: str, headers: dict) -> list[dict]:
@@ -39,9 +39,9 @@ async def gap_report(client: WikiClient, hub_id: str, headers: dict) -> list[dic
 
 async def test_a_question_asked_twice_is_one_gap_counted_twice_with_the_day_it_was_last_asked(client: WikiClient):
     token, hub_id, session_id = await handbook(client)
-    await ask(client, token, session_id, "What about holidays?", UNANSWERED)
+    await ask_writing(client, token, session_id, "What about holidays?", UNANSWERED)
     await time_passes(client, days=1)
-    await ask(client, token, session_id, "What about holidays?", UNANSWERED)
+    await ask_writing(client, token, session_id, "What about holidays?", UNANSWERED)
 
     assert await gap_report(client, hub_id, auth_header(token)) == [
         {"question": "What about holidays?", "times_asked": 2, "last_asked_on": "2026-11-18", "reason": "unanswered"},
@@ -50,10 +50,12 @@ async def test_a_question_asked_twice_is_one_gap_counted_twice_with_the_day_it_w
 
 async def test_a_gap_shows_the_utc_day_and_reason_of_its_latest_asking_and_no_time(client: WikiClient):
     token, hub_id, session_id = await handbook(client)
-    await ask(client, token, session_id, "What about holidays?", UNANSWERED)
+    await ask_writing(client, token, session_id, "What about holidays?", UNANSWERED)
     # From 09:30 on the 17th to 23:30 on the 19th, UTC.
     await time_passes(client, days=2, hours=14)
-    await ask(client, token, session_id, "What about holidays?", UNRELATED)
+    # The first question of a new session, its best sentence below the relevance limit: unrelated.
+    below_the_relevance_limit(client)
+    await ask_writing(client, token, await start_session(client, token, hub_id), "What about holidays?", UNANSWERED)
 
     assert await gap_report(client, hub_id, auth_header(token)) == [
         {"question": "What about holidays?", "times_asked": 2, "last_asked_on": "2026-11-19", "reason": "unrelated"},
@@ -63,11 +65,11 @@ async def test_a_gap_shows_the_utc_day_and_reason_of_its_latest_asking_and_no_ti
 async def test_the_most_asked_gaps_come_first_and_the_most_recently_asked_between_equals(client: WikiClient):
     token, hub_id, session_id = await handbook(client)
     for question in ("Where is the canteen?", "Who signs form F-17?", "Where is the canteen?", "Where do I park?"):
-        await ask(client, token, session_id, question, UNRELATED)
+        await ask_writing(client, token, session_id, question, UNRELATED)
         client.clock.pass_(minutes=1)
     # Differently worded questions stay apart, and a question in Cyrillic keeps its letters (й is not и).
     for question in ("Где мой отпуск?", "Где мои отпуск?"):
-        await ask(client, token, session_id, question, UNANSWERED)
+        await ask_writing(client, token, session_id, question, UNANSWERED)
         client.clock.pass_(minutes=1)
 
     report = await gap_report(client, hub_id, auth_header(token))
@@ -92,7 +94,7 @@ async def test_case_spacing_end_punctuation_and_latin_marks_fold_into_one_gap_sh
         "How do I book leave, then?",
         "...HOW DO I BOOK LEAVE!!",
     ):
-        await ask(client, token, session_id, question, UNRELATED)
+        await ask_writing(client, token, session_id, question, UNRELATED)
         client.clock.pass_(minutes=1)
 
     report = await gap_report(client, hub_id, auth_header(token))
@@ -106,8 +108,8 @@ async def test_case_spacing_end_punctuation_and_latin_marks_fold_into_one_gap_sh
 
 async def test_answered_and_failed_questions_and_another_hubs_are_not_in_the_report(client: WikiClient):
     token, hub_id, session_id = await handbook(client)
-    await ask(client, token, session_id, "What about holidays?", UNANSWERED)
-    await ask(client, token, session_id, "handbook", ["The handbook says so."])
+    await ask_writing(client, token, session_id, "What about holidays?", UNANSWERED)
+    await ask_writing(client, token, session_id, "handbook", ["The handbook says so [1]."])
 
     async def answer_then_fail(messages):
         yield SimpleNamespace(content="The hand")
@@ -119,7 +121,7 @@ async def test_answered_and_failed_questions_and_another_hubs_are_not_in_the_rep
     )
     assert failed.status_code == 200, failed.text
     other = await create_hub(client, token, "Other")
-    await ask(client, token, await start_session(client, token, other["id"]), "Anything?", [])
+    await ask_writing(client, token, await start_session(client, token, other["id"]), "Anything?", [])
     assert sorted(r.end for r in await records(client)) == ["answered", "failed", "not_found", "not_found"]
 
     assert [g["question"] for g in await gap_report(client, hub_id, auth_header(token))] == ["What about holidays?"]
@@ -127,10 +129,10 @@ async def test_answered_and_failed_questions_and_another_hubs_are_not_in_the_rep
 
 async def test_a_question_the_asker_stops_is_not_counted(client: WikiClient):
     token, hub_id, session_id = await handbook(client)
-    await ask(client, token, session_id, "What about holidays?", UNANSWERED)
+    await ask_writing(client, token, session_id, "What about holidays?", UNANSWERED)
 
     async def answer_slowly(messages):
-        yield SimpleNamespace(content="The hand")
+        yield SimpleNamespace(content="Handbook [1]. The hand")
         await asyncio.Event().wait()  # the rest never comes before the asker leaves
 
     client.providers.local.answering = SimpleNamespace(astream=answer_slowly)
@@ -147,8 +149,8 @@ async def test_a_question_stays_counted_after_its_chat_session_is_deleted_and_it
     await add_member(client, token, hub_id, asker["id"], "viewer")
     asker_token = await login(client, "asker2@example.com")
     asker_session = await start_session(client, asker_token, hub_id)
-    await ask(client, asker_token, asker_session, "What about holidays?", UNANSWERED)
-    await ask(client, token, session_id, "What about holidays?", UNANSWERED)
+    await ask_writing(client, asker_token, asker_session, "What about holidays?", UNANSWERED)
+    await ask_writing(client, token, session_id, "What about holidays?", UNANSWERED)
 
     deleted = await client.delete(f"/chat/sessions/{asker_session}", headers=auth_header(asker_token))
     assert deleted.status_code == 204
@@ -162,10 +164,10 @@ async def test_a_question_stays_counted_after_its_chat_session_is_deleted_and_it
 async def test_a_record_removed_at_the_end_of_its_period_no_longer_counts(client: WikiClient):
     ask_in_the_past(client)
     token, hub_id, session_id = await handbook(client)
-    await ask(client, token, session_id, "What about holidays?", UNANSWERED)
-    await ask(client, token, session_id, "Where do I park?", UNRELATED)
+    await ask_writing(client, token, session_id, "What about holidays?", UNANSWERED)
+    await ask_writing(client, token, session_id, "Where do I park?", UNRELATED)
     await time_passes(client, days=1)
-    await ask(client, token, session_id, "What about holidays?", UNANSWERED)
+    await ask_writing(client, token, session_id, "What about holidays?", UNANSWERED)
 
     await time_passes(client, to=(await records(client))[0].kept_until + timedelta(minutes=1))
     await run_the_removal(client)
@@ -177,7 +179,7 @@ async def test_a_record_removed_at_the_end_of_its_period_no_longer_counts(client
 
 async def test_only_an_editor_or_hub_administrator_of_the_hub_reads_the_report(client: WikiClient):
     token, hub_id, session_id = await handbook(client)
-    await ask(client, token, session_id, "What about holidays?", UNANSWERED)
+    await ask_writing(client, token, session_id, "What about holidays?", UNANSWERED)
     editor = await add_user(client, "editor@example.com")
     viewer = await add_user(client, "viewer@example.com")
     stranger = await add_user(client, "stranger@example.com")
@@ -207,12 +209,12 @@ async def test_only_an_editor_or_hub_administrator_of_the_hub_reads_the_report(c
 
 async def test_the_report_is_read_in_a_hub_without_its_embedding_model_and_in_an_archived_hub(client: WikiClient):
     token, hub_id, session_id = await handbook(client)
-    await ask(client, token, session_id, "What about holidays?", UNANSWERED)
+    await ask_writing(client, token, session_id, "What about holidays?", UNANSWERED)
 
-    client.providers.unregister("local", "fake-embedding")
+    await client.providers.unregister("local", "fake-embedding")
     assert (await client.get(f"/hubs/{hub_id}", headers=auth_header(token))).json()["without_embedding_model"] is True
     assert [g["question"] for g in await gap_report(client, hub_id, auth_header(token))] == ["What about holidays?"]
-    client.providers.restore()
+    await client.providers.restore()
 
     assert [g["question"] for g in await gap_report(client, hub_id, auth_header(token))] == ["What about holidays?"]
 
@@ -224,7 +226,7 @@ async def test_each_opening_is_one_gap_report_viewed_event_with_the_actor_and_th
     client: WikiClient,
 ):
     token, hub_id, session_id = await handbook(client)
-    await ask(client, token, session_id, "What about holidays?", UNANSWERED)
+    await ask_writing(client, token, session_id, "What about holidays?", UNANSWERED)
     editor = await add_user(client, "editor@example.com")
     viewer = await add_user(client, "viewer@example.com")
     for user, role in ((editor, "editor"), (viewer, "viewer")):

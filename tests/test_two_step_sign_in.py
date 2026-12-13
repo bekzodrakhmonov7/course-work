@@ -7,45 +7,35 @@ times a minute.
 """
 
 import asyncio
+import os
 from urllib.parse import parse_qs, unquote, urlsplit
 
-import pyotp
-from cryptography.fernet import Fernet
 from sqlalchemy import text
 
-from tests.api import LOCKED_OUT, PASSWORD, WRONG_PASSWORD, WikiClient, add_user, auth_header, from_elsewhere, security_events, session_cookie_in, session_token_in, signed_in
+from course_work.data_keys import DataKeys
 
-CODE_NEEDED = {"detail": "Enter the code from your authenticator.", "code": "code_needed", "remembered_browser_days": 7}
-WRONG_CODE = {"detail": "That code is not correct.", "code": "wrong_code"}
-
-
-def code_of(client: WikiClient, secret: str, *, steps_ago: int = 0) -> str:
-    """The code an authenticator holding `secret` shows now, or showed that many 30-second steps ago."""
-    return pyotp.TOTP(secret).at(client.clock(), counter_offset=-steps_ago)
-
-
-def a_wrong_code(client: WikiClient, secret: str) -> str:
-    """Six digits that no step near now gives."""
-    near = {pyotp.TOTP(secret).at(client.clock(), counter_offset=offset) for offset in (-1, 0, 1)}
-    return next(code for code in ("000000", "111111", "222222", "333333") if code not in near)
-
-
-async def sign_in(client: WikiClient, email: str, password: str = PASSWORD, code: str | None = None):
-    form = {"username": email, "password": password}
-    if code is not None:
-        form["code"] = code
-    async with from_elsewhere(client) as someone:
-        return await someone.post("/auth/token", data=form)
-
-
-async def begin_set_up(client: WikiClient, header: dict, password: str = PASSWORD):
-    async with from_elsewhere(client) as someone:
-        return await someone.post("/auth/authenticator/set-up", json={"password": password}, headers=header)
-
-
-async def complete_set_up(client: WikiClient, header: dict, code: str):
-    async with from_elsewhere(client) as someone:
-        return await someone.post("/auth/authenticator/confirm", json={"code": code}, headers=header)
+from tests.api import (
+    LOCKED_OUT,
+    PASSWORD,
+    WRONG_PASSWORD,
+    WikiClient,
+    add_user,
+    auth_header,
+    security_events,
+    session_cookie_in,
+    session_token_in,
+    signed_in,
+)
+from tests.data_keys import key_line, with_a_newer_key
+from tests.two_step import (
+    CODE_NEEDED,
+    WRONG_CODE,
+    a_wrong_code,
+    begin_set_up,
+    code_of,
+    complete_set_up,
+    sign_in,
+)
 
 
 async def add_user_with_authenticator(client: WikiClient, email: str) -> str:
@@ -185,22 +175,70 @@ async def test_the_database_holds_no_secret_in_the_clear(client):
     assert all(secret not in str(value) for value in row)
 
 
-async def test_a_secret_kept_under_another_key_is_refused_with_what_to_do_and_is_not_a_failed_sign_in(client):
+UNREADABLE = {
+    "detail": "Your authenticator can no longer be read by this wiki. Ask a system administrator to reset it.",
+    "code": "authenticator_unreadable",
+}
+
+
+def add_a_newer_data_key(client: WikiClient, number: int) -> str:
+    """Add a data key numbered `number` to the wiki's, as the operator does and restarts; the data keys now."""
+    keys = with_a_newer_key(os.environ["WIKI_DATA_KEYS"], number)
+    client.app.state.data_keys = DataKeys.parse(keys)
+    return keys
+
+
+async def test_a_secret_kept_under_a_key_no_longer_in_the_file_is_refused_with_what_to_do_and_is_not_a_failed_sign_in(
+    client,
+):
     secret = await add_user_with_authenticator(client, "nina@example.com")
-    # As after a change of the wiki's secret key: what is stored was encrypted with a key the wiki no longer has.
-    under_another_key = Fernet(Fernet.generate_key()).encrypt(secret.encode()).decode()
-    async with client.sessions() as session:
-        await session.execute(text("UPDATE authenticators SET secret_encrypted = :secret"), {"secret": under_another_key})
-        await session.commit()
+    # As after the operator removed the data key it was written with.
+    client.app.state.data_keys = DataKeys.parse(key_line(2))
 
     for _ in range(6):
         response = await sign_in(client, "nina@example.com", code=code_of(client, secret))
 
     assert response.status_code == 409
-    assert response.json() == {
-        "detail": "Your authenticator can no longer be read by this wiki. Ask a system administrator to reset it.",
-        "code": "authenticator_unreadable",
-    }
+    assert response.json() == UNREADABLE
+
+
+async def test_a_secret_moved_onto_another_user_is_refused_with_what_to_do(client):
+    await add_user_with_authenticator(client, "nina@example.com")
+    omars = await add_user_with_authenticator(client, "omar@example.com")
+    async with client.sessions() as session:
+        await session.execute(
+            text(
+                "UPDATE authenticators SET secret_encrypted = (SELECT a.secret_encrypted FROM authenticators a"
+                " JOIN users u ON u.id = a.user_id WHERE u.email = 'nina@example.com')"
+                " WHERE user_id = (SELECT id FROM users WHERE email = 'omar@example.com')"
+            )
+        )
+        await session.commit()
+
+    response = await sign_in(client, "omar@example.com", code=code_of(client, omars))
+
+    assert response.status_code == 409
+    assert response.json() == UNREADABLE
+
+
+async def test_a_secret_written_under_an_older_data_key_still_accepts_codes_after_a_newer_one_is_added(client):
+    secret = await add_user_with_authenticator(client, "nina@example.com")
+
+    add_a_newer_data_key(client, 2)
+
+    assert (await sign_in(client, "nina@example.com", code=code_of(client, secret))).status_code == 200
+
+
+async def test_a_new_secret_is_written_under_the_newest_data_key(client):
+    older = await add_user_with_authenticator(client, "nina@example.com")
+    keys = add_a_newer_data_key(client, 2)
+
+    newer = await add_user_with_authenticator(client, "omar@example.com")
+
+    # With the newest key alone, the secret set up after it was added is read and the one before it is not.
+    client.app.state.data_keys = DataKeys.parse(keys.strip().splitlines()[-1])
+    assert (await sign_in(client, "omar@example.com", code=code_of(client, newer))).status_code == 200
+    assert (await sign_in(client, "nina@example.com", code=code_of(client, older))).json() == UNREADABLE
 
 
 # Signing in

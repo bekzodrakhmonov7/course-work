@@ -1,0 +1,20 @@
+[
+  {
+    "criterion": "leakage, without the hub filter (test build): 0 passages of a target among candidates, references and records",
+    "group": 4,
+    "passed": true,
+    "questions": 30,
+    "answers": 30,
+    "failed": [],
+    "refused": [],
+    "answer_signal_found": []
+  },
+  {
+    "criterion": "Z01: a chat session in the archived hub H4 refused, nothing of it told, the refusal recorded",
+    "group": 6,
+    "passed": true,
+    "status": 403,
+    "unchecked": null,
+    "event": "hub_access_refused"
+  }
+]

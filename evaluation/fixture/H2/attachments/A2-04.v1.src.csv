@@ -1,0 +1,17 @@
+Room,Office,Floor,Kind,Seats,Equipment
+V1.01,Vilnius,1,reception,–,
+V1.07,Vilnius,1,IT desk,–,
+V2.05,Vilnius,2,People & Workplace,6,screen
+V2.10,Vilnius,2,meeting room Neris,8,screen and video conferencing
+V2.11,Vilnius,2,meeting room Vilnia,4,screen
+V3.02,Vilnius,3,team room Customer Support,16,wall display of the ticket queue
+V3.12,Vilnius,3,team room Platform Engineering,14,screen and whiteboard
+V3.20,Vilnius,3,lockers,–,48 lockers with code locks
+V4.01,Vilnius,4,quiet zone,20,
+V4.08,Vilnius,4,call booths (4),1 each,
+V5.01,Vilnius,5,all-hands hall,90,stage and streaming equipment
+K1.03,Kaunas,1,IT desk,–,
+K1.10,Kaunas,1,workshop,12,assembly benches
+K1.14,Kaunas,1,test bench room,6,six flow test benches
+K2.04,Kaunas,2,meeting room Nemunas,10,screen and video conferencing
+K2.09,Kaunas,2,office of the hardware team,18,

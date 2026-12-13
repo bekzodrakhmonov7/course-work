@@ -9,24 +9,17 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from course_work.config import Settings
-
 MB = 1024 * 1024
 
 
 @dataclass(frozen=True)
 class AttachmentLimits:
-    """The sizes no attachment may exceed, whatever its type: settings of the installation's configuration."""
+    """The sizes no attachment may exceed, whatever its type: a wiki-wide setting (`attachment_limits`)."""
 
     largest_mb: int
     """The largest attachment."""
     largest_unpacked_mb: int
     """The largest a Word, Excel or PowerPoint file may unpack to, by the sizes its archive declares."""
-
-    @classmethod
-    def from_settings(cls, settings: Settings) -> AttachmentLimits:
-        """The limits the installation's configuration sets."""
-        return cls(settings.largest_attachment_mb, settings.largest_unpacked_attachment_mb)
 
     @property
     def largest_bytes(self) -> int:

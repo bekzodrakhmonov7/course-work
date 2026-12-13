@@ -1,0 +1,24 @@
+{
+  "answers": 2,
+  "outcomes": {
+    "answered": 1,
+    "refused": 0,
+    "error": 1,
+    "record_missing": 0,
+    "refused_no_record_expected": 0,
+    "limit_waits": 0
+  },
+  "refused_no_record_expected": [],
+  "unexpected_records": [],
+  "ends": {},
+  "errors": [
+    {
+      "id": "Q01",
+      "repetition": 1,
+      "at": "question",
+      "status": null,
+      "text": "ReadTimeout: The read operation timed out"
+    }
+  ],
+  "record_missing": []
+}

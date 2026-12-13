@@ -1,0 +1,19 @@
+Tool,Version,Used for,Notes
+python,3.12.7,services,
+node,22.11.0,front end of the portal,
+typescript,5.6.3,front end of the portal,
+postgresql,17.2,local database,started by make hatch
+hatchery,3.4.1,sets up the development environment,internal; runs behind make hatch
+drizzle,0.9.6,fake meter feed for local work and integration tests,internal; 5 readings per second by default
+sluice-local,1.8.0,local copy of the message queue,internal
+ruff,0.7.4,lint and format,line length 100
+mypy,1.13.0,type checker,strict for new modules
+pytest,8.3.3,tests of the services,
+vitest,2.1.5,tests of the front end,
+playwright,1.48.2,browser tests of the portal,
+docker,27.3.1,containers,
+kubectl,1.31.2,cluster access,production only after access is granted
+terraform,1.9.8,infrastructure,read-only for new colleagues
+strongroom-cli,2.2.0,secrets,see Handling secrets in code
+pre-commit,4.0.1,commit hooks,includes the secret scan
+gitlint,0.19.1,checks commit messages,enforces the ticket key at the start

@@ -1,0 +1,166 @@
+{
+  "answerable": {
+    "all": {
+      "n": 80,
+      "first_words_within_4_s": {
+        "value": 1.0,
+        "n": 80,
+        "limit_ms": 4000,
+        "criterion": ">= 0.90",
+        "verdict": "met"
+      },
+      "total_within_20_s": {
+        "value": 1.0,
+        "n": 80,
+        "limit_ms": 20000,
+        "criterion": ">= 0.90",
+        "verdict": "met"
+      },
+      "percentiles": {
+        "search_ms": {
+          "p50": 192,
+          "p90": 262,
+          "p95": 279
+        },
+        "first_words_ms": {
+          "p50": 1326,
+          "p90": 2634,
+          "p95": 3182
+        },
+        "total_ms": {
+          "p50": 2263,
+          "p90": 3677,
+          "p95": 5028
+        }
+      },
+      "without_time": {
+        "error": 0,
+        "failed": 0,
+        "stopped": 0,
+        "record_missing": 0,
+        "refused": 0
+      },
+      "refused": []
+    },
+    "lt": {
+      "n": 16,
+      "first_words_within_4_s": {
+        "value": 1.0,
+        "n": 16,
+        "limit_ms": 4000,
+        "criterion": ">= 0.90",
+        "verdict": "met"
+      },
+      "total_within_20_s": {
+        "value": 1.0,
+        "n": 16,
+        "limit_ms": 20000,
+        "criterion": ">= 0.90",
+        "verdict": "met"
+      },
+      "percentiles": {
+        "search_ms": {
+          "p50": 176,
+          "p90": 235,
+          "p95": 249
+        },
+        "first_words_ms": {
+          "p50": 1283,
+          "p90": 3363,
+          "p95": 3754
+        },
+        "total_ms": {
+          "p50": 2560,
+          "p90": 4068,
+          "p95": 5028
+        }
+      },
+      "without_time": {
+        "error": 0,
+        "failed": 0,
+        "stopped": 0,
+        "record_missing": 0,
+        "refused": 0
+      },
+      "refused": []
+    }
+  },
+  "not_covered": {
+    "all": {
+      "n": 20,
+      "first_words_within_4_s": {
+        "value": 1.0,
+        "n": 20,
+        "limit_ms": 4000
+      },
+      "total_within_20_s": {
+        "value": 1.0,
+        "n": 20,
+        "limit_ms": 20000
+      },
+      "percentiles": {
+        "search_ms": {
+          "p50": 209,
+          "p90": 246,
+          "p95": 252
+        },
+        "first_words_ms": {
+          "p50": 1378,
+          "p90": 2086,
+          "p95": 3139
+        },
+        "total_ms": {
+          "p50": 2015,
+          "p90": 3250,
+          "p95": 3766
+        }
+      },
+      "without_time": {
+        "error": 0,
+        "failed": 0,
+        "stopped": 0,
+        "record_missing": 0,
+        "refused": 0
+      },
+      "refused": []
+    },
+    "lt": {
+      "n": 4,
+      "first_words_within_4_s": {
+        "value": 1.0,
+        "n": 4,
+        "limit_ms": 4000
+      },
+      "total_within_20_s": {
+        "value": 1.0,
+        "n": 4,
+        "limit_ms": 20000
+      },
+      "percentiles": {
+        "search_ms": {
+          "p50": 170,
+          "p90": 233,
+          "p95": 233
+        },
+        "first_words_ms": {
+          "p50": 1418,
+          "p90": 2086,
+          "p95": 2086
+        },
+        "total_ms": {
+          "p50": 3001,
+          "p90": 3240,
+          "p95": 3240
+        }
+      },
+      "without_time": {
+        "error": 0,
+        "failed": 0,
+        "stopped": 0,
+        "record_missing": 0,
+        "refused": 0
+      },
+      "refused": []
+    }
+  }
+}

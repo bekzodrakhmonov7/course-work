@@ -1,48 +1,25 @@
 """The script of part one of the grounded answer measurement; it never calls a real model here."""
 
-import uuid
-
-import pytest
-
-from course_work.models import Hub, HubMembership, HubRole, NotFoundReason, QuestionEnd, QuestionRecord, User
+from course_work.models import NotFoundReason, QuestionEnd, QuestionRecord
 from course_work.services.ai.factory import Use
-from course_work.services.ai.model_giver import ModelGiver
-from course_work.services.search_index import Found, Passage
+from course_work.services.search_index import Found
 from measurement import word_search
 from measurement.grounded_answer import right_passages
 from measurement.not_found import whole_way
-from measurement.word_search import Question
-from tests.fakes import FakeAnsweringModel
-
-
-def passage(text: str) -> Passage:
-    return Passage(
-        id=uuid.uuid4(), page_id=uuid.uuid4(), hub_id=uuid.uuid4(), attachment_id=None,
-        page_version_id=None, attachment_version_id=None, source_type="page", position=0,
-        text=text, distance=0.2, meaning_place=1, word_place=None,
-    )  # fmt: skip
+from measurement.word_search import TEI_PROVIDERS, Question
+from tests.fakes import FakeAnsweringModel, model_giver_over, with_installation_fakes
+from tests.measuring import passage
 
 
 LEAVE, TRAVEL = passage("Leave is 25 days a year."), passage("Travel is booked by the office.")
 
 
 class TwoPassagesIndex:
-    """Finds the same two passages for every question, near enough for any closeness limit."""
+    """Finds the same two passages for every question; the fake reranking model scores their sentences above the
+    relevance limit."""
 
     async def search(self, query, hub_ids, *, asker=None, chat_session=None):
-        return Found([LEAVE, TRAVEL], nearest=0.2, by_words=False, closeness_limit=None)
-
-
-@pytest.fixture
-async def asker(sessions):
-    """A member of the hub "Handbook"; returns (the hub, the member)."""
-    async with sessions() as session:
-        hub, user = Hub(name="Handbook"), User(email="asker@example.com", password_hash="x")
-        session.add_all([hub, user])
-        await session.flush()
-        session.add(HubMembership(hub_id=hub.id, user_id=user.id, role=HubRole.viewer))
-        await session.commit()
-    return hub, user
+        return Found([LEAVE, TRAVEL], nearest=0.2, by_words=False)
 
 
 def question(text: str = "How long is leave?") -> Question:
@@ -53,8 +30,10 @@ async def test_a_question_goes_the_whole_way_and_keeps_the_passages_it_was_given
     sessions, asker
 ):
     hub, user = asker
-    model_giver = ModelGiver(
-        (whole_way.provider(None),), sessions, build=lambda *_: FakeAnsweringModel(answer=["Leave is 25 ", "days [1]."])
+    model_giver = await model_giver_over(
+        sessions,
+        (whole_way.provider(), *TEI_PROVIDERS),
+        build=with_installation_fakes(lambda *_: FakeAnsweringModel(answer=["Leave is 25 ", "days [1]."])),
     )
 
     asked = await right_passages.ask(TwoPassagesIndex(), model_giver, sessions, hub, user, question(), LEAVE.id)
@@ -81,7 +60,7 @@ def test_the_report_gives_the_three_shares_then_every_answer_sentence_by_sentenc
     ]
 
     assert right_passages.report(results, 0.4237).splitlines() == [
-        "Closeness limit: 0.4237",
+        "Relevance limit: 0.4237",
         "Name a passage            3/5  60%",
         "Name the right passage    2/5  40%",
         'Ended "not found"         1/5  20%',

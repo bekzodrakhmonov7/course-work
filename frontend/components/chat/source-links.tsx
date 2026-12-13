@@ -8,10 +8,19 @@ import type { ChatSource } from "@/lib/api";
 import { Icon } from "@/components/ui/icon";
 import { SourcePopover } from "./source-popover";
 
-/** The source's number, as the answer names it; nothing for an answer stored before answers named passages. */
-function SourceNumber({ number }: { number?: number | null }) {
+/**
+ * The source's number, as the answer names it; nothing for an answer stored before answers named passages. Grey, not
+ * the accent of a link, once its page or attachment is deleted.
+ */
+function SourceNumber({ number, gone }: { number?: number | null; gone?: boolean }) {
   if (number == null) return null;
-  return <span className="font-semibold">{number}</span>;
+  return (
+    <span
+      className={`inline-flex h-4 min-w-4 items-center justify-center rounded-sm px-1 text-[11px] font-semibold ${gone ? "bg-surface-muted text-fg-subtle" : "bg-accent-subtle text-accent"}`}
+    >
+      {number}
+    </span>
+  );
 }
 
 /** The attachment a source came from; null for a source from its page's text. */
@@ -36,7 +45,7 @@ function mergeUnnumbered(sources: ChatSource[]): ChatSource[] {
 }
 
 /** Where a source leads: the wiki view of its page as it is today; an attachment's, the page it belongs to. */
-function pageHref(source: ChatSource): string {
+export function pageHref(source: ChatSource): string {
   return `/hubs/${source.hub_id}/pages/${source.page_id}`;
 }
 
@@ -48,7 +57,7 @@ export function SourceLinks({ sources }: { sources: ChatSource[] | null }) {
   if (!sources || sources.length === 0) return null;
 
   return (
-    <div className="flex flex-wrap gap-2 mt-3">
+    <div className="mt-3 flex flex-wrap gap-1.5">
       {mergeUnnumbered(sources).map((source) => (
         <SourcePopover key={`${source.source_type}-${source.page_id}-${source.chunk_id}`} source={source}>
           <SourceChip source={source} />
@@ -58,7 +67,7 @@ export function SourceLinks({ sources }: { sources: ChatSource[] | null }) {
   );
 }
 
-const CHIP_CLASS = "inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1.5 rounded-lg transition-colors";
+const CHIP_CLASS = "inline-flex h-7 items-center gap-1.5 rounded-md border bg-white px-2 text-xs font-medium transition-colors";
 
 /**
  * A source under an answer: its number and title, leading where the source leads, with a small dot beside the title
@@ -67,8 +76,12 @@ const CHIP_CLASS = "inline-flex items-center gap-1.5 text-xs font-medium px-2.5 
 function SourceChip({ source }: { source: ChatSource }) {
   const label = (
     <>
-      <Icon name={attachmentOf(source) ? "attach_file" : "description"} className="text-sm" />
-      <SourceNumber number={source.number} /> {source.title}
+      <SourceNumber number={source.number} gone={!!source.gone} />
+      <Icon
+        name={attachmentOf(source) ? "attach_file" : "description"}
+        className={source.gone ? "text-[14px]" : "text-[14px] text-fg-muted"}
+      />{" "}
+      {source.title}
       {source.outdated && (
         <span
           role="img"
@@ -81,13 +94,13 @@ function SourceChip({ source }: { source: ChatSource }) {
   );
   if (source.gone) {
     return (
-      <span tabIndex={0} className={`${CHIP_CLASS} bg-surface text-fg-subtle cursor-default`}>
+      <span tabIndex={0} className={`${CHIP_CLASS} cursor-default border-dashed border-line-strong text-fg-subtle`}>
         {label}
       </span>
     );
   }
   return (
-    <Link href={pageHref(source)} className={`${CHIP_CLASS} bg-surface-muted hover:bg-surface-muted text-accent`}>
+    <Link href={pageHref(source)} className={`${CHIP_CLASS} border-line text-fg hover:border-line-strong hover:bg-surface-subtle`}>
       {label}
     </Link>
   );

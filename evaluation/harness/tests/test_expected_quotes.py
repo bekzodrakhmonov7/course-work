@@ -1,0 +1,228 @@
+"""The expected quotes of the answerable questions (spec, "Expected-quote builder"): the sentences of the current
+version of each question's source, cut as the wiki cuts them, that hold a key element's evidence."""
+
+import argparse
+import json
+import tomllib
+
+from evaluation.harness.expected_quotes import propose, run_command
+
+PAGE, PAGE_VERSION, ATTACHMENT, ATTACHMENT_PAGE = (f"00000000-0000-0000-0000-00000000000{n}" for n in range(1, 5))
+IDENTIFIERS = {
+    "items": {
+        "P1-03": {"hub": "H1", "kind": "page", "page_id": PAGE, "versions": {"1": PAGE_VERSION}},
+        "A3-01": {"hub": "H3", "kind": "attachment", "attachment_id": ATTACHMENT, "page_id": ATTACHMENT_PAGE},
+    }
+}
+QUESTIONS = """
+[[questions]]
+id = "Q01"
+covered = true
+source = "P1-03"
+key_elements = ["after 6 weeks in the team", "after the course Production basics"]
+evidence = ["only after 6 weeks in the team", "the team. Finish"]
+
+[[questions]]
+id = "Q30"
+covered = true
+source = "A3-01"
+key_elements = ["15 years"]
+evidence = ["Lifetime = 15 years"]
+
+[[questions]]
+id = "U01"
+covered = false
+"""
+STORED = {
+    "P1-03": ["You get read access only after 6 weeks in the team. Finish Production basics.", "Ask Ana."],
+    "A3-01": ["Meters are below. KV-340, Lifetime = 15 years. KV-340, Battery = lithium."],
+}
+
+
+class FakePsql:
+    """psql in the database container: it answers the query with the stored passages of each source asked for."""
+
+    def __init__(self, stored=STORED):
+        self.stored, self.queries = stored, []
+
+    def __call__(self, statement: str, psql: str) -> str:
+        self.queries.append(statement)
+        asked = [item for item in self.stored if item in statement]
+        return json.dumps([{"item": item, "texts": self.stored[item]} for item in asked], indent=1) + "\n"
+
+
+def command(tmp_path, *, check=False, questions=QUESTIONS, psql=None):
+    (tmp_path / "load").mkdir(exist_ok=True)
+    (tmp_path / "load" / "identifiers.json").write_text(json.dumps(IDENTIFIERS), encoding="utf-8")
+    (tmp_path / "questions.toml").write_text(questions, encoding="utf-8")
+    args = argparse.Namespace(
+        load=str(tmp_path / "load"),
+        questions=str(tmp_path / "questions.toml"),
+        out=str(tmp_path / "proposal"),
+        check=check,
+        psql="psql -c",
+    )
+    return run_command(args, run=psql or FakePsql())
+
+
+def test_the_command_reads_the_current_passages_of_each_source_and_only_reads(tmp_path):
+    psql = FakePsql()
+
+    command(tmp_path, psql=psql)
+
+    (query,) = psql.queries
+    assert all(word not in query.upper() for word in ("INSERT", "UPDATE", "DELETE", "TRUNCATE", "ALTER", "DROP"))
+    assert PAGE in query and ATTACHMENT in query and "current_version_id" in query
+
+
+def test_the_command_writes_a_proposal_and_the_needs_attention_list_and_leaves_the_question_file(tmp_path):
+    assert command(tmp_path) == 0
+
+    proposal = tomllib.loads((tmp_path / "proposal" / "expected_quotes.toml").read_text(encoding="utf-8"))
+    assert proposal["questions"] == [
+        {
+            "id": "Q01",
+            "source": "P1-03",
+            "expected_quotes": [["You get read access only after 6 weeks in the team."], []],
+            "needs_attention": [{"element": 1, "reason": "crosses_sentences"}],
+        },
+        {
+            "id": "Q30",
+            "source": "A3-01",
+            "expected_quotes": [["KV-340, Lifetime = 15 years. KV-340, Battery = lithium."]],
+            "needs_attention": [],
+        },
+    ]
+    listed = (tmp_path / "proposal" / "needs_attention.txt").read_text(encoding="utf-8")
+    assert "Q01" in listed and "crosses_sentences" in listed and "the team. Finish" in listed
+    assert "Q30" not in listed
+    assert (tmp_path / "questions.toml").read_text(encoding="utf-8") == QUESTIONS
+
+
+APPROVED = """
+[[questions]]
+id = "Q01"
+covered = true
+source = "P1-03"
+key_elements = ["after 6 weeks in the team", "after the course Production basics"]
+evidence = ["only after 6 weeks in the team", "Production basics"]
+expected_quotes = [["You get read access only after 6 weeks in the team."], ["Finish Production basics.", "Ask Ana"]]
+
+[[questions]]
+id = "Q30"
+covered = true
+source = "A3-01"
+key_elements = ["15 years"]
+evidence = ["Lifetime = 15 years"]
+expected_quotes = [["KV-340, Lifetime  = 15 years."]]
+"""
+
+
+def test_the_check_refuses_every_expected_quote_that_is_no_current_sentence_of_its_source(tmp_path, capsys):
+    assert command(tmp_path, check=True, questions=APPROVED) == 1
+
+    err = capsys.readouterr().err
+    assert "Q01: 'Ask Ana' is no sentence of the current version of P1-03" in err
+    assert "Q30: 'KV-340, Lifetime  = 15 years.' is no sentence of the current version of A3-01" in err
+    assert "You get read access" not in err and "Finish Production basics." not in err
+    assert not (tmp_path / "proposal").exists()
+
+
+def test_the_check_passes_an_approved_file_whose_quotes_are_all_current_sentences(tmp_path):
+    approved = APPROVED.replace(', "Ask Ana"', "").replace(
+        "KV-340, Lifetime  = 15 years.", "KV-340, Lifetime = 15 years. KV-340, Battery = lithium."
+    )
+
+    assert command(tmp_path, check=True, questions=approved) == 0
+
+
+def test_the_check_refuses_a_file_whose_expected_quotes_are_of_the_wrong_shape(tmp_path, capsys):
+    wrong = APPROVED.replace('expected_quotes = [["KV-340, Lifetime  = 15 years."]]', "expected_quotes = []")
+
+    assert command(tmp_path, check=True, questions=wrong) == 1
+    assert "Q30: 0 expected_quotes entries for 1 key elements" in capsys.readouterr().err
+
+
+def test_evidence_in_one_sentence_makes_that_sentence_the_expected_quote():
+    passages = ["Welcome to the team. Read access to production is given only after 6 weeks in the team. Ask Ana."]
+
+    assert propose(passages, ["only after 6 weeks in the team"], elements=1) == {
+        "expected_quotes": [["Read access to production is given only after 6 weeks in the team."]],
+        "needs_attention": [],
+    }
+
+
+def test_every_sentence_holding_the_evidence_is_an_expected_quote_and_a_sentence_of_two_passages_counts_once():
+    passages = [
+        "Merging needs two approvals. One must come from a code owner.",
+        "One must come from a code owner. Without two approvals the button stays grey.",
+    ]
+
+    assert propose(passages, ["two approvals", "code owner"], elements=2)["expected_quotes"] == [
+        ["Merging needs two approvals.", "Without two approvals the button stays grey."],
+        ["One must come from a code owner."],
+    ]
+
+
+def test_evidence_only_across_two_sentences_is_left_to_the_author():
+    passages = ["The token expires after 4 hours. It cannot be extended."]
+
+    assert propose(passages, ["4 hours. It cannot"], elements=1) == {
+        "expected_quotes": [[]],
+        "needs_attention": [{"element": 0, "reason": "crosses_sentences", "evidence": ["4 hours. It cannot"]}],
+    }
+
+
+def test_evidence_in_no_sentence_is_left_to_the_author_and_never_guessed():
+    passages = ["The token expires after 4 hours."]
+
+    assert propose(passages, ["expires after 4 hours", "<td>15 years</td>"], elements=2) == {
+        "expected_quotes": [["The token expires after 4 hours."], []],
+        "needs_attention": [{"element": 1, "reason": "evidence_not_found", "evidence": ["<td>15 years</td>"]}],
+    }
+
+
+def test_the_evidence_is_matched_with_its_spaces_normalised_and_its_case_kept():
+    passages = ["Releases go out every second \tWednesday, in even  calendar weeks."]
+
+    assert propose(passages, ["every second Wednesday,  in even calendar weeks"], elements=1)["expected_quotes"] == [
+        ["Releases go out every second \tWednesday, in even  calendar weeks."]
+    ]
+    assert propose(passages, ["Every second Wednesday"], elements=1)["needs_attention"][0]["reason"] == (
+        "evidence_not_found"
+    )
+
+
+def test_a_docling_table_row_is_one_expected_quote_with_its_headers():
+    passages = [
+        "Response times are below. P1, Response = 30 minutes. P1, Resolution = 4 hours. "
+        "P2, Response = 2 hours. P2, Resolution = 1 day."
+    ]
+
+    assert propose(passages, ["Response = 2 hours"], elements=1)["expected_quotes"] == [
+        ["P2, Response = 2 hours. P2, Resolution = 1 day."]
+    ]
+
+
+def test_a_lithuanian_sentence_is_cut_as_the_wiki_cuts_it():
+    passages = ["Biuras atidaromas 9 val. ryte. Atostogų prašymą pateikite per savitarnos portalą."]
+
+    assert propose(passages, ["per savitarnos portalą"], elements=1)["expected_quotes"] == [
+        ["Atostogų prašymą pateikite per savitarnos portalą."]
+    ]
+
+
+def test_evidence_not_one_string_per_key_element_is_left_to_the_author_with_the_sentences_of_each_string():
+    passages = ["The token expires after 4 hours. It cannot be extended."]
+
+    assert propose(passages, ["expires after 4 hours", "It cannot be extended"], elements=1) == {
+        "expected_quotes": [[]],
+        "needs_attention": [
+            {
+                "element": 0,
+                "reason": "in_several_items",
+                "evidence": ["expires after 4 hours", "It cannot be extended"],
+                "sentences": ["The token expires after 4 hours.", "It cannot be extended."],
+            }
+        ],
+    }

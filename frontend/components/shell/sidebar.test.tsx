@@ -142,18 +142,41 @@ describe("WikiSidebar", () => {
     for (const [title, href] of [
       ["Users", "/admin/users"],
       ["Hub directory", "/admin/hubs"],
-      ["Two-step sign-in", "/admin/two-step-sign-in"],
       ["Security events", "/admin/security-events"],
-      ["Link lifetimes", "/admin/link-lifetimes"],
       ["Indexing", "/admin/indexing"],
       ["Providers", "/admin/providers"],
-      ["Period of restoring", "/admin/period-of-restoring"],
       ["Usage", "/admin/usage"],
+      ["Sign-in & security", "/admin/sign-in-settings"],
+      ["Mail & links", "/admin/mail-settings"],
+      ["Content & records", "/admin/content-settings"],
+      ["Assistant & indexing", "/admin/assistant-settings"],
     ]) {
       const link = screen.getAllByTitle(title).find((el) => el.tagName === "A")!;
       expect(link.getAttribute("href")).toBe(href);
     }
     expect(screen.getAllByTitle("Indexing").find((el) => el.tagName === "A")!.getAttribute("aria-current")).toBe("page");
+    expect(document.querySelectorAll('a[aria-current="page"]')).toHaveLength(1);
+  });
+
+  it("marks no screen of the administration at an address that only begins with one's", async () => {
+    renderAsSystemAdministrator("/admin/usage-limits");
+    await screen.findByTitle("Administration");
+    const marked = [...document.querySelectorAll('a[aria-current="page"]')].map((a) => a.getAttribute("title"));
+    expect(marked).toEqual(["Administration"]);
+  });
+
+  it("gathers the wiki-wide settings under Settings", async () => {
+    renderAsSystemAdministrator("/admin/users");
+    const settings = (await screen.findByText("Settings")).parentElement!;
+
+    expect(
+      Array.from(settings.querySelectorAll("a")).map((link) => [link.getAttribute("title"), link.getAttribute("href")])
+    ).toEqual([
+      ["Sign-in & security", "/admin/sign-in-settings"],
+      ["Mail & links", "/admin/mail-settings"],
+      ["Content & records", "/admin/content-settings"],
+      ["Assistant & indexing", "/admin/assistant-settings"],
+    ]);
   });
 
   it("leads back from the administration to the place one came from, or to all hubs", async () => {

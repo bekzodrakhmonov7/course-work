@@ -1,0 +1,28 @@
+<h2>When we release</h2>
+<p>Production releases happen every Thursday. Everything merged into the main branch by Tuesday at 12:00 goes into that week's release branch; what is merged later waits for the next release.</p>
+<h2>Release numbers</h2>
+<p>Each release is numbered by year and calendar week, for example 2026.14.</p>
+<h2>The release manager</h2>
+<p>One engineer is the release manager of each release; the role moves through the team in alphabetical order of first names. The release manager:</p>
+<ul>
+<li>cuts the release branch and checks that the pipeline has passed on it;</li>
+<li>goes through the release checklist in the release log;</li>
+<li>announces the start and the end of the release in #plat-releases;</li>
+<li>watches the dashboards for two hours after the release and rolls back if error rates rise.</li>
+</ul>
+<h2>Hotfixes</h2>
+<p>Only fixes of Sev1 and Sev2 incidents may be released outside the train. Each needs the platform lead's approval in the incident channel, and it is merged back into the main branch the same day.</p>
+<h2>The release log</h2>
+<p>Every release has an entry in the release log: its number, the release manager, the merge requests it contains, the start and end times, and whether it was rolled back. The release manager fills in the entry while releasing, not afterwards.</p>
+<h2>Steps that are easy to forget</h2>
+<ul>
+<li>Database migrations run before the new version of a service starts, never after.</li>
+<li>Feature flags that the release switches on are listed in the entry of the release log.</li>
+<li>When a release changes the format of an export, the Billing Bridge squad tells the utilities concerned at least two working days before.</li>
+</ul>
+<h2>Rolling back</h2>
+<p>To roll back, the release manager deploys the previous release with <code>make rollback RELEASE=&lt;number&gt;</code>. A rollback is always followed by an incident of at least Sev3, so that the cause gets a review. The rolled-back changes go into a later release only after the cause has been fixed.</p>
+<h2>The release calendar</h2>
+<p>The dates of all releases of the year are in the shared calendar "Platform – releases and freezes", together with the release manager of each.</p>
+<h2>A release with nothing in it</h2>
+<p>If nothing has been merged since the previous release, the release manager records an empty release in the release log and deploys nothing. The numbering continues as usual.</p>

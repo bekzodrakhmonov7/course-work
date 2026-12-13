@@ -181,11 +181,13 @@ describe("AdminUsersPage", () => {
     it("shows why the reset was refused and keeps the prompt open", async () => {
       const { api } = wiki();
       // Nina turned her authenticator off after the list was loaded.
-      const nina = api.state.users.find((u) => u.email === "nina@example.com")!;
+      api.refuse(
+        "users.resetAuthenticator",
+        new ApiError("This user has no authenticator set up.", 409, undefined, { code: "no_authenticator" })
+      );
 
       renderWithApi(<AdminUsersPage />, api);
       fireEvent.click(within(await rowOf("nina@example.com")).getByTitle(RESET));
-      nina.has_authenticator = false;
       const prompt = await screen.findByRole("dialog", { name: "Reset authenticator?" });
       fireEvent.click(within(prompt).getByRole("button", { name: RESET }));
 
@@ -265,21 +267,30 @@ describe("AdminUsersPage", () => {
         currentUser: systemAdministrator(),
         users: [fakeUser({ email: "ann@example.com", full_name: "Ann" })],
       });
+      api.refuse("invitations.create", new ApiError("A user with this email address already exists", 409));
 
       renderWithApi(<AdminUsersPage />, api);
       await openInviteDialog();
-      fireEvent.change(screen.getByLabelText("Email"), { target: { value: "Ann@Example.com" } });
+      fireEvent.change(screen.getByLabelText("Email"), { target: { value: "ann@example.com" } });
       sendInvitation();
 
       expect(await screen.findByText("A user with this email address already exists")).toBeTruthy();
     });
 
     describe("the address of a deactivated user", () => {
-      const withDeactivatedUser = () =>
-        signedInFakeApi({
-          currentUser: systemAdministrator(),
-          users: [fakeUser({ email: "gone@example.com", full_name: "Gone Person", role: "admin", is_active: false })],
-        });
+      /** A wiki with the deactivated user Gone Person, whose address the server refuses to invite. */
+      const withDeactivatedUser = () => {
+        const gone = fakeUser({ email: "gone@example.com", full_name: "Gone Person", role: "admin", is_active: false });
+        const signedIn = signedInFakeApi({ currentUser: systemAdministrator(), users: [gone] });
+        signedIn.api.refuse(
+          "invitations.create",
+          new ApiError("A deactivated user has this email address", 409, undefined, {
+            code: "user_deactivated",
+            user: { id: gone.id, email: gone.email, full_name: gone.full_name },
+          })
+        );
+        return signedIn;
+      };
 
       async function inviteDeactivatedUser(address = "gone@example.com") {
         await openInviteDialog();
@@ -294,8 +305,7 @@ describe("AdminUsersPage", () => {
         const { api } = withDeactivatedUser();
 
         renderWithApi(<AdminUsersPage />, api);
-        // The address matches without regard to letter case.
-        const prompt = await inviteDeactivatedUser("Gone@Example.COM");
+        const prompt = await inviteDeactivatedUser();
 
         expect(within(prompt).getByText(/Gone Person \(gone@example\.com\)/)).toBeTruthy();
         expect(within(prompt).getByText(/reactivate them instead\?/i)).toBeTruthy();

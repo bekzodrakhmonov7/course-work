@@ -1,0 +1,22 @@
+<h2>Languages</h2>
+<p>The services are written in Python, the front end of the portal in TypeScript. The exact versions are in the toolchain list attached to Setting up the development environment.</p>
+<h2>Commit messages</h2>
+<p>Every commit message starts with the ticket key and a colon, followed by a short summary in the imperative, for example <code>PLT-1482: Reject readings older than 40 days</code>. A merge request uses the same form for its title.</p>
+<h2>Style</h2>
+<ul>
+<li>Lines are at most 100 characters long; the formatter enforces it.</li>
+<li>New code has type hints, and the type checker runs in the pipeline.</li>
+<li>Names say what a thing is in the words of our domain – reading, meter, utility, export – not data, item or object.</li>
+</ul>
+<h2>Logging</h2>
+<p>Never log the name, address or e-mail of a utility's customer. Log the meter's serial number instead; people with access can look the meter up in the portal when they need to.</p>
+<h2>Feature flags</h2>
+<p>Feature flags are named <code>ff_&lt;squad&gt;_&lt;name&gt;</code>, for example <code>ff_ingest_new_gateway_parser</code>. A flag is removed at the latest two releases after its feature has been switched on for everyone.</p>
+<h2>Errors</h2>
+<p>Never swallow an exception silently. Either handle it, with a reason in the code, or let it go up and be logged once with the meter's serial number and the request's identifier.</p>
+<h2>Dates and times</h2>
+<p>Times are stored in UTC and shown in the portal in Lithuanian time. A reading keeps the time the meter gave it, which is not the time it reached us; both are stored.</p>
+<h2>New libraries</h2>
+<p>Adding a library to a service needs the squad lead's agreement in the merge request. Only libraries with a permissive licence are used; ask in #plat-help if you are not sure about one.</p>
+<h2>Decisions</h2>
+<p>A decision that changes how a service is built – a new store, a new protocol, a different way of checking readings – is written down as a short decision record in the folder <code>docs/decisions</code> of the repository, before the code that follows it is merged.</p>

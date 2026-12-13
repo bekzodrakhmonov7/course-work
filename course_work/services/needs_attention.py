@@ -15,6 +15,7 @@ from sqlalchemy import Update, and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from course_work.models import (
+    PAGE,
     Attachment,
     AttachmentVersion,
     IndexingWork,
@@ -169,7 +170,7 @@ async def reject(
         await queue_the_newest(session, attachments=Attachment.id == entry.attachment_id, at=now)
     else:
         await queue_the_newest(session, pages=Page.id == entry.page_id, at=now)
-        newest_number = newest_version_number(PageVersion, entry.page_id)
+        newest_number = newest_version_number(PAGE, entry.page_id)
         newest = await session.scalar(
             select(PageVersion).where(PageVersion.page_id == entry.page_id, PageVersion.version_number == newest_number)
         )

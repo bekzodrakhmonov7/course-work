@@ -1,0 +1,18 @@
+[
+  {
+    "phase": "first versions",
+    "item": "A2-02",
+    "hub": "H2",
+    "kind": "attachment",
+    "version": 1,
+    "version_id": "8246e9bc-fa9b-4290-8854-90c99aff81f6",
+    "saved_by": "h2-editor-a@kestrava.example",
+    "saved_at": "2026-11-25T16:15:01.074452Z",
+    "fragments": [
+      {
+        "fragment": "- Start each goal with a verb that names a result: finish, deliver, answer, reduce.",
+        "passage": "The employee and the manager confirm the goals in the Laikas portal; no signature on paper is needed. - Start each goal with a verb that names a result: finish, deliver, answer, reduce.\n- Agree with your manager what \"done\" will look like before you start, not afterwards.\n- If a goal stops making sense because the work has changed, change it at the halfway conversation instead of carrying it to the end."
+      }
+    ]
+  }
+]

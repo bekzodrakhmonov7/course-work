@@ -1,24 +1,7 @@
-import { pagesUnder, RESTORABLE_DAYS, restorableUntil } from "../deleted-pages";
-import { PASSWORD_REFUSALS, refusedRequirement, type PasswordOwner } from "../password-rule";
-import { foldedName } from "../attachment-types";
+import { RESTORABLE_DAYS } from "../deleted-pages";
 import { displayName } from "../utils";
-import {
-  ADDRESS_RATE,
-  AI_NOTICE_CHANGED,
-  AI_NOTICE_NOT_ACKNOWLEDGED,
-  ApiError,
-  CODE_NEEDED,
-  HUB_DAILY_TOKENS,
-  limitRefusal,
-  LOCKOUT,
-  QUESTION_LENGTH,
-  QUESTION_RATE,
-  SET_UP_DUE,
-  USER_DAILY_TOKENS,
-  USER_DEACTIVATED,
-} from "./errors";
+import { ApiError } from "./errors";
 import type { ApiClient } from "./client";
-import { judgeUpload } from "./fake-uploads";
 import type {
   AiNotice,
   AttachmentPublic,
@@ -28,8 +11,7 @@ import type {
   ChatSessionPublic,
   ChatSource,
   ChatStreamEvent,
-  DeletedPageInTree,
-  DeletedPagePublic,
+  Quote,
   DeletedPageRead,
   Gap,
   QuestionRecordPublic,
@@ -40,15 +22,24 @@ import type {
   HubPublic,
   HubRead,
   HubRole,
-  IndexStatus,
-  IndexStatusPublic,
   IndexingOverviewHub,
-  InvitationPublic,
+  IndexStatusPublic,
+  InvitationListed,
   LinkLifetimes,
+  SessionTimes,
+  AttachmentLimits,
+  IndexingSettings,
+  AssistantSettings,
+  UsageLimits,
+  Lockout,
+  PasswordRule,
+  RequestLimit,
+  LinkInterval,
+  MailSettings,
+  MailTestOutcome,
   Me,
   ModelChoice,
   ModelLabel,
-  MyHubRole,
   NeedsAttentionEntry,
   RegisteredModel,
   UserBrief,
@@ -56,69 +47,55 @@ import type {
   PageVersionPublic,
   ProviderPublic,
   SecurityEventPublic,
-  SecurityEventType,
   Usage,
   UserPublic,
 } from "./types";
 
 /**
- * In-memory adapter for the ApiClient seam. Pages render against it in tests
- * without a backend. State is plain arrays you can seed and inspect.
+ * In-memory adapter for the ApiClient seam, for tests (docs/adr/0024). It keeps and returns what a test seeds or a call
+ * stores, and applies no rule of the server: no access check, no check of a password or a code, no limit, no validity
+ * of a link, no filter, order or page of a list. A test that needs a refusal names it with `refuse`; one that needs a
+ * field the server derives (an index status, a current version, a new version, a set-up session, what a deleted page
+ * brings back, the page of a filtered list) seeds it, or the answer itself.
+ *
+ * What it does beyond keeping: it makes ids, times, a secret and recovery codes up; it finds what an id names, with a
+ * 404 when nothing has it; and a call stores its own effect on what it names (a page saved has the fields sent, a page
+ * deleted or restored is out of view or back, an invitation revoked or an entry taken off is off its list, set-up done
+ * ends a set-up session). It keeps four small derivations whose removal would have every test seed them: who-am-I
+ * copies the two-step requirement and the period of restoring from the settings it keeps, a hub's models name the
+ * installation's default answering model, a hub not seeded otherwise has an active hub administrator, and an upload is
+ * an image, and not searchable, by its type.
  */
-/** One act of deleting a page, as the fake keeps it. The pages it took out of view are in `deletedPages`. */
-export interface FakeDeletion {
-  id: string;
-  hub_id: string;
-  deleted_by: UserBrief | null;
-  deleted_at: string;
-  by_hub_administrator: boolean;
-  restorable_until: string;
-}
 
-/** An invitation as the fake keeps it: with its sender. Whether it is expired follows from `expires_at`. */
-export type FakeInvitation = InvitationPublic & { invited_by: UserBrief | null };
+/** A deleted page as the fake keeps it, by the page's id: what the server says of it beside the page itself in `pages`. */
+export type FakeDeletedPage = Omit<DeletedPageRead, "id" | "title" | "content" | "attachments">;
+
+/** An invitation as the fake keeps it: as the list serves it, with whether it is expired and its sender. */
+export type FakeInvitation = InvitationListed;
+
+/** A hub as the fake keeps it: with the fields a member and the hub directory are served, seeded, not derived. */
+export type FakeHub = HubPublic &
+  Partial<Pick<HubRead, "without_embedding_model">> &
+  Partial<Pick<HubDirectoryEntry, "has_active_hub_administrator" | "archived_by_name">>;
 
 export interface FakeApiState {
   currentUser: UserPublic | null;
   users: UserPublic[];
+  /** The invitations the list serves, in its order; revoking one takes it off. */
   invitations: FakeInvitation[];
   /** The token each invitation link carries, to the id of its invitation. Seed it: the API never shows a token. */
   invitationTokens: Record<string, string>;
-  /** The token each usable reset link carries, to the id of its user. Seed it: the API never shows a token. */
-  resetTokens: Record<string, string>;
-  /** Every address a reset link was asked for, whether or not it belongs to a user. */
+  /** Every address a reset link was asked for. */
   passwordResetRequests: string[];
-  /** The token each usable unlock link carries, to the id of its user. Seed it: the API never shows a token. */
-  unlockTokens: Record<string, string>;
-  /** Every address an unlock link was asked for, as it was typed, whether or not it is locked out or a user's. */
+  /** Every address an unlock link was asked for, as it was typed. */
   unlockLinkRequests: string[];
-  /**
-   * The failed sign-ins in a row of each lowercased address, whether or not it belongs to a user:
-   * how many, when the first happened, and until when the address is locked out (times in ms).
-   */
-  failedSignIns: Record<string, { failures: number; firstFailedAt: number; lockedUntil: number | null }>;
-  hubs: HubPublic[];
-  /** Every page, deleted or not. A page is deleted while `deletedPages` names its deletion. */
+  hubs: FakeHub[];
+  /** Every page, deleted or not. A page is deleted while `deletedPages` has it. */
   pages: PagePublic[];
-  deletions: FakeDeletion[];
-  /** The id of the deletion each deleted page belongs to, by the page's id. */
-  deletedPages: Record<string, string>;
+  /** The deleted pages, by the page's id, in the order the list of deleted pages serves them. */
+  deletedPages: Record<string, FakeDeletedPage>;
   versions: PageVersionPublic[];
-  /**
-   * What a viewer is served of each page whose newest version is not current yet: its current version, when and by
-   * whom it was saved, or null while it has none. A page not named here is current at its newest version.
-   * `makeCurrent` empties it.
-   */
-  currentVersions: Record<
-    string,
-    | ({ version_number: number; content: string } & Partial<Pick<PagePublic, "updated_at" | "updated_by_id" | "updated_by">>)
-    | null
-  >;
-  /** The ids of the page versions that have not been current: saved since the last `makeCurrent`, or skipped. */
-  neverCurrent: string[];
   members: HubMembershipPublic[];
-  /** The id of the user who archived each archived hub, by the hub's id. */
-  archivedBy: Record<string, string>;
   attachments: AttachmentPublic[];
   /**
    * The versions of each attachment, newest first, by the attachment's id. An attachment seeded without
@@ -126,38 +103,23 @@ export interface FakeApiState {
    */
   attachmentVersions: Record<string, AttachmentVersionPublic[]>;
   /**
-   * The bytes of each uploaded attachment version, by `attachmentBytesKey`. A version seeded without any
-   * downloads as the attachment's name.
+   * The bytes of each uploaded attachment version, by `attachmentBytesKey`. A version seeded without
+   * any downloads as the attachment's name.
    */
   attachmentBytes: Record<string, Blob>;
   sessions: ChatSessionPublic[];
   messages: ChatMessagePublic[];
   /** Events the assistant streams back for every sent message. */
   chatReplies: ChatStreamEvent[];
-  /** While set, a question is refused by the limit per network address until this time (ISO-8601, UTC). */
-  refusedByAddressRateUntil: string | null;
-  /** While set, a question is refused by the questions per minute, 20 asked, until this time (ISO-8601, UTC). */
-  refusedByQuestionRateUntil: string | null;
-  /** The longest question, in characters, as the installation sets it. */
-  questionMaxChars: number;
-  /** While set, a question is refused by the person's or the hub's tokens of the day until this time (ISO-8601, UTC). */
-  refusedByDailyTokens: { code: typeof USER_DAILY_TOKENS | typeof HUB_DAILY_TOKENS; until: string } | null;
-  /** The one password every user signs in with; a change of password replaces it. */
-  signInPassword: string;
-  /** Passwords refused as being on the list of unsafe passwords. */
-  unsafePasswords: string[];
-  /** The one code every authenticator shows now. It is not spent by use, as a real one is. */
-  authenticatorCode: string;
+  /** The password a change or a reset of password last sent; null until one does. */
+  password: string | null;
+  /** What a sign-in answers besides the session: the recovery codes left, the token of a browser remembered. */
+  signInAnswer: { recoveryCodesLeft?: number; rememberedBrowserToken?: string };
   /** The secret every set-up answers with. */
   authenticatorSecret: string;
-  /** The ids of the users whose set-up of an authenticator is pending. */
-  authenticatorSetUpsBegun: string[];
-  /** The recovery codes each user has left, by the user's id. */
+  /** The recovery codes last given to each user, by the user's id. */
   recoveryCodes: Record<string, string[]>;
-  /**
-   * The tokens of each user's remembered browsers, by the user's id.
-   * shortcut: the fake has no clock, a browser stays remembered until forgotten or remembering is switched off; give it one when a page shows the period ending.
-   */
+  /** The tokens of each user's remembered browsers, by the user's id; forgetting them takes the user's off. */
   rememberedBrowsers: Record<string, string[]>;
   /** For how many days a browser is remembered; null while remembering is switched off. */
   rememberedBrowserDays: number | null;
@@ -165,75 +127,75 @@ export interface FakeApiState {
   requirement: "required" | "optional";
   /** The period of restoring: for how many days a page deleted now can be restored. */
   restorableDays: number;
-  /**
-   * For how many days a question record is kept.
-   * shortcut: the fake keeps no question records, only the period; give it records when a page shows them.
-   */
+  /** For how many days a question record is kept. */
   questionRecordsKeptDays: number;
-  /** How long an invitation link and a reset link work, which a link is given when it is sent. */
+  /** How long an invitation link and a reset link work. */
   linkLifetimes: LinkLifetimes;
-  /**
-   * The ids of the users who have not acknowledged the AI notice as it is now; acknowledging takes a user off. A test
-   * that changes `questionRecordsKeptDays` after a user acknowledged puts them on, as the server would.
-   * shortcut: everyone else counts as having acknowledged, so a test seeds only the newcomer; the fake keeps no
-   * acknowledgment records.
-   */
+  /** How long a session lasts unused and at most. */
+  sessionTimes: SessionTimes;
+  /** The largest attachment and the largest an Office file may unpack to. */
+  attachmentLimits: AttachmentLimits;
+  /** When a delay is noticed, how many versions a hub may have waiting, and the passage size and overlap. */
+  indexingSettings: IndexingSettings;
+  /** What the assistant is given and waits for. */
+  assistant: AssistantSettings;
+  /** The questions per minute, a person's daily token quota and a hub's daily token budget. */
+  usageLimits: UsageLimits;
+  lockout: Lockout;
+  passwordRule: PasswordRule;
+  requestLimit: RequestLimit;
+  linkInterval: LinkInterval;
+  /** The mail server in force, and what a test mail through it comes to. */
+  mailSettings: MailSettings;
+  testMail: MailTestOutcome;
+  /** The ids of the users who have not acknowledged the AI notice as it is now; acknowledging takes a user off. */
   aiNoticeNotAcknowledgedBy: string[];
-  /**
-   * What the indexing overview says of each hub, by the hub's id; a hub not named here has nothing waiting. Seed it:
-   * the fake keeps no indexing work; what an entry leaves out is nothing. The notice is due once an
-   * `oldest_delayed_saved_at` is over 15 minutes ago.
-   */
-  indexing: Record<string, Partial<Omit<IndexingOverviewHub, "id" | "name" | "without_embedding_model">>>;
-  /** How many times delayed work was hurried. */
+  /** What the indexing overview says of each hub, by the hub's id; what an entry leaves out is nothing. */
+  indexing: Record<string, Partial<Omit<IndexingOverviewHub, "id" | "name">>>;
+  /** Whether the indexing overview says the notice of a long delay is due. */
+  delayedTooLong: boolean;
+  /** How many delayed versions hurrying says it tried again. */
   hurried: number;
-  /** The gap report of each hub, by the hub's id, already grouped and ordered as the server serves it. Seed it: the fake keeps no question records. */
+  /** The gap report of each hub, by the hub's id, as the server serves it. */
   gapReports: Record<string, Gap[]>;
-  /**
-   * The question records of each hub, by the hub's id, newest first as the server serves them. Seed it: asking in the
-   * fake makes no record. Reading a page of them records its `question_records_viewed` event, as the server does.
-   */
+  /** The question records of each hub, by the hub's id, as the server serves them: one page, whatever the filters. */
   questionRecords: Record<string, QuestionRecordPublic[]>;
-  /**
-   * The registered providers, in the configuration's order, with the hubs using each. Seed it: the fake keeps no
-   * hub's models. Switching a cloud provider off moves its counts to the first on-premises provider, the defaults'.
-   */
+  /** The "needs attention" list of each hub, by the hub's id; taking off, approving or rejecting takes an entry off. */
+  needsAttention: Record<string, NeedsAttentionEntry[]>;
+  /** The registered providers, in the configuration's order, with the hubs using each. */
   providers: ProviderPublic[];
-  /**
-   * The security events, oldest first, as recorded; served newest first, 50 a page. Seed it; switching a provider off
-   * and on records its event here, as the server does.
-   */
+  /** The security events as the server serves them, newest first: one page, whatever the filters. */
   securityEvents: SecurityEventPublic[];
-  /** The usage served to a system administrator, whatever the period. Seed it: the fake keeps no question records. */
+  /** The usage served, whatever the period. */
   usage: Usage;
-  /** Whether the session of `currentUser` is a set-up session: good for setting up an authenticator and nothing else. */
-  setUpSession: boolean;
   /**
-   * The registered models, in the order of the configuration; the first on-premises one of each purpose is the default.
-   * A model is switched off with its provider in `providers`, a provider not named there being switched on; switching
-   * it off gives the hubs of `hubModels` that use it the defaults, as the server does.
+   * Whether the session of `currentUser` is a set-up session: good for setting up an authenticator and nothing else.
+   * Seed it: a sign-in or an accepted invitation leaves it as it is; set-up done and signing out end it.
    */
+  setUpSession: boolean;
+  /** The registered models, in the order of the configuration; the first on-premises one of each purpose is the default. */
   registeredModels: RegisteredModel[];
   /** Each hub's model settings, by the hub's id; a hub not named here has `fakeHubModels()`. */
   hubModels: Record<string, FakeHubModels>;
 }
 
 /** A hub's model settings as the fake keeps them: what a hub administrator reads, but the models it may choose and the
- * default's name, its answering model being "installation_default" while it follows the default, as the server keeps
- * it. */
+ * default's name, its answering model being "installation_default" while it follows the default. */
 export type FakeHubModels = Omit<HubModels, "models" | "answering_model" | "default_answering_model"> & {
   answering_model: ModelChoice | "installation_default";
 };
 
+/** A method of the API, as `"namespace.method"`, e.g. `"auth.signIn"`. */
+export type ApiMethod = {
+  [N in keyof ApiClient]: `${N}.${Extract<keyof ApiClient[N], string>}`;
+}[keyof ApiClient];
+
 export interface FakeApi extends ApiClient {
   state: FakeApiState;
-  /**
-   * The worker's step: the newest version of every page and of every attachment becomes current, unless its indexing
-   * failed or the content scan holds it. A version saved before it on the same page or attachment and not current yet
-   * is skipped: it never becomes current. A version waits until then with the index status "queued"; a test makes one
-   * fail, or be held with the fragments the scan matched, by setting its status.
-   */
-  makeCurrent: () => void;
+  /** Every later call of `method` rejects with `error` until `allow(method)`. */
+  refuse: (method: ApiMethod, error: ApiError) => void;
+  /** Ends a refusal `refuse` named. */
+  allow: (method: ApiMethod) => void;
 }
 
 /** Where `FakeApiState.attachmentBytes` keeps the bytes of one attachment version. */
@@ -243,44 +205,14 @@ const now = () => new Date().toISOString();
 /** The server's refusal of a question, and the note an answer stops with, in a hub without its embedding model. */
 export const HUB_WITHOUT_EMBEDDING_MODEL = "The hub's search is unavailable: a system administrator can restore it";
 /** The indexing overview's entry of a hub with nothing waiting. */
-const NOTHING_WAITING: Omit<IndexingOverviewHub, "id" | "name" | "without_embedding_model"> = {
+const NOTHING_WAITING: Omit<IndexingOverviewHub, "id" | "name"> = {
   waiting: 0,
   delayed: 0,
   delay_reasons: [],
   oldest_delayed_saved_at: null,
   rebuild: null,
+  without_embedding_model: false,
 };
-/** After how many minutes of a delay system administrators see the notice: the installation's default. */
-const DELAY_NOTICE_MINUTES = 15;
-/** The index status of the version `of` names, saved when it says, that has come as far as `state`, never delayed. */
-const indexStatus = (state: IndexStatus, of: { version_id: string; saved_at: string }): IndexStatusPublic => ({
-  state,
-  version_id: of.version_id,
-  saved_at: of.saved_at,
-  reason: null,
-  delayed: false,
-  next_attempt_at: null,
-  fragments: [],
-  note: null,
-});
-/** What a viewer is served of a page, an attachment or a version: no index status. */
-function withoutIndexStatus<T extends { index_status?: IndexStatusPublic | null }>(served: T): T {
-  const { index_status: _left_out, ...rest } = served;
-  return rest as T;
-}
-/** Whether the version's work waits for the worker. */
-const isWaiting = (status: IndexStatusPublic | null | undefined): boolean =>
-  status?.state === "queued" || status?.state === "indexing";
-/**
- * The newest of the versions of a page or an attachment: the last one not rejected, since a rejected one never becomes
- * current, as on the server; undefined while each was.
- */
-const newestOf = <V extends { version_number: number; index_status?: IndexStatusPublic | null }>(
-  versions: V[]
-): V | undefined =>
-  versions
-    .filter((v) => v.index_status?.state !== "rejected")
-    .reduce<V | undefined>((found, v) => (found && found.version_number > v.version_number ? found : v), undefined);
 let seq = 0;
 const nextId = (prefix: string) => `${prefix}-${++seq}`;
 
@@ -298,12 +230,6 @@ export function fakeUser(overrides: Partial<UserPublic> = {}): UserPublic {
 }
 
 const HOUR_MS = 60 * 60 * 1000;
-// The lockout's numbers, as the backend has them.
-const FAILED_SIGN_INS_FOR_A_LOCKOUT = 5;
-const FAILED_SIGN_IN_WINDOW_MS = 15 * 60 * 1000;
-const LOCKOUT_LENGTH_MS = 15 * 60 * 1000;
-const LAST_ACTIVE_HUB_ADMINISTRATOR =
-  "This is the hub's last active hub administrator. Name another hub administrator first.";
 const briefOf = (user: UserPublic): UserBrief => ({ id: user.id, email: user.email, full_name: user.full_name });
 
 export function fakeInvitation(overrides: Partial<FakeInvitation> = {}): FakeInvitation {
@@ -314,12 +240,46 @@ export function fakeInvitation(overrides: Partial<FakeInvitation> = {}): FakeInv
     status: "pending",
     expires_at: new Date(Date.now() + 72 * HOUR_MS).toISOString(),
     created_at: now(),
+    expired: false,
     invited_by: null,
     ...overrides,
   };
 }
 
-export function fakeHub(overrides: Partial<HubPublic> = {}): HubPublic {
+/** A registered provider as the registry lists it: on premises, switched on, no access key and no hub, unless given. */
+export function fakeProvider(overrides: Partial<ProviderPublic> = {}): ProviderPublic {
+  return {
+    name: "provider",
+    kind: "ollama",
+    address: null,
+    location: "on_premises",
+    access_key_set: false,
+    models: [],
+    switched_on: true,
+    hubs: { answering: 0, embedding: 0 },
+    ...overrides,
+  };
+}
+
+/** A model of a registered provider: no dimensions, limit or mark, unless given. */
+export function fakeProviderModel(
+  name: string,
+  purpose: ProviderPublic["models"][number]["purpose"],
+  overrides: Partial<ProviderPublic["models"][number]> = {}
+): ProviderPublic["models"][number] {
+  return {
+    name,
+    purpose,
+    dimensions: null,
+    default: false,
+    limit: null,
+    takes_no_temperature: false,
+    no_thinking: false,
+    ...overrides,
+  };
+}
+
+export function fakeHub(overrides: Partial<FakeHub> = {}): FakeHub {
   return {
     id: nextId("hub"),
     name: "Hub",
@@ -352,21 +312,14 @@ export function fakeQuestionRecord(overrides: Partial<QuestionRecordPublic> = {}
     found: [],
     named: [],
     invented: [],
+    quotes: [],
+    removed: [],
+    reranking_scores: [],
+    reranking_model: "local-reranking",
+    checking_model: "local-checking",
+    from_memory: false,
     ...overrides,
   };
-}
-
-/** A hub's records as the server exports them in CSV: one row each, lists as JSON text, UTF-8 with a BOM. */
-function recordsAsCsv(records: QuestionRecordPublic[]): string {
-  const fields = Object.keys(fakeQuestionRecord()) as (keyof QuestionRecordPublic)[];
-  const cell = (value: unknown) => {
-    const raw = value === null ? "" : Array.isArray(value) ? JSON.stringify(value) : String(value);
-    // A text a spreadsheet would run as a formula goes after an apostrophe, as the server writes it.
-    const text = typeof value === "string" && /^[=+\-@\t\r]/.test(value) ? `'${raw}` : raw;
-    return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
-  };
-  const rows = [fields.join(","), ...records.map((r) => fields.map((f) => cell(r[f])).join(","))];
-  return `﻿${rows.join("\r\n")}\r\n`;
 }
 
 /**
@@ -375,7 +328,7 @@ function recordsAsCsv(records: QuestionRecordPublic[]): string {
  */
 export function notFoundAnswer(hubName: string): ChatStreamEvent[] {
   return [
-    { type: "token", content: `I couldn't find an answer to this in the "${hubName}" hub.` },
+    { type: "not_found", content: `I couldn't find an answer to this in the "${hubName}" hub.` },
     { type: "done", model: { provider: null, name: null, location: "on_premises" } },
   ];
 }
@@ -392,6 +345,10 @@ export function fakeChatSource(overrides: Partial<ChatSource> = {}): ChatSource 
     content: "",
     title: "Page",
     number: 1,
+    version_id: null,
+    version: null,
+    outdated: false,
+    gone: null,
     ...overrides,
   };
 }
@@ -399,21 +356,27 @@ export function fakeChatSource(overrides: Partial<ChatSource> = {}): ChatSource 
 /** The model label of the answers the fake streams: the installation's default answering model, on-premises. */
 const ANSWERED_BY: ModelLabel = { provider: "local", name: "local-answering", location: "on_premises" };
 
-/** An answer naming the passages `sources`, as the server streams it: the text, then the sources it named. */
-export function groundedAnswer(text: string, sources: ChatSource[]): ChatStreamEvent[] {
-  return [
-    { type: "token", content: text },
-    { type: "sources", sources },
-    { type: "done", grounded: true, model: ANSWERED_BY },
-  ];
+/** A quote: a sentence of a page word for word, with its quote number. */
+export function fakeQuote(number: number, content: string, overrides: Partial<Quote> = {}): Quote {
+  return { ...fakeChatSource({ chunk_id: `chunk-${number}`, content, version: 1 }), number, ...overrides };
 }
 
-/** An answer naming no passage, as the server streams it: the text, no sources, and not grounded. */
-export function answerNamingNoPassage(text: string): ChatStreamEvent[] {
+/**
+ * An answer built from quotes, as the server streams it: each sentence with its quote numbers and those of its quotes
+ * not shown before (`sentences`: text, quote numbers, quotes), or a removed sentence with only those quotes
+ * (`{ removed: quotes }`), then `done`.
+ */
+export function quotedAnswer(
+  sentences: ([string, number[], Quote[]] | { removed: Quote[] } | { unchecked: Quote[] })[],
+): ChatStreamEvent[] {
   return [
-    { type: "token", content: text },
-    { type: "sources", sources: [] },
-    { type: "done", grounded: false, model: ANSWERED_BY },
+    ...sentences.map((s): ChatStreamEvent => {
+      if ("removed" in s) return { type: "removed", quotes: s.removed };
+      if ("unchecked" in s) return { type: "unchecked", quotes: s.unchecked };
+      const [content, quote_numbers, quotes] = s;
+      return { type: "sentence", content, quote_numbers, quotes };
+    }),
+    { type: "done", grounded: true, model: ANSWERED_BY },
   ];
 }
 
@@ -421,7 +384,7 @@ export function answerNamingNoPassage(text: string): ChatStreamEvent[] {
 const AI_NOTICE_VERSION = 3;
 
 /** The AI notice as the server words it, with the period `keptDays`. */
-export function fakeAiNotice(keptDays: number, acknowledged: boolean): AiNotice {
+function aiNotice(keptDays: number, acknowledged: boolean): AiNotice {
   return {
     version: AI_NOTICE_VERSION,
     kept_days: keptDays,
@@ -445,6 +408,19 @@ export function fakeMembership(hubId: string, userId: string, role: HubRole = "v
   return { hub_id: hubId, user_id: userId, role, granted_by: null, created_at: now(), updated_at: now() };
 }
 
+export function fakeDeletedPage(overrides: Partial<FakeDeletedPage> = {}): FakeDeletedPage {
+  return {
+    deleted_by: null,
+    deleted_at: now(),
+    restorable_until: now(),
+    pages_under: 0,
+    parent_is_deleted: false,
+    deleted_with: null,
+    child_pages: [],
+    ...overrides,
+  };
+}
+
 export function fakePage(overrides: Partial<PagePublic> = {}): PagePublic {
   // Seeded current at its newest version unless told otherwise.
   const latest = overrides.latest_version_number ?? 1;
@@ -463,6 +439,8 @@ export function fakePage(overrides: Partial<PagePublic> = {}): PagePublic {
     attachments: [],
     latest_version_number: latest,
     current_version_number: latest,
+    index_status: null,
+    rejection: null,
     ...overrides,
   };
 }
@@ -478,12 +456,13 @@ export function fakeVersion(overrides: Partial<PageVersionPublic> = {}): PageVer
     created_by: null,
     is_latest: true,
     created_at: now(),
+    index_status: null,
     ...overrides,
   };
 }
 
 /** The models the fake registers: an on-premises provider "local" and a cloud provider "cloud". */
-export const FAKE_REGISTERED_MODELS: RegisteredModel[] = [
+const FAKE_REGISTERED_MODELS: RegisteredModel[] = [
   { provider: "local", name: "local-answering", purpose: "answering", location: "on_premises" },
   { provider: "local", name: "bge-m3", purpose: "embedding", location: "on_premises" },
   { provider: "cloud", name: "cloud-answering", purpose: "answering", location: "cloud" },
@@ -506,35 +485,22 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     users: [],
     invitations: [],
     invitationTokens: {},
-    resetTokens: {},
     passwordResetRequests: [],
-    unlockTokens: {},
     unlockLinkRequests: [],
-    failedSignIns: {},
     hubs: [],
     pages: [],
-    deletions: [],
     deletedPages: {},
     versions: [],
-    currentVersions: {},
-    neverCurrent: [],
     members: [],
-    archivedBy: {},
     attachments: [],
     attachmentVersions: {},
     attachmentBytes: {},
     sessions: [],
     messages: [],
-    chatReplies: answerNamingNoPassage("Hello"),
-    refusedByAddressRateUntil: null,
-    refusedByQuestionRateUntil: null,
-    questionMaxChars: 2000,
-    refusedByDailyTokens: null,
-    signInPassword: "password",
-    unsafePasswords: [],
-    authenticatorCode: "123456",
+    chatReplies: quotedAnswer([["Hello.", [1], [fakeQuote(1, "Hello, newcomer.")]]]),
+    password: null,
+    signInAnswer: {},
     authenticatorSecret: "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP",
-    authenticatorSetUpsBegun: [],
     recoveryCodes: {},
     rememberedBrowsers: {},
     rememberedBrowserDays: 7,
@@ -542,11 +508,44 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     restorableDays: RESTORABLE_DAYS,
     questionRecordsKeptDays: 365,
     linkLifetimes: { invitation_hours: 72, reset_link_hours: 1 },
+    sessionTimes: { idle_minutes: 30, lifetime_hours: 12 },
+    attachmentLimits: { largest_attachment_mb: 25, largest_unpacked_attachment_mb: 100 },
+    indexingSettings: {
+      delay_notice_minutes: 15,
+      most_waiting_versions: 100,
+      passage_size_tokens: 500,
+      passage_overlap_tokens: 50,
+    },
+    assistant: {
+      chat_exchanges_sent: 3,
+      sentences_given: 10,
+      prompt_max_tokens: 16500,
+      question_max_chars: 2000,
+      answer_first_token_wait_seconds: 120,
+      answer_between_tokens_wait_seconds: 60,
+    },
+    usageLimits: { questions_per_minute: 20, user_daily_tokens: 200000, hub_daily_tokens: 2000000 },
+    lockout: { failed_sign_ins: 5, window_minutes: 15, lockout_minutes: 15, unlock_links_per_lockout: 3 },
+    passwordRule: { shortest: 12, longest: 128 },
+    requestLimit: { per_minute: 100 },
+    linkInterval: { minutes: 1 },
+    mailSettings: {
+      host: "127.0.0.1",
+      port: 1025,
+      tls: "none",
+      username: null,
+      password_set: false,
+      timeout_seconds: 10,
+      sender: "Wiki <wiki@localhost>",
+    },
+    testMail: { sent: true, error: null },
     aiNoticeNotAcknowledgedBy: [],
     indexing: {},
+    delayedTooLong: false,
     hurried: 0,
     gapReports: {},
     questionRecords: {},
+    needsAttention: {},
     providers: [],
     securityEvents: [],
     usage: {
@@ -561,148 +560,28 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
   };
 
   const notFound = (what: string) => new ApiError(`${what} not found`, 404);
-  /** Throws the API's refusal of a password the rule does not let this person set. */
-  function refuseByThePasswordRule(password: string, owner: PasswordOwner): void {
-    const requirement = state.unsafePasswords.includes(password) ? "unsafe" : refusedRequirement(password, owner);
-    if (requirement) {
-      throw new ApiError(PASSWORD_REFUSALS[requirement], 422, undefined, { code: "password_refused", requirement });
-    }
-  }
-
-  /** The caller, whatever their session: a set-up session included. */
-  const requireSignedIn = (): UserPublic => {
-    if (!state.currentUser) throw new ApiError("Authentication required", 401);
-    return state.currentUser;
-  };
-  /** The caller. A set-up session is refused: it opens nothing until an authenticator is set up. */
-  const requireUser = (): UserPublic => {
-    const user = requireSignedIn();
-    if (state.setUpSession) {
-      throw new ApiError("Set up an authenticator to go on.", 403, undefined, { code: SET_UP_DUE });
-    }
-    return user;
-  };
-  /**
-   * Opens the user's session in place of the one the browser had, a set-up session where one is due,
-   * and answers as sign-in does. `currentUser` and `setUpSession` stand for the browser's session cookie.
-   */
+  /** The signed-in user: the browser's session. */
+  const signedIn = (): UserPublic => state.currentUser ?? raise(new ApiError("Authentication required", 401));
+  /** Opens the user's session; whether it is a set-up session is what `setUpSession` says. */
   const sessionOf = (user: UserPublic) => {
     state.currentUser = user;
-    state.setUpSession = state.requirement === "required" && !user.has_authenticator;
     return { user: whoAmI(user) };
   };
-  /** The user as "who am I" shows them: with what their session and the wiki ask of them. */
   const whoAmI = (user: UserPublic): Me => ({
     ...user,
     set_up_due: state.setUpSession,
     two_step_sign_in_required: state.requirement === "required",
     restorable_days: state.restorableDays,
   });
-  /** The caller, who must be a system administrator. */
-  const requireSystemAdministrator = (): UserPublic => {
-    const user = requireUser();
-    if (user.role !== "admin") throw new ApiError("Administrator access required", 403);
-    return user;
-  };
-  /** Records a security event of a provider by the caller, as the server does. */
-  const recordProviderEvent = (
-    type: SecurityEventType,
-    by: UserPublic,
-    name: string,
-    details: SecurityEventPublic["details"] = {}
-  ) =>
-    state.securityEvents.push({
-      occurred_at: new Date().toISOString(),
-      type,
-      actor: { id: by.id, name: by.full_name || by.email, email: by.email },
-      actor_email: null,
-      object_type: "provider",
-      object_id: name,
-      hub: null,
-      outcome: "success",
-      source_address: "127.0.0.1",
-      details,
-    });
-  const providerNamed = (name: string) =>
-    state.providers.find((p) => p.name === name) ?? raise(notFound("Provider"));
-  const pendingInvitation = (id: string) =>
-    state.invitations.find((i) => i.id === id && i.status === "pending") ??
-    raise(new ApiError("This invitation does not exist or is no longer pending", 404));
   const hub = (id: string) => state.hubs.find((h) => h.id === id) ?? raise(notFound("Hub"));
-  /** The caller's membership of the hub. The global role gives nothing here, as on the server. */
-  const requireMember = (hubId: string): HubMembershipPublic => {
-    const user = requireUser();
-    hub(hubId);
-    return (
-      state.members.find((m) => m.hub_id === hubId && m.user_id === user.id) ??
-      raise(new ApiError("Hub access required", 403))
-    );
-  };
-  /** Whether the hub is archived. An unknown hub is not. */
-  const isArchived = (hubId: string): boolean => state.hubs.some((h) => h.id === hubId && h.archived_at !== null);
-  /** The hub's model settings. */
+  const providerNamed = (name: string) => state.providers.find((p) => p.name === name) ?? raise(notFound("Provider"));
+  const invitation = (id: string) => state.invitations.find((i) => i.id === id) ?? raise(notFound("Invitation"));
   const modelsOf = (hubId: string): FakeHubModels => (state.hubModels[hubId] ??= fakeHubModels());
-  /** Whether the hub is without its embedding model, as the server derives it: the model is no longer registered,
-   * or its provider is switched off. */
-  const isWithoutEmbeddingModel = (hubId: string): boolean => {
-    const { provider, name } = modelsOf(hubId).embedding_model;
-    return (
-      !state.registeredModels.some((m) => m.provider === provider && m.name === name && m.purpose === "embedding") ||
-      state.providers.some((p) => p.name === provider && !p.switched_on)
-    );
-  };
-  /**
-   * Refuse a new chat session or a question in an archived hub or a hub without its embedding model, as the server
-   * does:
-   * membership first, so someone outside the hub is answered as in any hub (`notAMember`), then the archive.
-   * shortcut: in a hub that takes questions the fake still takes a question from anyone signed in.
-   */
-  const requireTakesQuestions = (hubId: string, notAMember: ApiError): void => {
-    const refusal = isArchived(hubId)
-      ? "Hub is archived"
-      : isWithoutEmbeddingModel(hubId)
-        ? HUB_WITHOUT_EMBEDDING_MODEL
-        : null;
-    if (!refusal) return;
-    const user = requireUser();
-    if (!state.members.some((m) => m.hub_id === hubId && m.user_id === user.id)) throw notAMember;
-    throw new ApiError(refusal, 403);
-  };
-  const requireHubAdministrator = (hubId: string): void => {
-    if (requireMember(hubId).role !== "admin") throw new ApiError("Insufficient hub role", 403);
-  };
-  /** Records the signed-in member's viewing or export of the hub's question records or its gap report. */
-  const recordsRead = (
-    hubId: string,
-    type: "question_records_viewed" | "question_records_exported" | "gap_report_viewed",
-    details: Record<string, string | number>
-  ): void => {
-    const by = requireUser();
-    state.securityEvents.push({
-      occurred_at: new Date().toISOString(),
-      type,
-      actor: { id: by.id, name: by.full_name || by.email, email: by.email },
-      actor_email: null,
-      object_type: null,
-      object_id: null,
-      hub: { id: hubId, name: hub(hubId).name },
-      outcome: "success",
-      source_address: "127.0.0.1",
-      details,
-    });
-  };
-  /** Whether the page is deleted: out of view, as a page that does not exist. */
   const isDeleted = (p: PagePublic): boolean => p.id in state.deletedPages;
   const page = (hubId: string, id: string) =>
     state.pages.find((p) => p.hub_id === hubId && p.id === id && !isDeleted(p)) ?? raise(notFound("Page"));
-  /** The attachment of the page, for a current member of the hub, archived or not, as the server finds it. */
-  const attachmentToRead = (hubId: string, pageId: string, attachmentId: string): AttachmentPublic => {
-    requireMember(hubId);
-    page(hubId, pageId);
-    return (
-      state.attachments.find((a) => a.id === attachmentId && a.page_id === pageId) ?? raise(notFound("Attachment"))
-    );
-  };
+  const attachmentOf = (pageId: string, attachmentId: string): AttachmentPublic =>
+    state.attachments.find((a) => a.id === attachmentId && a.page_id === pageId) ?? raise(notFound("Attachment"));
   // An attachment seeded without versions is given its one version, with an id of its own, when first read.
   const versionsOf = (attachment: AttachmentPublic): AttachmentVersionPublic[] =>
     (state.attachmentVersions[attachment.id] ??= [
@@ -713,1168 +592,327 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         uploaded_by_name: null,
         created_at: attachment.created_at,
         is_current: true,
+        index_status: null,
       },
     ]);
-  /** Whether the attachment version has been current: none that waits, failed, is held, was rejected or skipped. */
-  const hasBeenCurrent = (v: AttachmentVersionPublic): boolean =>
-    !["queued", "indexing", "failed", "held", "rejected", "skipped"].includes(v.index_status?.state ?? "done");
-  /** The attachment as a viewer is served it: no index status, and counting the versions that have been current. */
-  const asCurrentAttachment = (attachment: AttachmentPublic): AttachmentPublic => ({
-    ...withoutIndexStatus(attachment),
-    version_count: versionsOf(attachment).filter(hasBeenCurrent).length,
-  });
-  /** The attachment's newest version (`newestOf`), or its last while each was rejected. */
-  const newestVersionOf = (attachment: AttachmentPublic): AttachmentVersionPublic =>
-    newestOf(versionsOf(attachment)) ?? versionsOf(attachment)[0];
-  /**
-   * The attachment as editors and hub administrators are served it: with the index status of its newest version, when
-   * the fake knows it: a seeded version has none, unless its type gives no passages.
-   */
-  const attachmentWithIndexStatus = (attachment: AttachmentPublic): AttachmentPublic => {
-    const newest = newestVersionOf(attachment);
-    const status =
-      newest.index_status ??
-      (attachment.is_searchable
-        ? null
-        : indexStatus("not_searchable", { version_id: newest.id, saved_at: attachment.created_at }));
-    return status ? { ...attachment, index_status: status } : attachment;
-  };
-  /**
-   * Refuse trying a version again unless its indexing failed and it is the newest of its page or attachment, as the
-   * server does; then it waits for the worker again.
-   */
-  const tryAgain = (version: { index_status?: IndexStatusPublic | null }, isNewest: boolean): IndexStatusPublic => {
-    if (version.index_status?.state !== "failed") {
-      throw new ApiError("Only a version whose indexing failed can be tried again.", 409);
-    }
-    if (!isNewest) {
-      throw new ApiError("A newer version has been saved since. Only the newest version can be tried again.", 409);
-    }
-    version.index_status = indexStatus("queued", version.index_status);
-    return version.index_status;
-  };
-  /** Refuse a parent that is not a page of the hub in view, deleted or missing, as the server does. */
-  const requireParent = (hubId: string, parentId: string): void => {
-    if (!state.pages.some((p) => p.hub_id === hubId && p.id === parentId && !isDeleted(p))) {
-      throw new ApiError("Parent page not found in this hub", 404);
-    }
-  };
-  /** Whether the caller is a viewer of the hub. shortcut: a caller who is no member of it reads as an editor. */
-  const isViewer = (hubId: string): boolean =>
-    state.members.some((m) => m.hub_id === hubId && m.user_id === state.currentUser?.id && m.role === "viewer");
-  /** Whether a viewer is served the page: it has a current version. */
-  const isShownToViewers = (p: PagePublic): boolean => state.currentVersions[p.id] !== null;
-  /** The page as a viewer is served it: at its current version, at the top of the hub while its parent has none. */
-  const asCurrent = (p: PagePublic): PagePublic => {
-    const current = state.currentVersions[p.id];
-    const parent = state.pages.find((q) => q.id === p.parent_id);
-    return {
-      ...p,
-      content: current?.content ?? p.content,
-      updated_at: current?.updated_at ?? p.updated_at,
-      updated_by_id: current ? current.updated_by_id ?? null : p.updated_by_id,
-      updated_by: current ? current.updated_by ?? null : p.updated_by,
-      attachments: p.attachments.map(asCurrentAttachment),
-      latest_version_number: current?.version_number ?? p.latest_version_number,
-      current_version_number: current?.version_number ?? p.latest_version_number,
-      parent_id: parent && isShownToViewers(parent) ? p.parent_id : null,
-    };
-  };
-  /**
-   * The page as editors and hub administrators are served it: with the index status of its newest version, when the
-   * fake knows it (a seeded version has none), and the rejection of its last version if a hub administrator rejected it.
-   */
-  const withIndexStatus = (p: PagePublic): PagePublic => {
-    const versions = state.versions.filter((v) => v.page_id === p.id);
-    const newest = versions.find((v) => v.version_number === p.latest_version_number);
-    const last = versions.reduce<PageVersionPublic | undefined>(
-      (found, v) => (found && found.version_number > v.version_number ? found : v),
-      undefined
-    );
-    const served = newest?.index_status ? { ...p, index_status: newest.index_status } : p;
-    return last?.index_status?.state === "rejected"
-      ? { ...served, rejection: { version_number: last.version_number, note: last.index_status.note } }
-      : served;
-  };
-  /** The page as the caller is served it: a viewer at its current version, anyone else at its newest. */
-  const pageFor = (hubId: string, id: string): PagePublic => {
-    const p = page(hubId, id);
-    if (!isViewer(hubId)) return withIndexStatus(p);
-    return isShownToViewers(p) ? asCurrent(p) : raise(notFound("Page"));
-  };
-  /** Make `content` the page's text, as its newest version by `author`; the version it had stays current until `makeCurrent`. */
-  const appendVersion = (p: PagePublic, author: UserPublic, content: string): void => {
-    if (!(p.id in state.currentVersions)) {
-      const { latest_version_number, updated_at, updated_by_id, updated_by } = p;
-      state.currentVersions[p.id] = {
-        version_number: latest_version_number ?? 0,
-        content: p.content,
-        updated_at,
-        updated_by_id,
-        updated_by,
-      };
-    }
-    Object.assign(p, { content, updated_at: now(), updated_by_id: author.id, updated_by: briefOf(author) });
-    const pageVersions = state.versions.filter((v) => v.page_id === p.id);
-    const number = Math.max(p.latest_version_number ?? 0, ...pageVersions.map((v) => v.version_number)) + 1;
-    pageVersions.forEach((v) => (v.is_latest = false));
-    const version = fakeVersion({
-      page_id: p.id,
-      version_number: number,
-      title: p.title,
-      content: p.content,
-      created_by_id: author.id,
-      created_by: briefOf(author),
-      is_latest: true,
-    });
-    version.index_status = indexStatus("queued", { version_id: version.id, saved_at: version.created_at });
-    state.versions.push(version);
-    state.neverCurrent.push(version.id);
-    p.latest_version_number = number;
-    p.current_version_number = state.currentVersions[p.id]?.version_number ?? null;
-  };
-  /** The page's id and the ids of every page below it, deleted or not. */
-  const withPagesUnder = (pageId: string): string[] => [pageId, ...pagesUnder(state.pages, pageId)];
-  /** The page and every page under it it would bring back: those of its deletion, reached through them. */
-  const comesBackWith = (pageId: string): string[] => [
-    pageId,
-    ...pagesUnder(state.pages, pageId, (p) => state.deletedPages[p.id] === state.deletedPages[pageId]),
-  ];
-  const deletionOf = (p: PagePublic): FakeDeletion => state.deletions.find((d) => d.id === state.deletedPages[p.id])!;
-  /** The pages above the deleted page that are of its deletion, nearest first; the last is the page that was deleted. */
-  const aboveInItsDeletion = (p: PagePublic): PagePublic[] => {
-    const above: PagePublic[] = [];
-    for (let parent = state.pages.find((q) => q.id === p.parent_id); parent; ) {
-      if (state.deletedPages[parent.id] !== state.deletedPages[p.id] || above.includes(parent)) break;
-      above.push(parent);
-      const grandparentId = parent.parent_id;
-      parent = state.pages.find((q) => q.id === grandparentId);
-    }
-    return above;
-  };
-  /**
-   * Whether the member, with the hub role they have now, may list and restore the deleted page, as the server decides:
-   * a hub administrator any; an editor a page they created, unless a hub administrator deleted it.
-   */
-  const mayRestore = (membership: HubMembershipPublic, p: PagePublic): boolean =>
-    membership.role === "admin" ||
-    (membership.role === "editor" && p.created_by_id === membership.user_id && !deletionOf(p).by_hub_administrator);
-  /** The hub's deleted pages that can still be restored and that the member may restore. */
-  const restorable = (hubId: string, membership: HubMembershipPublic): PagePublic[] =>
-    state.pages.filter(
-      (p) =>
-        p.hub_id === hubId &&
-        isDeleted(p) &&
-        Date.parse(deletionOf(p).restorable_until) > Date.now() &&
-        mayRestore(membership, p)
-    );
-  const entryOf = (p: PagePublic): DeletedPagePublic => {
-    const deletion = deletionOf(p);
-    const above = aboveInItsDeletion(p);
-    return {
-      id: p.id,
-      title: p.title,
-      pages_under: comesBackWith(p.id).length - 1,
-      deleted_by: deletion.deleted_by,
-      deleted_at: deletion.deleted_at,
-      restorable_until: deletion.restorable_until,
-      parent_is_deleted: p.parent_id !== null && p.parent_id in state.deletedPages,
-      deleted_with: above.at(-1)?.title ?? null,
-    };
-  };
-  /**
-   * The hub's deleted pages as the server lists them to the member, most recently deleted first: one entry per top
-   * of what they may restore inside each deletion, a page with no page above it in its deletion they may restore.
-   */
-  const deletedEntries = (hubId: string, membership: HubMembershipPublic): DeletedPagePublic[] =>
-    restorable(hubId, membership)
-      .filter((p) => !aboveInItsDeletion(p).some((above) => mayRestore(membership, above)))
-      .map(entryOf)
-      .sort((a, b) => Date.parse(b.deleted_at) - Date.parse(a.deleted_at));
-  /**
-   * Erase for good every deleted page whose time to be restored has passed, as the server does in passing whenever a
-   * page is deleted and whenever the deleted pages are listed: a page under one that is not erased with it stands at
-   * the top of its hub, still deleted.
-   */
-  const erasePastTheirTime = (): void => {
-    const past = new Set(state.deletions.filter((d) => Date.parse(d.restorable_until) <= Date.now()).map((d) => d.id));
-    const erased = new Set(Object.keys(state.deletedPages).filter((id) => past.has(state.deletedPages[id])));
-    for (const p of state.pages) {
-      if (p.parent_id !== null && erased.has(p.parent_id) && !erased.has(p.id)) p.parent_id = null;
-    }
-    state.pages = state.pages.filter((p) => !erased.has(p.id));
-    state.versions = state.versions.filter((v) => !erased.has(v.page_id));
-    // Their attachments go with every version and its bytes.
-    for (const gone of state.attachments.filter((a) => erased.has(a.page_id))) {
-      for (const { version_number } of versionsOf(gone)) {
-        delete state.attachmentBytes[attachmentBytesKey(gone.id, version_number)];
-      }
-      delete state.attachmentVersions[gone.id];
-    }
-    state.attachments = state.attachments.filter((a) => !erased.has(a.page_id));
-    for (const id of erased) delete state.deletedPages[id];
-    state.deletions = state.deletions.filter((d) => !past.has(d.id));
-  };
-  /** The deleted page as the server reads it to the member: with the tree of the pages that would come back with it. */
-  const readOf = (p: PagePublic, membership: HubMembershipPublic): DeletedPageRead => {
-    const childPagesOf = (above: PagePublic): DeletedPageInTree[] =>
-      state.pages
-        .filter((c) => c.parent_id === above.id && state.deletedPages[c.id] === state.deletedPages[above.id])
-        .sort((a, b) => a.title.localeCompare(b.title))
-        .map((c) => ({ id: c.id, title: c.title, may_restore: mayRestore(membership, c), child_pages: childPagesOf(c) }));
-    return { ...entryOf(p), content: p.content, attachments: [...p.attachments], child_pages: childPagesOf(p) };
-  };
-  /**
-   * Refuse restoring a version in an archived hub, as the server does: the hub role first, so someone who may not
-   * change pages anyway is answered as in any hub, then "Hub is read-only". Creating, saving, moving and deleting a
-   * page, and uploading and deleting an attachment, ask `requireToChange` instead.
-   * shortcut: in a hub that is not archived the fake still takes a restored version from anyone signed in.
-   */
-  const requireChangeable = (hubId: string): void => {
-    if (isArchived(hubId)) requireToChange(hubId);
-  };
-  /**
-   * Refuse a change of a page or an attachment as the server does (`require_to_change`): membership, then a hub
-   * role that changes pages and attachments, then a hub that is not archived. Returns the caller's membership.
-   */
-  const requireToChange = (hubId: string): HubMembershipPublic => {
-    const membership = requireMember(hubId);
-    if (membership.role === "viewer") throw new ApiError("Insufficient hub role", 403);
-    if (isArchived(hubId)) throw new ApiError("Hub is read-only", 403);
-    return membership;
-  };
-  /**
-   * Refuse moving or deleting the page as the server does (docs/adr/0012): after `requireToChange` and finding the
-   * page, a hub administrator may, for any page, and an editor for a page they created. Returns the page and the
-   * caller's membership.
-   */
-  const requireToDisposeOf = (hubId: string, pageId: string): { target: PagePublic; membership: HubMembershipPublic } => {
-    const membership = requireToChange(hubId);
-    const target = page(hubId, pageId);
-    if (membership.role !== "admin" && target.created_by_id !== membership.user_id) {
-      throw new ApiError("Only the page's creator or a hub administrator may move or delete it", 403);
-    }
-    return { target, membership };
-  };
-  /** The bytes of one version of the attachment; one seeded without any downloads as the attachment's name. */
   const bytesOf = (attachment: AttachmentPublic, versionNumber: number): Blob =>
     state.attachmentBytes[attachmentBytesKey(attachment.id, versionNumber)] ??
     new Blob([attachment.filename], { type: attachment.content_type });
-
-  /** Whether the hub has a hub administrator who is not deactivated, optionally one besides `otherThan`. */
-  const hasActiveHubAdministrator = (hubId: string, otherThan?: string) =>
-    state.members.some(
-      (m) =>
-        m.hub_id === hubId &&
-        m.role === "admin" &&
-        m.user_id !== otherThan &&
-        state.users.some((u) => u.id === m.user_id && u.is_active)
-    );
-  /** Every hub in the order of the hub directory, as the server orders it: by name, then by id. */
-  const inDirectoryOrder = (): HubPublic[] =>
-    [...state.hubs].sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
-  /** The hub as the hub directory shows it. */
-  const directoryEntry = (h: HubPublic): HubDirectoryEntry => {
-    const archivedBy = state.users.find((u) => u.id === state.archivedBy[h.id]);
-    return {
-      id: h.id,
-      name: h.name,
-      description: h.description,
-      has_active_hub_administrator: hasActiveHubAdministrator(h.id),
-      archived_at: h.archived_at,
-      archived_by_name: archivedBy ? displayName(archivedBy) : null,
-      policy: modelsOf(h.id).policy,
-      embedding_model: { ...modelsOf(h.id).embedding_model },
-    };
+  /** A version tried again waits for the worker: its index status, queued. */
+  const queued = (version: { id: string; created_at: string; index_status?: IndexStatusPublic | null }) =>
+    (version.index_status = {
+      reason: null,
+      delayed: false,
+      next_attempt_at: null,
+      fragments: [],
+      note: null,
+      version_id: version.id,
+      saved_at: version.created_at,
+      ...version.index_status,
+      state: "queued",
+    });
+  /** Who changed a page last, and when: the signed-in user, now. */
+  const changedNow = () => {
+    const author = state.currentUser;
+    return { updated_at: now(), updated_by_id: author?.id ?? null, updated_by: author ? briefOf(author) : null };
   };
-  /** The user about to be named hub administrator: known and not deactivated. */
-  const userToNameHubAdministrator = (userId: string): UserPublic => {
-    const named = state.users.find((u) => u.id === userId) ?? raise(notFound("User"));
-    if (!named.is_active) throw new ApiError("A deactivated user cannot be named hub administrator.", 400);
-    return named;
-  };
-  /** The user a hub administrator adds by exact email address, compared as signing in compares it on the server. */
-  const userToAddByEmail = (email: string): UserPublic => {
-    const found =
-      state.users.find((u) => u.email === email.toLowerCase()) ??
-      raise(new ApiError("No user has this email address.", 404));
-    return notDeactivated(found);
-  };
-  /** The user a hub administrator gives a hub role by user id. */
-  const userToAdd = (userId: string): UserPublic =>
-    notDeactivated(state.users.find((u) => u.id === userId) ?? raise(notFound("User")));
-  const notDeactivated = (user: UserPublic): UserPublic => {
-    if (!user.is_active) throw new ApiError("A deactivated user cannot be added to a hub.", 400);
-    return user;
-  };
-  /** A membership as the list of members carries it: with the member's name and email address. */
+  const deletedPage = (hubId: string, id: string): PagePublic =>
+    state.pages.find((p) => p.hub_id === hubId && p.id === id && isDeleted(p)) ?? raise(notFound("Page"));
+  const readOf = (p: PagePublic): DeletedPageRead => ({
+    ...structuredClone(state.deletedPages[p.id]),
+    id: p.id,
+    title: p.title,
+    content: p.content,
+    attachments: [...p.attachments],
+  });
   const member = (membership: HubMembershipPublic): HubMemberPublic => {
     const user = state.users.find((u) => u.id === membership.user_id) ?? raise(notFound("User"));
     return { ...membership, email: user.email, full_name: user.full_name };
   };
-  /**
-   * Make the user a member with this hub role, or change the hub role they have.
-   * Refused when it would take the role from the hub's last active hub administrator.
-   */
+  /** Make the user a member with this hub role, or change the hub role they have. */
   const setHubRole = (hubId: string, userId: string, role: HubRole): HubMembershipPublic => {
     const existing = state.members.find((m) => m.hub_id === hubId && m.user_id === userId);
-    if (existing) {
-      if (existing.role === "admin" && role !== "admin" && !hasActiveHubAdministrator(hubId, userId)) {
-        throw new ApiError(LAST_ACTIVE_HUB_ADMINISTRATOR, 400);
-      }
-      existing.role = role;
-      existing.granted_by = requireSignedIn().id;
-      existing.updated_at = now();
-      return existing;
-    }
-    const created: HubMembershipPublic = {
-      ...fakeMembership(hubId, userId, role),
-      granted_by: requireSignedIn().id,
-    };
+    if (existing) return Object.assign(existing, { role, granted_by: state.currentUser?.id ?? null, updated_at: now() });
+    const created = { ...fakeMembership(hubId, userId, role), granted_by: state.currentUser?.id ?? null };
     state.members.push(created);
     return created;
   };
-  /**
-   * End the user's membership of the hub; nothing else of theirs is touched.
-   * Refused for the hub's last active hub administrator; a deactivated one can always be removed.
-   */
-  const removeMember = (hubId: string, userId: string): void => {
-    const existing =
-      state.members.find((m) => m.hub_id === hubId && m.user_id === userId) ?? raise(notFound("Member"));
-    const isActive = state.users.some((u) => u.id === userId && u.is_active);
-    if (existing.role === "admin" && isActive && !hasActiveHubAdministrator(hubId, userId)) {
-      throw new ApiError(LAST_ACTIVE_HUB_ADMINISTRATOR, 400);
-    }
-    state.members.splice(state.members.indexOf(existing), 1);
-  };
-  // As the backend does: five failed sign-ins in a row inside 15 minutes close the address for 15 minutes.
-  /** Throws the lockout answer while the lowercased address is locked out. */
-  function refuseDuringALockout(address: string): void {
-    const lockedUntil = state.failedSignIns[address]?.lockedUntil;
-    if (lockedUntil && lockedUntil > Date.now()) {
-      throw new ApiError(
-        `Too many sign-in attempts. Please try again in ${LOCKOUT_LENGTH_MS / 60_000} minutes, or get an email with a link to sign in sooner.`,
-        429,
-        undefined,
-        { code: LOCKOUT }
-      );
-    }
-  }
-  /** Counts a failed sign-in for the lowercased address. Call it only when the address is not locked out. */
-  function recordFailedSignIn(address: string): void {
-    const at = Date.now();
-    let record = state.failedSignIns[address];
-    // A record whose window is over counts for nothing; so does one whose lockout is over.
-    if (!record || record.firstFailedAt <= at - FAILED_SIGN_IN_WINDOW_MS) {
-      record = { failures: 0, firstFailedAt: at, lockedUntil: null };
-    }
-    record.failures += 1;
-    if (record.failures >= FAILED_SIGN_INS_FOR_A_LOCKOUT) record.lockedUntil = at + LOCKOUT_LENGTH_MS;
-    state.failedSignIns[address] = record;
-  }
-
-  const wrongCode = (status: number) =>
-    new ApiError("That code is not correct.", status, undefined, { code: "wrong_code" });
-  /** The caller, proving something about themselves: refused during a lockout of their address, which is returned. */
-  const requireUserNotLockedOut = (signedIn = requireUser): { user: UserPublic; address: string } => {
-    const user = signedIn();
-    const address = user.email.toLowerCase();
-    refuseDuringALockout(address);
-    return { user, address };
-  };
-  /** The caller, having proved their password; a wrong one is a failed sign-in. */
-  const requireUserProvingPassword = (password: string): { user: UserPublic; address: string } => {
-    const proving = requireUserNotLockedOut();
-    if (password !== state.signInPassword) {
-      recordFailedSignIn(proving.address);
-      throw new ApiError("The current password is not correct", 400, undefined, {
-        code: "wrong_current_password",
-      });
-    }
-    return proving;
-  };
-  /** The caller, having proved their password and a code from their authenticator; a wrong one is a failed sign-in. */
-  const requireUserProving = (password: string, code: string): UserPublic => {
-    const { user, address } = requireUserProvingPassword(password);
-    if (!user.has_authenticator) {
-      throw new ApiError("No authenticator is set up.", 409, undefined, { code: "no_authenticator" });
-    }
-    if (code !== state.authenticatorCode) {
-      recordFailedSignIn(address);
-      throw wrongCode(400);
-    }
-    return user;
-  };
+  const directoryEntry = (h: FakeHub): HubDirectoryEntry => ({
+    id: h.id,
+    name: h.name,
+    description: h.description,
+    has_active_hub_administrator: h.has_active_hub_administrator ?? true,
+    archived_at: h.archived_at,
+    archived_by_name: h.archived_by_name ?? null,
+    policy: modelsOf(h.id).policy,
+    embedding_model: { ...modelsOf(h.id).embedding_model },
+  });
   const authenticatorSetUpOf = (user: UserPublic): AuthenticatorSetUp => {
     const secret = state.authenticatorSecret;
     const account = encodeURIComponent(`Wiki:${user.email}`);
     return { secret, otpauth_uri: `otpauth://totp/${account}?secret=${secret}&issuer=Course%20Work%20Wiki` };
   };
-  // As the backend does: letter case and separators, as typed, do not matter.
-  const asStored = (recoveryCode: string) => recoveryCode.toUpperCase().replace(/[^A-Z0-9]/g, "");
   let recoveryCodeSets = 0;
-  /** Gives the user a new set of ten recovery codes, voiding the set they had. */
+  /** Gives the user a new set of ten recovery codes in place of the set they had. */
   const issueRecoveryCodes = (user: UserPublic): string[] => {
     const set = String(++recoveryCodeSets).padStart(4, "0");
     const codes = Array.from({ length: 10 }, (_, i) => `FAKE-${set}-CODE-${String(i).padStart(4, "0")}`);
     state.recoveryCodes[user.id] = [...codes];
     return codes;
   };
-
-  /** Removes the user's authenticator with all that hangs on it: a move begun, the recovery codes, the remembered browsers. */
   const removeAuthenticatorOf = (user: UserPublic): void => {
-    state.authenticatorSetUpsBegun = state.authenticatorSetUpsBegun.filter((id) => id !== user.id);
     user.has_authenticator = false;
     delete state.recoveryCodes[user.id];
     delete state.rememberedBrowsers[user.id];
-  };
-
-  /**
-   * The failures a hub administrator took off the "needs attention" list. Trying a version again gives it a new index
-   * status, so a version that fails again is on the list again.
-   */
-  const takenOffTheList = new WeakSet<IndexStatusPublic>();
-  /**
-   * The hub's "needs attention" list as the server builds it: failed and held newest versions of pages that are not
-   * deleted.
-   */
-  const needsAttentionOf = (hubId: string): NeedsAttentionEntry[] => {
-    const entries: NeedsAttentionEntry[] = [];
-    const isOnTheList = (status?: IndexStatusPublic | null): status is IndexStatusPublic & { state: "failed" | "held" } =>
-      (status?.state === "failed" && !takenOffTheList.has(status)) || status?.state === "held";
-    const listed = (status: IndexStatusPublic & { state: "failed" | "held" }) => ({
-      saved_at: status.saved_at,
-      state: status.state,
-      reason: status.state === "failed" ? status.reason ?? "" : null,
-      fragments: status.state === "held" ? status.fragments : [],
-    });
-    for (const p of state.pages.filter((p) => p.hub_id === hubId && !isDeleted(p))) {
-      const of = { page_id: p.id, page_title: p.title };
-      const newest = state.versions.find((v) => v.page_id === p.id && v.version_number === p.latest_version_number);
-      if (newest && isOnTheList(newest.index_status)) {
-        entries.push({
-          ...of,
-          attachment_id: null,
-          attachment_name: null,
-          version_id: newest.id,
-          version_number: newest.version_number,
-          saved_by: newest.created_by,
-          ...listed(newest.index_status),
-        });
-      }
-      for (const attachment of state.attachments.filter((a) => a.page_id === p.id)) {
-        const version = newestVersionOf(attachment);
-        if (!isOnTheList(version.index_status)) continue;
-        // shortcut: an attachment version names its uploader only by name, so the fake finds the user by it.
-        const uploader = [...state.users, state.currentUser].find((u) => u && displayName(u) === version.uploaded_by_name);
-        entries.push({
-          ...of,
-          attachment_id: attachment.id,
-          attachment_name: attachment.filename,
-          version_id: version.id,
-          version_number: version.version_number,
-          saved_by: uploader ? briefOf(uploader) : null,
-          ...listed(version.index_status),
-        });
-      }
-    }
-    return entries.sort((a, b) => b.saved_at.localeCompare(a.saved_at));
-  };
-  /**
-   * The entry of the list that names the version as `listedAs`, and the version, after the hub role and a hub that is
-   * not archived, as the server checks them.
-   */
-  const onTheList = (hubId: string, versionId: string, listedAs: "failed" | "held") => {
-    requireHubAdministrator(hubId);
-    if (isArchived(hubId)) throw new ApiError("Hub is read-only", 403);
-    const entry = needsAttentionOf(hubId).find((e) => e.version_id === versionId && e.state === listedAs);
-    if (!entry) throw new ApiError("This version is not on the list.", 404);
-    const version: { index_status?: IndexStatusPublic | null } =
-      entry.attachment_id === null
-        ? state.versions.find((v) => v.id === versionId)!
-        : newestVersionOf(state.attachments.find((a) => a.id === entry.attachment_id)!);
-    return { entry, version, status: version.index_status! };
-  };
-  /**
-   * Withdraw the rejected page version: the page's newest version is the last one not rejected, and editors edit from
-   * it; that version, if any.
-   */
-  const withdraw = (pageId: string): PageVersionPublic | undefined => {
-    const p = state.pages.find((q) => q.id === pageId)!;
-    const versions = state.versions.filter((v) => v.page_id === pageId);
-    const newest = newestOf(versions);
-    versions.forEach((v) => (v.is_latest = v === newest));
-    p.content = newest?.content ?? "";
-    p.latest_version_number = newest?.version_number ?? 0;
-    if (state.currentVersions[pageId]?.version_number === p.latest_version_number) {
-      delete state.currentVersions[pageId];
-      p.current_version_number = p.latest_version_number;
-    }
-    return newest;
-  };
-  /**
-   * After a rejection, the newest version waits for the worker again, as the server writes work for it, unless it is
-   * current, held or waiting already.
-   */
-  const queueIfLeft = (
-    newest: { id: string; index_status?: IndexStatusPublic | null; created_at: string } | undefined,
-    isCurrent: boolean
-  ): void => {
-    if (!newest || isCurrent || isWaiting(newest.index_status) || newest.index_status?.state === "held") return;
-    newest.index_status = indexStatus(
-      "queued",
-      newest.index_status ?? { version_id: newest.id, saved_at: newest.created_at }
-    );
-  };
-
-  /** The registered model of the purpose that a hub's choice names. */
-  const registered = (choice: ModelChoice, purpose: RegisteredModel["purpose"]): RegisteredModel | undefined =>
-    state.registeredModels.find((m) => m.provider === choice.provider && m.name === choice.name && m.purpose === purpose);
-  const isSwitchedOff = (provider: string): boolean =>
-    state.providers.some((p) => p.name === provider && !p.switched_on);
-  /** The server's rule: a model is permitted while its provider is switched on and on-premises or the policy says any. */
-  const isPermitted = (policy: HubModels["policy"], model: RegisteredModel): boolean =>
-    !isSwitchedOff(model.provider) && (model.location === "on_premises" || policy === "any_configured_provider");
-  /** The choice, when the hub may choose it for the purpose under the policy; the server's refusal otherwise. */
-  const permittedChoice = (
-    policy: HubModels["policy"],
-    choice: ModelChoice,
-    purpose: RegisteredModel["purpose"]
-  ): ModelChoice => {
-    const named = `"${choice.name}" of provider "${choice.provider}"`;
-    const model = registered(choice, purpose) ?? raise(new ApiError(`${named} is not a registered ${purpose} model`, 400));
-    if (isSwitchedOff(model.provider)) {
-      throw new ApiError(`${named} is not permitted: its provider is switched off`, 400);
-    }
-    if (!isPermitted(policy, model)) throw new ApiError(`${named} is not permitted by the hub's model policy`, 400);
-    return { provider: model.provider, name: model.name };
   };
   /** The installation's default of the purpose: its first on-premises model. */
   const defaultOf = (purpose: RegisteredModel["purpose"]): ModelChoice => {
     const { provider, name } = state.registeredModels.find((m) => m.purpose === purpose && m.location === "on_premises")!;
     return { provider, name };
   };
-  /** The answering model the hub's settings name: the installation's default while it follows the default. */
-  const answeringOf = (models: FakeHubModels): ModelChoice =>
-    models.answering_model === "installation_default" ? defaultOf("answering") : models.answering_model;
-  /** The hub's model settings as its hub administrators read them. */
-  const hubModelsOf = (hubId: string): HubModels => ({
-    ...structuredClone(modelsOf(hubId)),
-    answering_model: {
-      ...answeringOf(modelsOf(hubId)),
-      installation_default: modelsOf(hubId).answering_model === "installation_default",
-    },
-    default_answering_model: defaultOf("answering"),
-    models: state.registeredModels.filter((m) => m.purpose === "answering" && isPermitted(modelsOf(hubId).policy, m)),
-  });
-
-  let browsersRemembered = 0;
-  const settings = () => ({
-    requirement: state.requirement,
-    remembered_browser_days: state.rememberedBrowserDays,
-  });
-
-  const api: FakeApi = {
-    state,
-    makeCurrent: () => {
-      for (const p of state.pages) {
-        if (!(p.id in state.currentVersions)) continue;
-        const versions = state.versions.filter((v) => v.page_id === p.id);
-        const newest = versions.find((v) => v.version_number === p.latest_version_number);
-        if (newest?.index_status?.state === "failed" || newest?.index_status?.state === "held") continue;
-        for (const v of versions) {
-          if (v !== newest && isWaiting(v.index_status)) v.index_status = { ...v.index_status!, state: "skipped" };
-        }
-        if (newest?.index_status) newest.index_status = indexStatus("done", newest.index_status);
-        state.neverCurrent = state.neverCurrent.filter((id) => id !== newest?.id);
-        p.current_version_number = p.latest_version_number;
-        delete state.currentVersions[p.id];
-      }
-      for (const attachment of state.attachments) {
-        const newest = newestVersionOf(attachment);
-        const earlier = versionsOf(attachment).filter((v) => v !== newest);
-        if (!isWaiting(newest.index_status)) continue;
-        newest.index_status = indexStatus("done", newest.index_status!);
-        newest.is_current = true;
-        for (const v of earlier) {
-          v.is_current = false;
-          if (isWaiting(v.index_status)) v.index_status = { ...v.index_status!, state: "skipped" };
-        }
-        const current = { current_version_number: newest.version_number, file_size: newest.file_size };
-        Object.assign(attachment, current);
-        // The page's attachment references show it from now on.
-        const onPage = state.pages.find((p) => p.id === attachment.page_id);
-        if (onPage && !onPage.attachments.some((a) => a.id === attachment.id)) onPage.attachments.push(attachment);
-        for (const entry of onPage?.attachments.filter((a) => a.id === attachment.id) ?? []) Object.assign(entry, current);
-      }
-    },
-    auth: {
-      signIn: async ({ email, password, code, remember_browser, remembered_browser_token }) => {
-        const address = email.toLowerCase();
-        refuseDuringALockout(address);
-        const user = state.users.find((u) => u.email.toLowerCase() === address);
-        const passwordIsRight = password === state.signInPassword;
-        if (!user || !passwordIsRight || !user.is_active) {
-          recordFailedSignIn(address);
-          if (user && passwordIsRight) throw new ApiError("User is disabled", 403);
-          throw new ApiError("Incorrect email or password", 401);
-        }
-        let recoveryCodesLeft: number | undefined;
-        let rememberedBrowserToken: string | undefined;
-        const remembering = state.rememberedBrowserDays !== null;
-        const remembered =
-          remembering && (state.rememberedBrowsers[user.id] ?? []).includes(remembered_browser_token ?? "");
-        // A remembered browser is spared the code, never the password.
-        if (user.has_authenticator && !remembered) {
-          // Neither a failed sign-in nor a successful one: the count stays as it is.
-          if (!code) {
-            throw new ApiError("Enter the code from your authenticator.", 401, undefined, {
-              code: CODE_NEEDED,
-              rememberedBrowserDays: state.rememberedBrowserDays,
-            });
-          }
-          if (code !== state.authenticatorCode) {
-            // A recovery code is taken in its place, once.
-            const left = (state.recoveryCodes[user.id] ?? []).filter((c) => asStored(c) !== asStored(code));
-            if (left.length === (state.recoveryCodes[user.id] ?? []).length) {
-              recordFailedSignIn(address);
-              throw wrongCode(401);
-            }
-            state.recoveryCodes[user.id] = left;
-            recoveryCodesLeft = left.length;
-          } else if (remember_browser && remembering) {
-            // Only after a code from the authenticator: a recovery code remembers nothing.
-            rememberedBrowserToken = `fake-browser-token-${++browsersRemembered}`;
-            (state.rememberedBrowsers[user.id] ??= []).push(rememberedBrowserToken);
-          }
-        }
-        delete state.failedSignIns[address];
-        return { ...sessionOf(user), recoveryCodesLeft, rememberedBrowserToken };
+  const hubModelsOf = (hubId: string): HubModels => {
+    const models = modelsOf(hubId);
+    const following = models.answering_model === "installation_default";
+    return {
+      ...structuredClone(models),
+      answering_model: {
+        ...(models.answering_model === "installation_default" ? defaultOf("answering") : models.answering_model),
+        installation_default: following,
       },
-      me: async () => whoAmI(requireSignedIn()),
-      // Works without a session too.
+      default_answering_model: defaultOf("answering"),
+      models: state.registeredModels.filter((m) => m.purpose === "answering"),
+    };
+  };
+  /** The entry of the hub's "needs attention" list naming the version, taken off the list. */
+  const takeOffTheList = (hubId: string, versionId: string): void => {
+    state.needsAttention[hubId] = (state.needsAttention[hubId] ?? []).filter((e) => e.version_id !== versionId);
+  };
+  const settings = () => ({ requirement: state.requirement, remembered_browser_days: state.rememberedBrowserDays });
+
+  const client: ApiClient = {
+    auth: {
+      signIn: async ({ email }) => ({
+        ...sessionOf(state.users.find((u) => u.email === email) ?? raise(notFound("User"))),
+        ...state.signInAnswer,
+      }),
+      me: async () => whoAmI(signedIn()),
       signOut: async () => {
         state.currentUser = null;
         state.setUpSession = false;
       },
-      changePassword: async ({ current_password, new_password }) => {
-        const user = requireUser();
-        // A wrong current password counts as a failed sign-in for the user's address.
-        const address = user.email.toLowerCase();
-        refuseDuringALockout(address);
-        if (current_password !== state.signInPassword) {
-          recordFailedSignIn(address);
-          throw new ApiError("The current password is not correct", 400, undefined, {
-            code: "wrong_current_password",
-          });
-        }
-        refuseByThePasswordRule(new_password, { email: user.email, name: user.full_name });
-        state.signInPassword = new_password;
-        delete state.failedSignIns[address];
-        delete state.rememberedBrowsers[user.id];
+      changePassword: async ({ new_password }) => {
+        state.password = new_password;
       },
-      beginAuthenticatorSetUp: async (password) => {
-        const { user, address } = requireUserNotLockedOut(requireSignedIn);
-        // A set-up session is not asked: it was opened with the password a moment ago.
-        if (!state.setUpSession && password !== state.signInPassword) {
-          recordFailedSignIn(address);
-          throw new ApiError("The current password is not correct", 400, undefined, {
-            code: "wrong_current_password",
-          });
-        }
-        if (user.has_authenticator) {
-          throw new ApiError("An authenticator is already set up.", 409, undefined, { code: "set_up_refused" });
-        }
-        if (!state.authenticatorSetUpsBegun.includes(user.id)) state.authenticatorSetUpsBegun.push(user.id);
-        return authenticatorSetUpOf(user);
-      },
-      completeAuthenticatorSetUp: async (code) => {
-        const { user, address } = requireUserNotLockedOut(requireSignedIn);
-        if (!state.authenticatorSetUpsBegun.includes(user.id)) {
-          throw new ApiError("Begin setting up an authenticator first.", 409, undefined, {
-            code: "set_up_refused",
-          });
-        }
-        if (code !== state.authenticatorCode) {
-          recordFailedSignIn(address);
-          throw wrongCode(400);
-        }
-        state.authenticatorSetUpsBegun = state.authenticatorSetUpsBegun.filter((id) => id !== user.id);
+      beginAuthenticatorSetUp: async () => authenticatorSetUpOf(signedIn()),
+      completeAuthenticatorSetUp: async () => {
+        const user = signedIn();
         user.has_authenticator = true;
-        // After a move, as the backend does.
-        delete state.rememberedBrowsers[user.id];
         const recoveryCodes = issueRecoveryCodes(user);
-        // A set-up session is replaced by the ordinary session: what it was opened for is done.
-        if (state.setUpSession) sessionOf(user);
+        // A set-up session is replaced by the ordinary session.
+        state.setUpSession = false;
         return { recoveryCodes };
       },
-      newRecoveryCodes: async ({ password, code }) => issueRecoveryCodes(requireUserProving(password, code)),
-      beginAuthenticatorMove: async ({ password, code }) => {
-        const user = requireUserProving(password, code);
-        // What the user has stays until the first code from the new device, as in set-up.
-        if (!state.authenticatorSetUpsBegun.includes(user.id)) state.authenticatorSetUpsBegun.push(user.id);
-        return authenticatorSetUpOf(user);
-      },
-      turnOffAuthenticator: async ({ password, code }) => {
-        requireUserProvingPassword(password);
-        if (state.requirement === "required") {
-          throw new ApiError(
-            "Two-step sign-in is required of everyone, so an authenticator cannot be turned off.",
-            409,
-            undefined,
-            { code: "two_step_sign_in_required" }
-          );
-        }
-        removeAuthenticatorOf(requireUserProving(password, code));
-      },
+      newRecoveryCodes: async () => issueRecoveryCodes(signedIn()),
+      beginAuthenticatorMove: async () => authenticatorSetUpOf(signedIn()),
+      turnOffAuthenticator: async () => removeAuthenticatorOf(signedIn()),
       forgetRememberedBrowsers: async () => {
-        delete state.rememberedBrowsers[requireUser().id];
+        delete state.rememberedBrowsers[signedIn().id];
       },
-      // No session is needed, and the answer says nothing about the address.
       requestPasswordReset: async (email) => {
         state.passwordResetRequests.push(email);
       },
-      // No session is needed, and the answer says nothing about the address.
       requestUnlockLink: async (email) => {
         state.unlockLinkRequests.push(email);
       },
-      // No session is needed, and none is given.
-      unlock: async (token) => {
-        const user = state.users.find((u) => u.id === state.unlockTokens[token]);
-        if (!user || !user.is_active) {
-          // As the backend does: one answer, whatever made the link unusable.
-          throw new ApiError("This link is no longer valid.", 410);
-        }
-        delete state.unlockTokens[token];
-        delete state.failedSignIns[user.email.toLowerCase()];
+      unlock: async () => {},
+      resetPassword: async ({ password }) => {
+        state.password = password;
       },
-      // No session is needed, and none is given.
-      resetPassword: async ({ token, password }) => {
-        const user = state.users.find((u) => u.id === state.resetTokens[token]);
-        if (!user || !user.is_active) {
-          // As the backend does: one answer, whatever made the link unusable.
-          throw new ApiError("This reset link is no longer valid. Ask for a new one", 410);
-        }
-        // A refusal by the password rule leaves the link usable.
-        refuseByThePasswordRule(password, { email: user.email, name: user.full_name });
-        delete state.resetTokens[token];
-        // As the backend does: a lockout of the user's address ends, with its count.
-        delete state.failedSignIns[user.email.toLowerCase()];
-        delete state.rememberedBrowsers[user.id];
-        state.signInPassword = password;
-        // As the backend does: every session of the user ends, this browser's among them.
-        if (state.currentUser?.id === user.id) {
-          state.currentUser = null;
-          state.setUpSession = false;
-        }
-      },
+      passwordRule: async () => ({ ...state.passwordRule }),
     },
     hubs: {
-      list: async () => {
-        const user = requireUser();
-        return state.hubs.filter((h) => state.members.some((m) => m.hub_id === h.id && m.user_id === user.id));
-      },
-      get: async (hubId): Promise<HubRead> => (
-        requireUser(),
-        { ...hub(hubId), without_embedding_model: isWithoutEmbeddingModel(hubId), policy: modelsOf(hubId).policy }
-      ),
+      list: async () => [...state.hubs],
+      get: async (hubId): Promise<HubRead> => ({
+        without_embedding_model: false,
+        ...hub(hubId),
+        policy: modelsOf(hubId).policy,
+      }),
       create: async (payload) => {
-        requireSystemAdministrator();
-        const named = userToNameHubAdministrator(payload.hub_administrator_id);
-        // Set once, as the server does: nothing changes them afterwards.
-        const policy = payload.policy ?? "local_only";
-        const embedding = permittedChoice(policy, payload.embedding_model ?? defaultOf("embedding"), "embedding");
         const created = fakeHub({ name: payload.name, description: payload.description ?? null });
         state.hubs.push(created);
-        state.hubModels[created.id] = fakeHubModels({ policy, embedding_model: embedding });
-        // The named user is the hub's only member; the creator is one only by naming themselves.
-        setHubRole(created.id, named.id, "admin");
+        state.hubModels[created.id] = fakeHubModels({
+          policy: payload.policy ?? "local_only",
+          embedding_model: payload.embedding_model ?? defaultOf("embedding"),
+        });
+        setHubRole(created.id, payload.hub_administrator_id, "admin");
         return created;
       },
-      myRole: async (hubId): Promise<MyHubRole> => ({ role: requireMember(hubId).role }),
-      listMembers: async (hubId) => (
-        requireHubAdministrator(hubId), state.members.filter((m) => m.hub_id === hubId).map(member)
-      ),
+      myRole: async (hubId) => {
+        const user = signedIn();
+        const membership =
+          state.members.find((m) => m.hub_id === hubId && m.user_id === user.id) ?? raise(notFound("Membership"));
+        return { role: membership.role };
+      },
+      listMembers: async (hubId) => state.members.filter((m) => m.hub_id === hubId).map(member),
       assignMember: async (hubId, payload) => {
-        requireHubAdministrator(hubId);
         const user =
           payload.email !== undefined
-            ? userToAddByEmail(payload.email)
-            : userToAdd(payload.user_id);
+            ? (state.users.find((u) => u.email === payload.email.toLowerCase()) ??
+              raise(new ApiError("No user has this email address.", 404)))
+            : (state.users.find((u) => u.id === payload.user_id) ?? raise(notFound("User")));
         return member(setHubRole(hubId, user.id, payload.role));
       },
-      removeMember: async (hubId, userId) => (requireHubAdministrator(hubId), removeMember(hubId, userId)),
-      models: async (hubId) => (requireHubAdministrator(hubId), hubModelsOf(hubId)),
+      removeMember: async (hubId, userId) => {
+        state.members = state.members.filter((m) => !(m.hub_id === hubId && m.user_id === userId));
+      },
+      models: async (hubId) => hubModelsOf(hubId),
       changeModels: async (hubId, change) => {
-        requireHubAdministrator(hubId);
-        if (isArchived(hubId)) throw new ApiError("Hub is read-only", 403);
-        // The policy and the embedding model are set when the hub is created: the server's schema refuses them.
-        if (Object.keys(change).some((key) => key !== "answering_model")) {
-          throw new ApiError("Only the answering model is changed", 422);
-        }
-        const next: FakeHubModels = structuredClone(modelsOf(hubId));
-        if (change.answering_model === "installation_default") next.answering_model = "installation_default";
-        else if (change.answering_model) {
-          next.answering_model = permittedChoice(next.policy, change.answering_model, "answering");
-        }
-        state.hubModels[hubId] = next;
+        if (change.answering_model) modelsOf(hubId).answering_model = change.answering_model;
         return hubModelsOf(hubId);
       },
-      directory: async () => {
-        requireSystemAdministrator();
-        return inDirectoryOrder().map(directoryEntry);
-      },
-      nameHubAdministrator: async (hubId, userId) => {
-        requireSystemAdministrator();
-        hub(hubId);
-        if (hasActiveHubAdministrator(hubId)) {
-          throw new ApiError(
-            "This hub already has an active hub administrator. Hub roles in it are given by its hub administrators.",
-            409
-          );
-        }
-        return setHubRole(hubId, userToNameHubAdministrator(userId).id, "admin");
-      },
+      directory: async () =>
+        state.hubs.map(directoryEntry),
+      nameHubAdministrator: async (hubId, userId) => setHubRole(hub(hubId).id, userId, "admin"),
       archive: async (hubId) => {
-        const user = requireSystemAdministrator();
         const archived = hub(hubId);
-        if (isArchived(hubId)) throw new ApiError("This hub is already archived.", 409);
         archived.archived_at = now();
-        state.archivedBy[hubId] = user.id;
+        archived.archived_by_name = state.currentUser ? displayName(state.currentUser) : null;
         return directoryEntry(archived);
       },
       bringBack: async (hubId) => {
-        requireSystemAdministrator();
         const broughtBack = hub(hubId);
-        if (!isArchived(hubId)) throw new ApiError("This hub is not archived.", 409);
         broughtBack.archived_at = null;
-        delete state.archivedBy[hubId];
+        broughtBack.archived_by_name = null;
         return directoryEntry(broughtBack);
       },
     },
     pages: {
-      list: async (hubId) => {
-        requireUser();
-        hub(hubId);
-        const inView = state.pages.filter((p) => p.hub_id === hubId && !isDeleted(p));
-        return isViewer(hubId) ? inView.filter(isShownToViewers).map(asCurrent) : inView;
-      },
-      get: async (hubId, pageId) => (requireUser(), pageFor(hubId, pageId)),
+      list: async (hubId) => state.pages.filter((p) => p.hub_id === hubId && !isDeleted(p)),
+      get: async (hubId, pageId) => page(hubId, pageId),
       create: async (hubId, payload) => {
-        const user = requireUser();
-        requireToChange(hubId);
-        if (payload.parent_id) requireParent(hubId, payload.parent_id);
         const created = fakePage({
           hub_id: hubId,
           title: payload.title,
           content: payload.content ?? "",
           parent_id: payload.parent_id ?? null,
-          created_by_id: user.id,
-          latest_version_number: 0,
+          created_by_id: state.currentUser?.id ?? null,
+          ...changedNow(),
         });
-        state.currentVersions[created.id] = null;
-        appendVersion(created, user, created.content);
         state.pages.push(created);
-        return withIndexStatus(created);
+        return created;
       },
       update: async (hubId, pageId, payload) => {
-        // A parent_id that was sent, null included, is a move, which not every editor may make.
-        const target =
-          "parent_id" in payload ? requireToDisposeOf(hubId, pageId).target : (requireToChange(hubId), page(hubId, pageId));
-        const parentId = payload.parent_id;
-        // As the server moves a page: the move goes first, and if it is refused nothing is saved.
-        if (parentId != null && parentId !== target.parent_id) {
-          if (parentId === target.id) throw new ApiError("A page cannot be its own parent", 400);
-          requireParent(hubId, parentId);
-          if (withPagesUnder(target.id).includes(parentId)) {
-            throw new ApiError("Cannot set a descendant page as parent", 400);
-          }
-        }
-        const { content, ...rest } = payload;
-        Object.assign(target, rest);
-        // As on the server, only a change of the text writes a version; a rename or a move does not.
-        if (content !== undefined && content !== target.content) appendVersion(target, requireUser(), content);
-        else target.updated_at = now();
-        return withIndexStatus(target);
+        const target = page(hubId, pageId);
+        Object.assign(target, payload, changedNow());
+        return target;
       },
       remove: async (hubId, pageId) => {
-        const { target, membership } = requireToDisposeOf(hubId, pageId);
-        const user = requireUser();
-        const deletedAt = new Date();
-        const deletion: FakeDeletion = {
-          id: nextId("deletion"),
-          hub_id: hubId,
-          deleted_by: briefOf(user),
-          deleted_at: deletedAt.toISOString(),
-          by_hub_administrator: membership.role === "admin",
-          restorable_until: restorableUntil(state.restorableDays, deletedAt),
-        };
-        state.deletions.push(deletion);
-        // A page under it deleted earlier keeps its own deletion.
-        for (const id of withPagesUnder(target.id)) state.deletedPages[id] ??= deletion.id;
-        erasePastTheirTime();
+        state.deletedPages[page(hubId, pageId).id] = fakeDeletedPage({
+          deleted_by: state.currentUser ? briefOf(state.currentUser) : null,
+        });
       },
-      versions: async (hubId, pageId) => {
-        requireUser();
-        const served = pageFor(hubId, pageId);
-        const versions = state.versions.filter((v) => v.page_id === pageId);
-        if (!isViewer(hubId)) return versions;
-        // A viewer lists the versions that have been current, the current one as the latest they can see.
-        return versions
-          .filter((v) => !state.neverCurrent.includes(v.id))
-          .map((v) => withoutIndexStatus({ ...v, is_latest: v.version_number === served.latest_version_number }));
-      },
+      versions: async (hubId, pageId) => (page(hubId, pageId), state.versions.filter((v) => v.page_id === pageId)),
       restoreVersion: async (hubId, pageId, versionId) => {
-        const user = requireUser();
-        requireChangeable(hubId);
         const target = page(hubId, pageId);
         const version = state.versions.find((v) => v.id === versionId) ?? raise(notFound("Version"));
-        // Restoring creates a new version rather than rewriting history.
-        target.title = version.title;
-        appendVersion(target, user, version.content);
-        return withIndexStatus(target);
+        Object.assign(target, { title: version.title, content: version.content }, changedNow());
+        return target;
       },
-      tryAgain: async (hubId, pageId, versionId) => {
-        requireToChange(hubId);
-        const target = page(hubId, pageId);
-        const version =
-          state.versions.find((v) => v.id === versionId && v.page_id === pageId) ?? raise(notFound("Version"));
-        return tryAgain(version, version.version_number === target.latest_version_number);
-      },
+      tryAgain: async (_hubId, pageId, versionId) =>
+        queued(state.versions.find((v) => v.id === versionId && v.page_id === pageId) ?? raise(notFound("Version"))),
     },
     deletedPages: {
-      list: async (hubId) => {
-        const membership = requireMember(hubId);
-        if (membership.role === "viewer") throw new ApiError("Insufficient hub role", 403);
-        erasePastTheirTime();
-        return deletedEntries(hubId, membership);
-      },
-      get: async (hubId, pageId) => {
-        // As the server: membership, then a deleted page the caller may restore (else "not found"), archived hub or not.
-        const membership = requireMember(hubId);
-        const target = restorable(hubId, membership).find((p) => p.id === pageId) ?? raise(notFound("Page"));
-        return readOf(target, membership);
-      },
+      list: async (hubId) =>
+        Object.keys(state.deletedPages)
+          .map((id) => state.pages.find((p) => p.id === id && p.hub_id === hubId))
+          .filter((p) => p !== undefined)
+          .map((p) => {
+            const { content: _content, attachments: _attachments, child_pages: _childPages, ...entry } = readOf(p);
+            return entry;
+          }),
+      get: async (hubId, pageId) => readOf(deletedPage(hubId, pageId)),
       restore: async (hubId, pageId) => {
-        // As the server: membership, then a deleted page the caller may restore (else "not found"), then the hub.
-        const membership = requireMember(hubId);
-        const target = restorable(hubId, membership).find((p) => p.id === pageId);
-        if (!target) throw notFound("Page");
-        const entry = entryOf(target);
-        if (isArchived(hubId)) throw new ApiError("Hub is read-only", 403);
-        const deletionId = state.deletedPages[pageId];
-        for (const id of comesBackWith(pageId)) delete state.deletedPages[id];
-        const restored = page(hubId, pageId);
-        if (entry.parent_is_deleted) restored.parent_id = null;
-        if (!Object.values(state.deletedPages).includes(deletionId)) {
-          state.deletions = state.deletions.filter((d) => d.id !== deletionId);
-        }
-        return restored;
+        const target = deletedPage(hubId, pageId);
+        delete state.deletedPages[target.id];
+        return target;
       },
     },
     gapReport: {
-      read: async (hubId) => {
-        if (requireMember(hubId).role === "viewer") throw new ApiError("Insufficient hub role", 403);
-        recordsRead(hubId, "gap_report_viewed", {});
-        return [...(state.gapReports[hubId] ?? [])];
-      },
+      read: async (hubId) => [...(state.gapReports[hubId] ?? [])],
     },
     questionRecords: {
-      list: async (hubId, filters = {}) => {
-        requireHubAdministrator(hubId);
-        const page = filters.page ?? 1;
-        const matching = (state.questionRecords[hubId] ?? []).filter(
-          (r) =>
-            (!filters.end || r.end === filters.end) &&
-            (!filters.from || r.asked_on >= filters.from) &&
-            (!filters.to || r.asked_on <= filters.to)
-        );
-        const details: Record<string, string | number> = { page };
-        for (const name of ["end", "from", "to"] as const) if (filters[name]) details[name] = filters[name];
-        recordsRead(hubId, "question_records_viewed", details);
-        return {
-          records: structuredClone(matching.slice((page - 1) * 50, page * 50)),
-          page,
-          pages: Math.ceil(matching.length / 50),
-          total: matching.length,
-        };
+      list: async (hubId) => {
+        const records = state.questionRecords[hubId] ?? [];
+        return { records: structuredClone(records), page: 1, pages: 1, total: records.length };
       },
       export: async (hubId, format) => {
-        requireHubAdministrator(hubId);
         const records = state.questionRecords[hubId] ?? [];
-        recordsRead(hubId, "question_records_exported", { format });
-        const filename = `question-records-${hubId}.${format}`;
-        if (format === "json") {
-          return { blob: new Blob([JSON.stringify(records)], { type: "application/json" }), filename };
-        }
-        return { blob: new Blob([recordsAsCsv(records)], { type: "text/csv; charset=utf-8" }), filename };
+        const type = format === "json" ? "application/json" : "text/csv; charset=utf-8";
+        return { blob: new Blob([JSON.stringify(records)], { type }), filename: `question-records-${hubId}.${format}` };
       },
     },
     needsAttention: {
-      list: async (hubId) => {
-        requireHubAdministrator(hubId);
-        return needsAttentionOf(hubId);
-      },
-      takeOff: async (hubId, versionId) => {
-        // As the server: the hub role, then a hub that is not archived, then a failed version on the list.
-        takenOffTheList.add(onTheList(hubId, versionId, "failed").status);
-      },
-      approve: async (hubId, versionId) => {
-        // As the server: a held version a newer save overtook is no longer on the list, and is refused with 409.
-        const inHub = (pageId: string) =>
-          state.pages.some((p) => p.id === pageId && p.hub_id === hubId && !isDeleted(p));
-        const overtaken = (id: string) =>
-          state.versions.some(
-            (v) => v.id === id && v.index_status?.state === "held" && !v.is_latest && inHub(v.page_id)
-          ) ||
-          state.attachments.some(
-            (a) =>
-              inHub(a.page_id) &&
-              versionsOf(a).some(
-                (v) =>
-                  v.id === id &&
-                  v.index_status?.state === "held" &&
-                  v.version_number !== newestVersionOf(a).version_number
-              )
-          );
-        requireHubAdministrator(hubId);
-        if (!isArchived(hubId) && overtaken(versionId)) {
-          throw new ApiError("A newer version has been saved since. Only the newest version can be approved.", 409);
-        }
-        // It waits for the worker again, and `makeCurrent` makes it current.
-        const { version, status } = onTheList(hubId, versionId, "held");
-        version.index_status = indexStatus("queued", status);
-      },
-      reject: async (hubId, versionId, note) => {
-        const { entry, version, status } = onTheList(hubId, versionId, "held");
-        version.index_status = { ...indexStatus("rejected", status), note };
-        if (entry.attachment_id === null) {
-          const newest = withdraw(entry.page_id);
-          queueIfLeft(newest, !(entry.page_id in state.currentVersions));
-        } else {
-          const newest = newestVersionOf(state.attachments.find((a) => a.id === entry.attachment_id)!);
-          queueIfLeft(newest, newest.is_current);
-        }
-      },
+      list: async (hubId) => [...(state.needsAttention[hubId] ?? [])],
+      takeOff: async (hubId, versionId) => takeOffTheList(hubId, versionId),
+      approve: async (hubId, versionId) => takeOffTheList(hubId, versionId),
+      reject: async (hubId, versionId) => takeOffTheList(hubId, versionId),
     },
     attachments: {
       upload: async (hubId, pageId, file) => {
-        const user = requireUser();
-        requireToChange(hubId);
         const target = page(hubId, pageId);
-        // As the server does: the name's extension tells the type, whatever type the browser gave the file.
-        const { filename, kind } = await judgeUpload(file);
         const at = now();
-        // Kept as the server stores it: under the type its name tells, whatever type the browser gave the file.
-        const bytes = new Blob([file], { type: kind.contentType });
-        // A version of a searchable type waits for the worker (`makeCurrent`); any other is current at once.
-        const waits = kind.searchable;
-        const version = (number: number): AttachmentVersionPublic => {
-          const id = nextId("attachment-version");
-          return {
-            id,
-            version_number: number,
-            file_size: file.size,
-            uploaded_by_name: displayName(user),
-            created_at: at,
-            is_current: !waits,
-            index_status: indexStatus(waits ? "queued" : "not_searchable", { version_id: id, saved_at: at }),
-          };
-        };
-        // A name the page has, in any letter case, takes a new version, under the name as uploaded.
-        const named = state.attachments.find(
-          (a) => a.page_id === target.id && foldedName(a.filename) === foldedName(filename)
-        );
-        if (named) {
-          const earlier = versionsOf(named).map((v) => ({ ...v, is_current: v.is_current && waits }));
-          const added = version(Math.max(...earlier.map((v) => v.version_number)) + 1);
-          state.attachmentVersions[named.id] = [added, ...earlier];
-          state.attachmentBytes[attachmentBytesKey(named.id, added.version_number)] = bytes;
-          // The answer counts every version, so its count is the number of the version this upload created.
-          const changed: Partial<AttachmentPublic> = {
-            filename,
-            updated_at: at,
-            version_count: earlier.length + 1,
-            ...(waits ? {} : { file_size: file.size, current_version_number: added.version_number }),
-          };
-          for (const entry of [named, ...target.attachments.filter((a) => a.id === named.id)]) {
-            Object.assign(entry, changed);
-          }
-          return attachmentWithIndexStatus(named);
-        }
+        const contentType = file.type || "application/octet-stream";
+        const bytes = new Blob([file], { type: contentType });
         const created: AttachmentPublic = {
           id: nextId("att"),
           page_id: target.id,
-          filename,
-          content_type: kind.contentType,
+          filename: file.name,
+          content_type: contentType,
           file_size: file.size,
-          created_by_id: user.id,
+          created_by_id: state.currentUser?.id ?? null,
           created_at: at,
           updated_at: at,
-          is_image: kind.isImage,
-          is_searchable: kind.searchable,
+          is_image: contentType.startsWith("image/"),
+          is_searchable: !contentType.startsWith("image/"),
           version_count: 1,
-          current_version_number: waits ? null : 1,
+          current_version_number: 1,
+          index_status: null,
         };
         state.attachments.push(created);
-        // The page's attachment references show an attachment once it has a current version.
-        if (!waits) target.attachments.push(created);
-        state.attachmentVersions[created.id] = [version(1)];
+        target.attachments.push(created);
+        state.attachmentVersions[created.id] = [
+          {
+            id: nextId("attachment-version"),
+            version_number: 1,
+            file_size: file.size,
+            uploaded_by_name: state.currentUser ? displayName(state.currentUser) : null,
+            created_at: at,
+            is_current: true,
+            index_status: null,
+          },
+        ];
         state.attachmentBytes[attachmentBytesKey(created.id, 1)] = bytes;
-        return attachmentWithIndexStatus(created);
+        return created;
       },
-      list: async (hubId, pageId) => {
-        requireMember(hubId);
-        page(hubId, pageId);
-        const listed = state.attachments
-          .filter((a) => a.page_id === pageId)
-          .sort((a, b) => b.created_at.localeCompare(a.created_at));
-        // A viewer is served the attachments that have a current version, and no index status.
-        if (isViewer(hubId)) {
-          return listed.filter((a) => a.current_version_number !== null).map(asCurrentAttachment);
-        }
-        return listed.map(attachmentWithIndexStatus);
-      },
-      download: async (hubId, pageId, attachmentId) => {
-        // As the backend does: the bytes are for the hub's current members, image or not; of a deleted page, an image
-        // is for those who may restore it, and a document for nobody.
-        const membership = requireMember(hubId);
-        const deleted = restorable(hubId, membership).some((p) => p.id === pageId);
-        if (!deleted) page(hubId, pageId);
-        const att =
-          state.attachments.find((a) => a.id === attachmentId && a.page_id === pageId) ?? raise(notFound("Attachment"));
-        if (deleted && !att.is_image) throw notFound("Page");
-        // The current version; while there is none, the newest, as the backend serves an editor.
+      list: async (_hubId, pageId) =>
+        state.attachments
+          .filter((a) => a.page_id === pageId),
+      download: async (_hubId, pageId, attachmentId) => {
+        const att = attachmentOf(pageId, attachmentId);
         return bytesOf(att, att.current_version_number ?? att.version_count);
       },
-      versions: async (hubId, pageId, attachmentId) => {
-        const versions = versionsOf(attachmentToRead(hubId, pageId, attachmentId));
-        if (!isViewer(hubId)) return [...versions];
-        // A viewer lists the versions that have been current.
-        return versions.filter(hasBeenCurrent).map(withoutIndexStatus);
-      },
-      tryAgain: async (hubId, pageId, attachmentId, versionId) => {
-        requireToChange(hubId);
-        const attachment = attachmentToRead(hubId, pageId, attachmentId);
-        const version = versionsOf(attachment).find((v) => v.id === versionId) ?? raise(notFound("Attachment version"));
-        return tryAgain(version, version === newestVersionOf(attachment));
-      },
-      downloadVersion: async (hubId, pageId, attachmentId, versionNumber) => {
-        const att = attachmentToRead(hubId, pageId, attachmentId);
-        if (!versionsOf(att).some((v) => v.version_number === versionNumber)) throw notFound("Attachment version");
-        return bytesOf(att, versionNumber);
-      },
-      remove: async (hubId, pageId, attachmentId) => {
-        // As the server does: membership, then the hub role, then an archived hub, then the attachment.
-        requireToChange(hubId);
-        // A deleted page is not found, as a page that does not exist.
-        const onPage = page(hubId, pageId);
-        const doomed =
-          state.attachments.find((a) => a.id === attachmentId && a.page_id === onPage.id) ??
-          raise(notFound("Attachment"));
-        // Every version goes with it.
+      versions: async (_hubId, pageId, attachmentId) => [...versionsOf(attachmentOf(pageId, attachmentId))],
+      tryAgain: async (_hubId, pageId, attachmentId, versionId) =>
+        queued(
+          versionsOf(attachmentOf(pageId, attachmentId)).find((v) => v.id === versionId) ??
+            raise(notFound("Attachment version"))
+        ),
+      downloadVersion: async (_hubId, pageId, attachmentId, versionNumber) =>
+        bytesOf(attachmentOf(pageId, attachmentId), versionNumber),
+      remove: async (_hubId, pageId, attachmentId) => {
+        const doomed = attachmentOf(pageId, attachmentId);
         state.attachments = state.attachments.filter((a) => a !== doomed);
-        onPage.attachments = onPage.attachments.filter((a) => a.id !== doomed.id);
+        for (const p of state.pages) p.attachments = p.attachments.filter((a) => a.id !== doomed.id);
         for (const { version_number } of versionsOf(doomed)) {
           delete state.attachmentBytes[attachmentBytesKey(doomed.id, version_number)];
         }
@@ -1882,261 +920,201 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
       },
     },
     users: {
-      list: async () => (requireSystemAdministrator(), [...state.users]),
-      update: async (userId, payload) => {
-        requireSystemAdministrator();
-        const user = state.users.find((u) => u.id === userId) ?? raise(notFound("User"));
-        Object.assign(user, payload);
-        if (!user.is_active) delete state.rememberedBrowsers[user.id];
-        return user;
-      },
-      resetAuthenticator: async (userId) => {
-        const administrator = requireSystemAdministrator();
-        const user = state.users.find((u) => u.id === userId) ?? raise(notFound("User"));
-        if (user.id === administrator.id) {
-          throw new ApiError("System administrators cannot reset their own authenticator", 400);
-        }
-        if (!user.has_authenticator) {
-          throw new ApiError("This user has no authenticator set up.", 409, undefined, { code: "no_authenticator" });
-        }
-        removeAuthenticatorOf(user);
-      },
+      list: async () => [...state.users],
+      update: async (userId, payload) =>
+        Object.assign(state.users.find((u) => u.id === userId) ?? raise(notFound("User")), payload),
+      resetAuthenticator: async (userId) =>
+        removeAuthenticatorOf(state.users.find((u) => u.id === userId) ?? raise(notFound("User"))),
     },
     twoStepSignIn: {
-      settings: async () => (requireSystemAdministrator(), settings()),
+      settings: async () => settings(),
       changeSettings: async ({ requirement, remembered_browser_days: days }) => {
-        const user = requireSystemAdministrator();
-        if (days != null && !(Number.isInteger(days) && days >= 1 && days <= 30)) {
-          throw new ApiError("Input should be a whole number of days from 1 to 30", 422);
-        }
-        if (requirement === "required" && !user.has_authenticator) {
-          throw new ApiError(
-            "Set up your own authenticator before requiring two-step sign-in of everyone.",
-            409,
-            undefined,
-            { code: "no_authenticator" }
-          );
-        }
-        // What is left out stays as it is; for the period, null switches remembering off.
         if (requirement !== undefined) state.requirement = requirement;
         if (days !== undefined) state.rememberedBrowserDays = days;
         return settings();
       },
     },
     indexing: {
-      overview: async () => {
-        requireSystemAdministrator();
-        const hubs = inDirectoryOrder().map((h) => ({
-          id: h.id,
-          name: h.name,
-          ...NOTHING_WAITING,
-          ...state.indexing[h.id],
-          without_embedding_model: isWithoutEmbeddingModel(h.id),
-        }));
-        const delayedFor = (savedAt: string | null) => (savedAt ? Date.now() - Date.parse(savedAt) : 0);
-        return {
-          hubs,
-          delayed_too_long: hubs.some((h) => delayedFor(h.oldest_delayed_saved_at) > DELAY_NOTICE_MINUTES * 60_000),
-          delay_notice_minutes: DELAY_NOTICE_MINUTES,
-        };
-      },
-      hurry: async () => {
-        requireSystemAdministrator();
-        state.hurried += 1;
-        return { hurried: Object.values(state.indexing).reduce((sum, h) => sum + (h.delayed ?? 0), 0) };
-      },
+      overview: async () => ({
+        hubs: state.hubs
+          .map((h) => ({ id: h.id, name: h.name, ...NOTHING_WAITING, ...state.indexing[h.id] })),
+        delayed_too_long: state.delayedTooLong,
+        delay_notice_minutes: 15,
+      }),
+      hurry: async () => ({ hurried: state.hurried }),
     },
     providers: {
-      list: async () => (requireSystemAdministrator(), structuredClone(state.providers)),
-      switchingOff: async (name) => (requireSystemAdministrator(), { ...providerNamed(name).hubs }),
+      list: async () => structuredClone(state.providers),
+      switchingOff: async (name) => ({ ...providerNamed(name).hubs }),
       switchOff: async (name) => {
-        const by = requireSystemAdministrator();
         const provider = providerNamed(name);
-        if (provider.location !== "cloud") {
-          throw new ApiError("An on-premises provider cannot be switched off", 400);
-        }
-        // Its answering hubs get the installation's default answering model, which is on-premises; the hubs it indexes
-        // keep their embedding model and are without it while it is off, as on the server.
-        const defaults = state.providers.find((p) => p.location === "on_premises");
-        if (defaults) defaults.hubs.answering += provider.hubs.answering;
-        recordProviderEvent("provider_switched_off", by, name, { hubs_given_the_default: provider.hubs.answering });
         provider.switched_on = false;
-        provider.hubs = { ...provider.hubs, answering: 0 };
-        for (const models of Object.values(state.hubModels)) {
-          // A replaced answering model follows the default, as the server keeps it.
-          if (answeringOf(models).provider === name) models.answering_model = "installation_default";
-        }
         return structuredClone(provider);
       },
       switchOn: async (name) => {
-        const by = requireSystemAdministrator();
         const provider = providerNamed(name);
-        recordProviderEvent("provider_switched_on", by, name);
         provider.switched_on = true;
         return structuredClone(provider);
       },
+      register: async ({ access_key, ...provider }) => {
+        const registered = fakeProvider({ ...provider, address: provider.address ?? null, access_key_set: !!access_key });
+        state.providers.push(registered);
+        return structuredClone(registered);
+      },
+      change: async (name, change) => {
+        const provider = providerNamed(name);
+        if (change.address !== undefined) provider.address = change.address;
+        if (change.access_key !== undefined) provider.access_key_set = !!change.access_key;
+        return structuredClone(provider);
+      },
+      remove: async (name) => {
+        providerNamed(name);
+        state.providers = state.providers.filter((p) => p.name !== name);
+      },
+      addModel: async (name, { name: model, purpose, ...marks }) => {
+        const provider = providerNamed(name);
+        provider.models.push(fakeProviderModel(model, purpose, marks));
+        return { provider: structuredClone(provider), warning: null };
+      },
+      removeModel: async (name, model, purpose) => {
+        const provider = providerNamed(name);
+        provider.models = provider.models.filter((m) => m.name !== model || m.purpose !== purpose);
+      },
+      // Which model becomes the default, or holds the limit, is the server's rule: a test seeds the registry it answers.
+      nameDefault: async () => structuredClone(state.providers),
+      setLimit: async () => structuredClone(state.providers),
     },
     periodOfRestoring: {
-      get: async () => (requireSystemAdministrator(), { restorable_days: state.restorableDays }),
+      get: async () => ({ restorable_days: state.restorableDays }),
       set: async (days) => {
-        requireSystemAdministrator();
-        if (!(Number.isInteger(days) && days >= 1 && days <= 365)) {
-          throw new ApiError("Input should be a whole number of days from 1 to 365", 422);
-        }
         state.restorableDays = days;
         return { restorable_days: days };
       },
     },
     questionRecordsPeriod: {
-      get: async () => (requireSystemAdministrator(), { kept_days: state.questionRecordsKeptDays }),
+      get: async () => ({ kept_days: state.questionRecordsKeptDays }),
       set: async (days) => {
-        requireSystemAdministrator();
-        if (!(Number.isInteger(days) && days >= 1 && days <= 3650)) {
-          throw new ApiError("Input should be a whole number of days from 1 to 3650", 422);
-        }
         state.questionRecordsKeptDays = days;
         return { kept_days: days };
       },
     },
     linkLifetimes: {
-      get: async () => (requireSystemAdministrator(), { ...state.linkLifetimes }),
-      set: async ({ invitation_hours, reset_link_hours }) => {
-        requireSystemAdministrator();
-        const within = (hours: number, most: number) => Number.isInteger(hours) && hours >= 1 && hours <= most;
-        if (!(within(invitation_hours, 720) && within(reset_link_hours, 24))) {
-          throw new ApiError("Input should be a whole number of hours: 1 to 720 for an invitation, 1 to 24 for a reset", 422);
-        }
-        state.linkLifetimes = { invitation_hours, reset_link_hours };
+      get: async () => ({ ...state.linkLifetimes }),
+      set: async (lifetimes) => {
+        state.linkLifetimes = { ...lifetimes };
         return { ...state.linkLifetimes };
       },
     },
-    securityEvents: {
-      list: async (filters = {}) => {
-        requireSystemAdministrator();
-        const page = filters.page ?? 1;
-        const at = (iso: string) => Date.parse(iso);
-        const matching = state.securityEvents
-          .filter(
-            (e) =>
-              (!filters.type || e.type === filters.type) &&
-              (!filters.hub_id || e.hub?.id === filters.hub_id) &&
-              (!filters.actor_id || e.actor?.id === filters.actor_id) &&
-              (!filters.outcome || e.outcome === filters.outcome) &&
-              (!filters.from || at(e.occurred_at) >= at(filters.from)) &&
-              (!filters.to || at(e.occurred_at) < at(filters.to))
-          )
-          .reverse();
-        return {
-          events: structuredClone(matching.slice((page - 1) * 50, page * 50)),
-          page,
-          pages: Math.ceil(matching.length / 50),
-          total: matching.length,
-        };
+    sessionTimes: {
+      get: async () => ({ ...state.sessionTimes }),
+      set: async (times) => {
+        state.sessionTimes = { ...times };
+        return { ...state.sessionTimes };
       },
     },
+    attachmentLimits: {
+      get: async () => ({ ...state.attachmentLimits }),
+      set: async (limits) => {
+        state.attachmentLimits = { ...limits };
+        return { ...state.attachmentLimits };
+      },
+    },
+    indexingSettings: {
+      get: async () => ({ ...state.indexingSettings }),
+      set: async (settings) => {
+        state.indexingSettings = { ...settings };
+        return { ...state.indexingSettings };
+      },
+    },
+    assistant: {
+      get: async () => ({ ...state.assistant }),
+      set: async (settings) => {
+        state.assistant = { ...settings };
+        return { ...state.assistant };
+      },
+    },
+    usageLimits: {
+      get: async () => ({ ...state.usageLimits }),
+      set: async (limits) => {
+        state.usageLimits = { ...limits };
+        return { ...state.usageLimits };
+      },
+    },
+    lockout: {
+      get: async () => ({ ...state.lockout }),
+      set: async (lockout) => ({ ...(state.lockout = { ...lockout }) }),
+    },
+    passwordRule: {
+      get: async () => ({ ...state.passwordRule }),
+      set: async (rule) => ({ ...(state.passwordRule = { ...rule }) }),
+    },
+    requestLimit: {
+      get: async () => ({ ...state.requestLimit }),
+      set: async (limit) => ({ ...(state.requestLimit = { ...limit }) }),
+    },
+    linkInterval: {
+      get: async () => ({ ...state.linkInterval }),
+      set: async (interval) => ({ ...(state.linkInterval = { ...interval }) }),
+    },
+    mailSettings: {
+      get: async () => ({ ...state.mailSettings }),
+      // Whether a password is set after the change is the server's to say: a test seeds it.
+      set: async ({ password: _password, ...settings }) => ({
+        ...(state.mailSettings = { ...settings, password_set: state.mailSettings.password_set }),
+      }),
+      sendTestMail: async () => ({ ...state.testMail }),
+    },
+    securityEvents: {
+      list: async () => ({
+        events: structuredClone(state.securityEvents),
+        page: 1,
+        pages: 1,
+        total: state.securityEvents.length,
+      }),
+    },
     usage: {
-      read: async () => (requireSystemAdministrator(), structuredClone(state.usage)),
+      read: async () => structuredClone(state.usage),
     },
     invitations: {
       create: async (payload) => {
-        requireUser();
-        const email = payload.email.toLowerCase();
-        const existing = state.users.find((u) => u.email.toLowerCase() === email);
-        if (existing && !existing.is_active) {
-          throw new ApiError("A deactivated user has this email address", 409, undefined, {
-            code: USER_DEACTIVATED,
-            user: { id: existing.id, email: existing.email, full_name: existing.full_name },
-          });
-        }
-        if (existing) throw new ApiError("A user with this email address already exists", 409);
-        if (state.invitations.some((i) => i.email === email && i.status === "pending")) {
-          throw new ApiError(
-            "This email address already has an invitation. Send it again instead of inviting anew",
-            409
-          );
-        }
-        const invitation = fakeInvitation({
-          email,
+        const created = fakeInvitation({
+          email: payload.email,
           role: payload.role ?? "user",
-          invited_by: briefOf(requireUser()),
-          expires_at: new Date(Date.now() + state.linkLifetimes.invitation_hours * HOUR_MS).toISOString(),
+          invited_by: state.currentUser ? briefOf(state.currentUser) : null,
         });
-        state.invitations.push(invitation);
-        return invitation;
+        state.invitations.push(created);
+        return created;
       },
-      list: async () => {
-        requireUser();
-        return state.invitations
-          .filter((i) => i.status === "pending")
-          .map((i) => ({ ...i, expired: Date.parse(i.expires_at) <= Date.now() }))
-          .reverse();
-      },
-      resend: async (invitationId) => {
-        const sender = requireUser();
-        const invitation = pendingInvitation(invitationId);
-        // The link sent before stops working; the new one travels by email only, so no token is known here.
-        for (const [token, id] of Object.entries(state.invitationTokens)) {
-          if (id === invitationId) delete state.invitationTokens[token];
-        }
-        invitation.expires_at = new Date(Date.now() + state.linkLifetimes.invitation_hours * HOUR_MS).toISOString();
-        invitation.invited_by = briefOf(sender);
-        return invitation;
-      },
+      list: async () => [...state.invitations],
+      resend: async (invitationId) =>
+        Object.assign(invitation(invitationId), { invited_by: state.currentUser ? briefOf(state.currentUser) : null }),
       revoke: async (invitationId) => {
-        requireUser();
-        pendingInvitation(invitationId).status = "revoked";
+        state.invitations = state.invitations.filter((i) => i !== invitation(invitationId));
       },
-      // No session is needed.
       accept: async (payload) => {
-        const invitation = state.invitations.find((i) => i.id === state.invitationTokens[payload.token]);
-        if (
-          !invitation ||
-          invitation.status !== "pending" ||
-          Date.parse(invitation.expires_at) <= Date.now() ||
-          state.users.some((u) => u.email === invitation.email)
-        ) {
-          // As the backend does: one answer, whatever made the link unusable.
-          throw new ApiError("This invitation is no longer valid. Ask a system administrator for a new one", 410);
-        }
-        // The rule knows the invited address and the name just entered; a refusal leaves the invitation pending.
-        refuseByThePasswordRule(payload.password, { email: invitation.email, name: payload.full_name });
-        const user = fakeUser({ email: invitation.email, full_name: payload.full_name, role: invitation.role });
+        const accepted = invitation(state.invitationTokens[payload.token]);
+        const user = fakeUser({ email: accepted.email, full_name: payload.full_name, role: accepted.role });
         state.users.push(user);
-        invitation.status = "accepted";
+        accepted.status = "accepted";
         return sessionOf(user);
       },
     },
     aiNotice: {
-      read: async () => {
-        const user = requireUser();
-        return fakeAiNotice(state.questionRecordsKeptDays, !state.aiNoticeNotAcknowledgedBy.includes(user.id));
-      },
-      acknowledge: async (shown) => {
-        const user = requireUser();
-        if (shown.version !== AI_NOTICE_VERSION || shown.kept_days !== state.questionRecordsKeptDays) {
-          throw new ApiError("The AI notice has changed since it was shown. Read it again.", 409, undefined, {
-            code: AI_NOTICE_CHANGED,
-          });
-        }
+      read: async () =>
+        aiNotice(state.questionRecordsKeptDays, !state.aiNoticeNotAcknowledgedBy.includes(signedIn().id)),
+      acknowledge: async () => {
+        const user = signedIn();
         state.aiNoticeNotAcknowledgedBy = state.aiNoticeNotAcknowledgedBy.filter((id) => id !== user.id);
         return { acknowledged_at: now(), version: AI_NOTICE_VERSION, kept_days: state.questionRecordsKeptDays };
       },
     },
     chat: {
-      limits: async () => {
-        requireUser();
-        return { question_max_chars: state.questionMaxChars };
-      },
-      listSessions: async (hubId) => {
-        requireUser();
-        return state.sessions.filter((s) => s.hub_id === hubId);
-      },
+      limits: async () => ({ question_max_chars: state.assistant.question_max_chars }),
+      listSessions: async (hubId) => state.sessions.filter((s) => s.hub_id === hubId),
       createSession: async (payload) => {
-        const user = requireUser();
-        requireTakesQuestions(payload.hub_id, new ApiError("Hub access required", 403));
         const session: ChatSessionPublic = {
           id: nextId("session"),
-          user_id: user.id,
+          user_id: signedIn().id,
           hub_id: payload.hub_id,
           title: payload.title ?? null,
           created_at: now(),
@@ -2146,82 +1124,63 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         return session;
       },
       getSession: async (sessionId) => {
-        requireUser();
         const session = state.sessions.find((s) => s.id === sessionId) ?? raise(notFound("Chat session"));
         return { ...session, messages: state.messages.filter((m) => m.session_id === sessionId) };
       },
       renameSession: async (sessionId, title) => {
-        requireUser();
         const session = state.sessions.find((s) => s.id === sessionId) ?? raise(notFound("Chat session"));
-        // Its updated_at stays, as on the server: a new title does not move the session in the list.
-        title = title.trim();
-        if (!title || title.length > 255) throw new ApiError("A title has from 1 to 255 characters", 422);
         session.title = title;
         return { ...session };
       },
       deleteSession: async (sessionId) => {
-        requireUser();
         state.sessions = state.sessions.filter((s) => s.id !== sessionId);
       },
       sendMessage: (sessionId, payload) => ({
         async *[Symbol.asyncIterator]() {
-          // The limit per address refuses before anything else, as the server's middleware does.
-          if (state.refusedByAddressRateUntil) throw limitRefusal(ADDRESS_RATE, state.refusedByAddressRateUntil);
-          requireUser();
-          const session = state.sessions.find((s) => s.id === sessionId) ?? raise(notFound("Chat session"));
-          // Refused before the question is kept. Without membership the chat session is out of reach, as on the server.
-          requireTakesQuestions(session.hub_id, notFound("Chat session"));
-          if (state.aiNoticeNotAcknowledgedBy.includes(state.currentUser!.id)) {
-            throw new ApiError('Read the AI notice and press "I understand" before you ask.', 403, undefined, {
-              code: AI_NOTICE_NOT_ACKNOWLEDGED,
-            });
-          }
-          // Past the notice, before the question is kept: as on the server, length and then questions per minute.
-          const length = [...payload.content].length;
-          if (length > state.questionMaxChars) {
-            const longest = state.questionMaxChars.toLocaleString("en-US");
-            const sentence = `A question can be at most ${longest} characters long. This one is ${length.toLocaleString("en-US")}.`;
-            throw new ApiError(sentence, 422, undefined, { code: QUESTION_LENGTH, retryAt: null });
-          }
-          if (state.refusedByQuestionRateUntil) {
-            const until = state.refusedByQuestionRateUntil;
-            const utc = `${until.slice(11, 16)} UTC`;
-            const sentence = `You have asked 20 questions in the last minute. You can ask again at ${utc}.`;
-            throw limitRefusal(QUESTION_RATE, until, sentence, { questions: 20 });
-          }
-          if (state.refusedByDailyTokens) {
-            const { code, until } = state.refusedByDailyTokens;
-            const who = code === USER_DAILY_TOKENS ? "You have" : "This hub has";
-            const sentence = `${who} used today's allowance of the assistant. You can ask again at ${until.slice(11, 16)} UTC.`;
-            throw limitRefusal(code, until, sentence);
-          }
           state.messages.push({
             id: nextId("msg"),
             session_id: sessionId,
             role: "user",
             content: payload.content,
             sources: null,
+            parts: null,
+            grounded: null,
+            model: null,
             created_at: now(),
             updated_at: now(),
           });
-          for (const event of state.chatReplies) {
-            // Asked before each further part, as the server asks: an answer ends when its hub is archived, or loses
-            // its embedding model with that sentence.
-            if (isArchived(session.hub_id)) {
-              yield { type: "error", content: "You no longer have access to this hub" };
-              return;
-            }
-            if (isWithoutEmbeddingModel(session.hub_id)) {
-              yield { type: "error", content: HUB_WITHOUT_EMBEDDING_MODEL };
-              return;
-            }
-            yield event;
-          }
+          yield* state.chatReplies;
         },
       }),
     },
   };
-  return api;
+
+  // Every method rejects with the error a test named until it is allowed again (`refuse`, `allow`).
+  const refusals = new Map<string, ApiError>();
+  const namespaces = client as unknown as Record<string, Record<string, (...args: unknown[]) => unknown>>;
+  for (const [namespace, methods] of Object.entries(namespaces)) {
+    for (const [name, method] of Object.entries(methods)) {
+      const key = `${namespace}.${name}`;
+      methods[name] = (...args: unknown[]) => {
+        const refusal = refusals.get(key);
+        if (!refusal) return method(...args);
+        // A streamed answer is refused as the client refuses it: when it is read.
+        if (key === "chat.sendMessage") {
+          return {
+            async *[Symbol.asyncIterator]() {
+              throw refusal;
+            },
+          };
+        }
+        return Promise.reject(refusal);
+      };
+    }
+  }
+  return Object.assign(client, {
+    state,
+    refuse: (method: ApiMethod, error: ApiError) => void refusals.set(method, error),
+    allow: (method: ApiMethod) => void refusals.delete(method),
+  });
 }
 
 function raise(err: Error): never {

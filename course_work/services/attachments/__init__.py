@@ -21,6 +21,14 @@ from ._lifecycle import (
     TooLarge,
     UnsupportedType,
 )
+from ._limits import (
+    LARGEST_MB_AT_LEAST,
+    LARGEST_MB_AT_MOST,
+    LARGEST_UNPACKED_MB_AT_LEAST,
+    LARGEST_UNPACKED_MB_AT_MOST,
+    attachment_limits,
+    set_attachment_limits,
+)
 from ._types import (
     ATTACHMENT_TYPES,
     MB,
@@ -32,6 +40,12 @@ from ._types import (
 )
 
 __all__ = [
+    "LARGEST_MB_AT_LEAST",
+    "LARGEST_MB_AT_MOST",
+    "LARGEST_UNPACKED_MB_AT_LEAST",
+    "LARGEST_UNPACKED_MB_AT_MOST",
+    "attachment_limits",
+    "set_attachment_limits",
     "ATTACHMENT_TYPES",
     "AttachmentError",
     "AttachmentLimits",

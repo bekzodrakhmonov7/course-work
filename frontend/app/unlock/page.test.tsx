@@ -25,36 +25,29 @@ afterEach(() => {
 
 const NOT_VALID = "This link is no longer valid.";
 
-/** A wiki where nina@example.com is locked out and was emailed an unlock link that carries `good-token`. */
-async function ninaIsLockedOut(seed: Parameters<typeof createFakeApi>[0] = {}): Promise<FakeApi> {
+/** A wiki where nina@example.com was emailed an unlock link that carries `good-token`. */
+async function wikiWithNina(seed: Parameters<typeof createFakeApi>[0] = {}): Promise<FakeApi> {
   const nina = fakeUser({ email: "nina@example.com", full_name: "Nina Novak" });
-  const api = createFakeApi({
-    ...seed,
-    users: [nina, ...(seed.users ?? [])],
-    unlockTokens: { "good-token": nina.id },
-  });
-  for (let attempt = 1; attempt <= 5; attempt++) await api.auth.signIn({ email: "nina@example.com", password: "wrong" }).catch(() => {});
-  await expect(api.auth.signIn({ email: "nina@example.com", password: "password" })).rejects.toMatchObject({ code: "lockout" });
-  return api;
+  return createFakeApi({ ...seed, users: [nina, ...(seed.users ?? [])] });
 }
 
 const wayToSignIn = () => screen.getByRole("link", { name: "Back to sign in" }).getAttribute("href");
 
 describe("UnlockPage", () => {
   it("uses the link at once, sends the person to the sign-in page with the note, and signs nobody in", async () => {
-    const api = await ninaIsLockedOut();
+    const api = await wikiWithNina();
+    const unlock = vi.spyOn(api.auth, "unlock");
     renderWithApi(<UnlockPage />, api);
 
     await waitFor(() => expect(navigation.replace).toHaveBeenCalledWith("/login?unlocked=1"));
 
+    expect(unlock).toHaveBeenCalledWith("good-token");
     expect(screen.queryByText(NOT_VALID)).toBeNull();
     expect(api.state.currentUser).toBeNull();
-    // Sign-in is open again, with the password as it was.
-    expect((await api.auth.signIn({ email: "nina@example.com", password: "password" })).user.email).toBe("nina@example.com");
   });
 
   it("uses the link once when React runs the page's effects twice", async () => {
-    const api = await ninaIsLockedOut();
+    const api = await wikiWithNina();
     const unlock = vi.spyOn(api.auth, "unlock");
     renderWithApi(
       <StrictMode>
@@ -69,12 +62,9 @@ describe("UnlockPage", () => {
     expect(screen.queryByText(NOT_VALID)).toBeNull();
   });
 
-  it.each([
-    ["unknown, used, expired or replaced", (api: FakeApi) => void (api.state.unlockTokens = {})],
-    ["of a user deactivated since", (api: FakeApi) => void (api.state.users[0].is_active = false)],
-  ])("shows the one 'no longer valid' message for a link that is %s, with the way to the sign-in page", async (_why, spoil) => {
-    const api = await ninaIsLockedOut();
-    spoil(api);
+  it("shows the one 'no longer valid' message once the server refuses the link, with the way to the sign-in page", async () => {
+    const api = await wikiWithNina();
+    api.refuse("auth.unlock", new ApiError(NOT_VALID, 410, undefined, { code: "unlock_link_not_valid" }));
     renderWithApi(<UnlockPage />, api);
 
     expect(await screen.findByText(NOT_VALID)).toBeTruthy();
@@ -84,7 +74,7 @@ describe("UnlockPage", () => {
 
   it("shows the same message for a link that carries no token, without asking the wiki", async () => {
     navigation.query = "";
-    const api = await ninaIsLockedOut();
+    const api = await wikiWithNina();
     const unlock = vi.spyOn(api.auth, "unlock");
     renderWithApi(<UnlockPage />, api);
 
@@ -94,7 +84,7 @@ describe("UnlockPage", () => {
   });
 
   it("does not call a link 'no longer valid' when the wiki could not be asked", async () => {
-    const api = await ninaIsLockedOut();
+    const api = await wikiWithNina();
     vi.spyOn(api.auth, "unlock").mockRejectedValue(new ApiError("Too many requests. Try again in a minute.", 429));
     renderWithApi(<UnlockPage />, api);
 
@@ -106,7 +96,7 @@ describe("UnlockPage", () => {
 
   it("works while someone else is signed in, and leaves their session alone", async () => {
     const other = fakeUser({ email: "other@example.com", full_name: "Other" });
-    const api = await ninaIsLockedOut({ users: [other], currentUser: other });
+    const api = await wikiWithNina({ users: [other], currentUser: other });
     renderWithApi(<UnlockPage />, api);
 
     await waitFor(() => expect(navigation.replace).toHaveBeenCalledWith("/login?unlocked=1"));

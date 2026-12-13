@@ -9,13 +9,8 @@ as a signed-in member; the search index's side is in tests/test_search_index.py.
 import pytest
 from httpx import AsyncClient
 
-from tests.test_attachment_types import ACCEPTED, RTF, _upload_place
-from tests.test_attachment_versions import _hub_with_an_attachment
-from tests.test_auth_hubs_pages import (  # noqa: F401  (client and fake_storage are fixtures)
-    auth_header,
-    client,
-    fake_storage,
-)
+from tests.api import auth_header
+from tests.attachments import ACCEPTED, RTF, hub_with_an_attachment, upload_place
 
 # FR-07: documents, spreadsheets, presentations and text are searchable; legacy Word, RTF and images are not.
 SEARCHABLE = {"pdf", "docx", "xlsx", "pptx", "csv", "md", "txt", "json", "yaml", "yml"}
@@ -31,7 +26,7 @@ def test_every_accepted_extension_is_said_to_be_searchable_or_not():
 async def test_each_listed_attachment_says_whether_its_attachment_type_is_searchable(
     client: AsyncClient, extension: str
 ):
-    upload, listed = await _upload_place(client)
+    upload, listed = await upload_place(client)
     data, _ = ACCEPTED[extension]
 
     uploaded = await upload(f"tea.{extension}", data)
@@ -42,7 +37,7 @@ async def test_each_listed_attachment_says_whether_its_attachment_type_is_search
 
 
 async def test_an_uploaded_rtf_is_downloadable_and_not_searchable(client: AsyncClient):
-    ctx = await _hub_with_an_attachment(client, file=("letter.rtf", RTF, "application/rtf"))
+    ctx = await hub_with_an_attachment(client, file=("letter.rtf", RTF, "application/rtf"))
     headers = auth_header(ctx["viewer_token"])
 
     downloaded = await client.get(f"{ctx['attachment_url']}/download", headers=headers)

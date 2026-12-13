@@ -14,8 +14,10 @@ environment variables win over the file.
 """
 
 import asyncio
+import base64
 import os
 import uuid
+from pathlib import Path
 
 TEST_DATABASE_URL = os.environ.get(
     "WIKI_TEST_DATABASE_URL", "postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/course_work_test"
@@ -33,7 +35,8 @@ for _variable, _account in (
 ):
     os.environ[_variable] = url_as(TEST_DATABASE_URL, _account).render_as_string(hide_password=False)
 os.environ["WIKI_SUPERUSER_DATABASE_URL"] = TEST_DATABASE_URL
-os.environ["WIKI_JWT_SECRET_KEY"] = "a" * 64
+# One data key, numbered 1 (tests/data_keys.py).
+os.environ["WIKI_DATA_KEYS"] = "1 " + base64.b64encode(b"a data key of the tests: 32 byte").decode()
 os.environ["WIKI_PUBLIC_URL"] = "https://wiki.example.test"
 # One on-premises and one cloud provider; the tests put fakes in place of their models (`tests.fakes.FakeProviders`).
 os.environ["WIKI_PROVIDERS_FILE"] = os.path.join(os.path.dirname(__file__), "providers.toml")
@@ -43,12 +46,13 @@ import pytest  # noqa: E402
 from alembic import command  # noqa: E402
 from alembic.config import Config  # noqa: E402
 from sqlalchemy import text  # noqa: E402
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine  # noqa: E402
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine  # noqa: E402
 
+from course_work.config import get_settings  # noqa: E402
 from course_work.database import ENGINE_OPTIONS  # noqa: E402
+from course_work.services.ai.registry import import_file  # noqa: E402
 from course_work.database_accounts import create_accounts, hand_over  # noqa: E402
-from course_work.deps import attachment_limits  # noqa: E402
-from course_work.models import Hub, User  # noqa: E402
+from course_work.models import Hub, HubMembership, HubRole, User  # noqa: E402
 from course_work.services.attachments import Attachments  # noqa: E402
 from course_work.services.indexing import IndexingWorker  # noqa: E402
 from course_work.services.pages import Pages  # noqa: E402
@@ -96,6 +100,10 @@ async def _build_template() -> None:
                 command.upgrade(config, "head")
 
             await connection.run_sync(migrate)
+        # The registry as the api imports it on its first start: the providers of tests/providers.toml (ADR-0027).
+        async with AsyncSession(owner) as session:
+            await import_file(session, Path(os.environ["WIKI_PROVIDERS_FILE"]), get_settings().required_data_keys())
+            await session.commit()
     finally:
         await owner.dispose()
 
@@ -221,10 +229,28 @@ async def sessions():
 
 
 @pytest.fixture
+async def asker(sessions):
+    """A member of the hub "Handbook"; returns (the hub, the member)."""
+    async with sessions() as session:
+        hub, user = Hub(name="Handbook"), User(email="asker@example.com", password_hash="x")
+        session.add_all([hub, user])
+        await session.flush()
+        session.add(HubMembership(hub_id=hub.id, user_id=user.id, role=HubRole.viewer))
+        await session.commit()
+    return hub, user
+
+
+@pytest.fixture
 async def client(sessions):
     """The wiki's HTTP API with no users yet. A test file that needs it built otherwise defines its own."""
     async with wiki_client(sessions) as test_client:
         yield test_client
+
+
+@pytest.fixture
+def fake_storage(client):
+    """The storage of the wiki behind `client`, to watch or make fail."""
+    return client.storage
 
 
 @pytest.fixture
@@ -255,7 +281,6 @@ async def wiki(sessions):
             session,
             storage=storage,
             defer=deferred,
-            limits=attachment_limits(),
             now=clock,
         )
         yield Wiki(

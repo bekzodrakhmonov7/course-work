@@ -15,33 +15,23 @@ from tests.api import (
     session_token_in,
     signed_in,
 )
-from tests.test_accepting_invitations import accept, invited
-from tests.test_moving_and_turning_off_an_authenticator import move, turn_off
-from tests.test_recovery_codes import add_user_with_recovery_codes
-from tests.test_two_step_sign_in import CODE_NEEDED, begin_set_up, code_of, complete_set_up, sign_in
-
-SETTINGS = "/admin/two-step-sign-in"
-SET_UP_DUE = {"detail": "Set up an authenticator to go on.", "code": "set_up_due"}
-
-
-async def add_system_administrator_with_authenticator(client: WikiClient, email: str) -> tuple[dict, str]:
-    """Store a system administrator and set up their authenticator: their session's header and the secret."""
-    header = await signed_in(client, await add_system_administrator(client, email))
-    secret = (await begin_set_up(client, header)).json()["secret"]
-    assert (await complete_set_up(client, header, code_of(client, secret))).status_code == 200
-    client.clock.pass_(seconds=30)
-    return header, secret
-
-
-async def set_requirement(client: WikiClient, header: dict, requirement: str):
-    return await client.put(SETTINGS, json={"requirement": requirement}, headers=header)
-
-
-async def require_of_everyone(client: WikiClient) -> dict:
-    """Set the requirement to `required`; the header of the system administrator who did."""
-    root, _ = await add_system_administrator_with_authenticator(client, "root@example.com")
-    assert (await set_requirement(client, root, "required")).status_code == 200
-    return root
+from tests.invitations import accept_invitation, invited
+from tests.two_step import (
+    CODE_NEEDED,
+    SET_UP_DUE,
+    SETTINGS,
+    add_system_administrator_with_authenticator,
+    add_user_with_recovery_codes,
+    begin_set_up,
+    code_of,
+    complete_set_up,
+    me,
+    move_authenticator,
+    require_of_everyone,
+    set_requirement,
+    sign_in,
+    turn_off_authenticator,
+)
 
 
 async def _requirement_events(client: WikiClient) -> list[tuple[str, dict]]:
@@ -50,10 +40,6 @@ async def _requirement_events(client: WikiClient) -> list[tuple[str, dict]]:
         (event["actor"]["email"], event["details"])
         for event in await security_events(client, type="two_step_sign_in_requirement_set")
     ]
-
-
-async def me(client: WikiClient, header: dict) -> dict:
-    return (await client.get("/auth/me", headers=header)).json()
 
 
 # The setting
@@ -93,10 +79,13 @@ async def test_a_system_administrator_with_an_authenticator_sets_required_and_on
     assert changed.json() == {"requirement": "required", "remembered_browser_days": 7}
     assert (await client.get(SETTINGS, headers=other)).json() == {"requirement": "required", "remembered_browser_days": 7}
     [recorded] = await _requirement_events(client)
-    assert recorded == ("root@example.com", {"requirement": "required"})
+    assert recorded == ("root@example.com", {"required_before": False, "required_after": True})
     # Any system administrator may relax it, with or without an authenticator.
     assert (await set_requirement(client, other, "optional")).json() == {"requirement": "optional", "remembered_browser_days": 7}
-    assert (await _requirement_events(client))[0] == ("other@example.com", {"requirement": "optional"})
+    assert (await _requirement_events(client))[0] == (
+        "other@example.com",
+        {"required_before": True, "required_after": False},
+    )
 
 
 # The set-up session
@@ -209,7 +198,7 @@ async def test_accepting_an_invitation_while_required_gives_a_set_up_session_and
 ):
     root = await require_of_everyone(client)
 
-    while_required = await accept(client, await invited(client, root, mailer, "nina@example.com"))
+    while_required = await accept_invitation(client, await invited(client, root, mailer, "nina@example.com"))
 
     assert while_required.status_code == 200, while_required.text
     session = auth_header(session_token_in(while_required))
@@ -217,7 +206,7 @@ async def test_accepting_an_invitation_while_required_gives_a_set_up_session_and
     assert (await me(client, session))["set_up_due"] is True
 
     assert (await set_requirement(client, root, "optional")).status_code == 200
-    while_optional = await accept(client, await invited(client, root, mailer, "omar@example.com"))
+    while_optional = await accept_invitation(client, await invited(client, root, mailer, "omar@example.com"))
     session = auth_header(session_token_in(while_optional))
     assert (await client.get("/hubs", headers=session)).status_code == 200
     assert (await me(client, session))["set_up_due"] is False
@@ -230,7 +219,7 @@ async def test_turning_off_is_refused_while_required_and_allowed_again_once_opti
     nina, secret, _ = await add_user_with_recovery_codes(client, "nina@example.com")
     root = await require_of_everyone(client)
 
-    refused = await turn_off(client, nina, code_of(client, secret))
+    refused = await turn_off_authenticator(client, nina, code_of(client, secret))
 
     assert refused.status_code == 409, refused.text
     assert refused.json() == {
@@ -239,11 +228,11 @@ async def test_turning_off_is_refused_while_required_and_allowed_again_once_opti
     }
     assert (await me(client, nina))["has_authenticator"] is True
     # The refusal spent no code and counted no failed sign-in.
-    secret, _ = await move(client, nina, secret)
+    secret, _ = await move_authenticator(client, nina, secret)
     assert (await sign_in(client, "nina@example.com", code=code_of(client, secret))).status_code == 200
 
     assert (await set_requirement(client, root, "optional")).status_code == 200
     client.clock.pass_(seconds=30)
-    secret, _ = await move(client, nina, secret)
-    assert (await turn_off(client, nina, code_of(client, secret))).status_code == 204
+    secret, _ = await move_authenticator(client, nina, secret)
+    assert (await turn_off_authenticator(client, nina, code_of(client, secret))).status_code == 204
     assert (await sign_in(client, "nina@example.com")).status_code == 200

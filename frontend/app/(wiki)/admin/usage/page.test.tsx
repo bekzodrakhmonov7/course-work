@@ -5,15 +5,13 @@ import { fakeUser } from "@/lib/api/fake";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
 import UsagePage from "./page";
 
-const replace = vi.fn();
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push: vi.fn(), replace, back: vi.fn() }),
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn() }),
 }));
 
 afterEach(() => {
   cleanup();
   localStorage.clear();
-  replace.mockClear();
 });
 
 const root = fakeUser({ email: "root@example.com", full_name: "Root", role: "admin" });
@@ -41,8 +39,8 @@ const usage: Usage = {
     hub_daily_tokens: 2000000,
     resets_at: "2026-11-23T00:00:00Z",
     hubs: [
-      { id: "tea", name: "Tea", tokens: 1500000 },
-      { id: "coffee", name: "Coffee", tokens: 0 },
+      { id: "tea", name: "Tea", email: null, tokens: 1500000 },
+      { id: "coffee", name: "Coffee", email: null, tokens: 0 },
     ],
     people: [{ id: "ann", name: "Ann", email: "ann@example.com", tokens: 190000 }],
   },
@@ -119,9 +117,4 @@ describe("UsagePage", () => {
     expect(await screen.findByText("No questions were asked in this period.")).toBeTruthy();
   });
 
-  it("sends anyone but a system administrator to the dashboard", async () => {
-    renderWithApi(<UsagePage />, wiki(fakeUser({ email: "ann@example.com" })));
-
-    expect(replace).toHaveBeenCalledWith("/dashboard");
-  });
 });

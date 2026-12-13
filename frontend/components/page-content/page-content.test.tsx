@@ -83,6 +83,7 @@ describe("PageContent", () => {
       is_searchable: false,
       version_count: 1,
       current_version_number: 1,
+      index_status: null,
     };
     // jsdom makes no object URLs of its own.
     Object.assign(URL, { createObjectURL: vi.fn(() => "blob:test/shot"), revokeObjectURL: vi.fn() });

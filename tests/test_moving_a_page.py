@@ -6,10 +6,11 @@ Who may move a page is in tests/test_who_moves_and_deletes_a_page.py; the rules 
 import asyncio
 import uuid
 
-from httpx import AsyncClient, Response
+from httpx import AsyncClient
 
 from tests.api import add_first_system_administrator, auth_header, login, run_the_worker
 from tests.hubs import create_hub
+from tests.pages import move_page, try_to_delete_page
 
 
 async def _hub(client: AsyncClient) -> tuple[str, str]:
@@ -23,10 +24,6 @@ async def _create(client: AsyncClient, token: str, hub_id: str, title: str, cont
     resp = await client.post(f"/hubs/{hub_id}/pages", headers=auth_header(token), json={"title": title, "content": content})
     assert resp.status_code == 201, resp.text
     return resp.json()["id"]
-
-
-async def _move(client: AsyncClient, token: str, hub_id: str, page_id: str, parent_id: str | None) -> Response:
-    return await client.patch(f"/hubs/{hub_id}/pages/{page_id}", headers=auth_header(token), json={"parent_id": parent_id})
 
 
 async def _parents(client: AsyncClient, token: str, hub_id: str) -> dict[str, str | None]:
@@ -46,8 +43,8 @@ async def test_two_moves_sent_at_once_that_would_put_each_page_under_the_other_e
         second = await _create(client, token, hub_id, f"Second {round_}")
 
         answers = await asyncio.gather(
-            _move(client, token, hub_id, first, second),
-            _move(client, token, hub_id, second, first),
+            move_page(client, token, hub_id, first, second),
+            move_page(client, token, hub_id, second, first),
         )
 
         assert sorted(answer.status_code for answer in answers) == [200, 400], [a.text for a in answers]
@@ -64,7 +61,7 @@ async def test_moving_adds_no_version_and_changes_no_answer(client: AsyncClient)
     await run_the_worker(client)
     found_before = await client.search_index.search("The kettle boils at noon.", [uuid.UUID(hub_id)])
 
-    assert (await _move(client, token, hub_id, book, shelf)).status_code == 200
+    assert (await move_page(client, token, hub_id, book, shelf)).status_code == 200
     await run_the_worker(client)
 
     versions = await client.get(f"/hubs/{hub_id}/pages/{book}/versions", headers=auth_header(token))
@@ -81,10 +78,6 @@ async def _deleted_pages(client: AsyncClient, token: str, hub_id: str) -> list[d
     return resp.json()
 
 
-async def _delete(client: AsyncClient, token: str, hub_id: str, page_id: str) -> Response:
-    return await client.delete(f"/hubs/{hub_id}/pages/{page_id}", headers=auth_header(token))
-
-
 async def test_a_move_under_a_page_and_the_deletion_of_that_page_sent_at_once_leave_no_page_in_view_under_a_deleted_one(
     client: AsyncClient,
 ):
@@ -95,8 +88,8 @@ async def test_a_move_under_a_page_and_the_deletion_of_that_page_sent_at_once_le
         book = await _create(client, token, hub_id, f"Book {round_}")
 
         moved, deleted = await asyncio.gather(
-            _move(client, token, hub_id, book, shelf),
-            _delete(client, token, hub_id, shelf),
+            move_page(client, token, hub_id, book, shelf),
+            try_to_delete_page(client, token, hub_id, shelf),
         )
 
         assert deleted.status_code == 204, deleted.text
@@ -120,11 +113,11 @@ async def test_a_move_out_of_a_page_and_the_deletion_of_that_page_sent_at_once_d
     for round_ in range(5):
         shelf = await _create(client, token, hub_id, f"Shelf {round_}")
         book = await _create(client, token, hub_id, f"Book {round_}")
-        assert (await _move(client, token, hub_id, book, shelf)).status_code == 200
+        assert (await move_page(client, token, hub_id, book, shelf)).status_code == 200
 
         moved, deleted = await asyncio.gather(
-            _move(client, token, hub_id, book, None),
-            _delete(client, token, hub_id, shelf),
+            move_page(client, token, hub_id, book, None),
+            try_to_delete_page(client, token, hub_id, shelf),
         )
 
         assert deleted.status_code == 204, deleted.text
@@ -141,3 +134,30 @@ async def test_a_move_out_of_a_page_and_the_deletion_of_that_page_sent_at_once_d
             assert moved.status_code == 404, moved.text
             assert book not in parents
             assert entries[0]["pages_under"] == 1
+
+
+async def test_a_refused_move_sent_with_a_new_title_and_content_saves_neither_under_its_own_child_or_another_hubs_page(
+    client: AsyncClient,
+):
+    hub_id, token = await _hub(client)
+    other_hub_id = (await create_hub(client, token, "Other"))["id"]
+    shelf = await _create(client, token, hub_id, "Shelf", "<p>The shelf as it was.</p>")
+    book = await _create(client, token, hub_id, "Book")
+    assert (await move_page(client, token, hub_id, book, shelf)).status_code == 200
+    elsewhere = await _create(client, token, other_hub_id, "Elsewhere")
+
+    for parent_id, refusal in [
+        (book, (400, "Cannot set a descendant page as parent")),
+        (elsewhere, (404, "Parent page not found in this hub")),
+    ]:
+        resp = await client.patch(
+            f"/hubs/{hub_id}/pages/{shelf}",
+            headers=auth_header(token),
+            json={"title": "Renamed", "content": "<p>New words.</p>", "parent_id": parent_id},
+        )
+
+        assert (resp.status_code, resp.json()["detail"]) == refusal
+        page = (await client.get(f"/hubs/{hub_id}/pages/{shelf}", headers=auth_header(token))).json()
+        assert (page["title"], page["content"], page["parent_id"]) == ("Shelf", "<p>The shelf as it was.</p>", None)
+        versions = await client.get(f"/hubs/{hub_id}/pages/{shelf}/versions", headers=auth_header(token))
+        assert [version["version_number"] for version in versions.json()] == [1]

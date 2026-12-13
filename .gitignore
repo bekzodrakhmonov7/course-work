@@ -27,6 +27,8 @@ test-results/
 # Frontend build output
 frontend/.next/
 frontend/node_modules/
+# The report of the browser tests (frontend/e2e/), written there unless WIKI_E2E_REPORT_DIR names another folder
+frontend/e2e-report/
 
 # OS files
 .DS_Store
@@ -38,3 +40,6 @@ wiki-root.crt
 
 # The test build's marker (course_work/settings_for_tests.py): written only by the Dockerfile's test-build stage.
 course_work/TEST_BUILD
+
+# The backups written by `make backup`
+/backups/

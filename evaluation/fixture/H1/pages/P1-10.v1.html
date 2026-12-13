@@ -1,0 +1,29 @@
+<h2>The path of a reading</h2>
+<p>A Kestrava meter sends its reading by radio several times a day. The gateways of our radio network partner pass the readings to us over an encrypted connection, and from there they travel through three services:</p>
+<ol>
+<li><strong>rill</strong> receives the readings, removes duplicates, checks that each reading is plausible for its meter and stores it. On an ordinary day rill takes in about 2.4 million readings.</li>
+<li><strong>ledgerline</strong> builds the exports that the utilities' billing systems import. The nightly export runs at 02:30, and each utility has its file or message by 05:00.</li>
+<li><strong>wellspring</strong> is the web portal. Utility staff see their meters and alarms there; household customers see their own consumption.</li>
+</ol>
+<h2>Shared parts</h2>
+<p>The three services keep their data in one PostgreSQL cluster called reservoir, each in a database of its own. They talk to each other through the message queue sluice; rill never calls ledgerline directly.</p>
+<h2>Where things run</h2>
+<p>Production runs in two data centres in Lithuania, staging in one. Every service runs as containers, and the deployment files are kept in the repository next to the code.</p>
+<h2>Attached documents</h2>
+<p>The service map (attached PDF) lists every service with its owner squad, its dependencies and where its alerts go. The runbook of rill (attached Markdown file) says what to do when its alerts fire.</p>
+<h2>How readings are checked</h2>
+<p>rill rejects a reading that is lower than the previous reading of the same meter, unless the meter has been replaced since, and a reading that implies more consumption in one hour than the meter's model can measure. Rejected readings are kept apart with the reason, so that a utility can see why a value is missing.</p>
+<h2>How long data is kept</h2>
+<ul>
+<li>Readings are kept in reservoir for three years and then deleted.</li>
+<li>Exports sent to the utilities are kept for 18 months, so that a utility can ask for a file again.</li>
+<li>Rejected readings are kept for 90 days.</li>
+</ul>
+<h2>Environments</h2>
+<p>Besides production and staging, every merge request that changes wellspring gets its own preview environment with test data. Its address is posted on the merge request, and it is deleted when the request is merged or closed.</p>
+<h2>Monitoring</h2>
+<p>Every service reports its health, its response times and its error rate to the monitoring tool lookout. The dashboards of each service are there, and the alerts defined in lookout are posted to the channels that the service map names.</p>
+<h2>Room to grow</h2>
+<p>rill is sized for five million readings a day, about twice today's load. The radio partner's gateways keep readings for up to two days when they cannot reach us, so a short interruption on our side loses nothing: the readings arrive late, not never.</p>
+<h2>Who decides about the architecture</h2>
+<p>Changes that affect more than one service are discussed in the lead group and written down as decision records before the work starts.</p>

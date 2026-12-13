@@ -19,16 +19,18 @@ from functools import cache
 from itertools import count
 from uuid import UUID
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from httpx import ASGITransport, AsyncClient, Response
-from sqlalchemy import update
+from sqlalchemy import text, update
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from course_work.bootstrap import bootstrap_starter_hub
+from course_work.config import get_settings
 from course_work.deps import (
-    attachment_limits,
     get_db,
+    get_mail_server,
     get_mailer,
+    get_model_asker,
     get_model_giver,
     get_now,
     get_search_index,
@@ -37,9 +39,9 @@ from course_work.deps import (
 from course_work.main import create_app
 from course_work.models import AiNoticeAcknowledgment, GlobalRole, SignInSession, User
 from course_work.schemas import UserPublic
-from course_work.config import get_settings
 from course_work.security import hash_password
 from course_work.services import ai_notice
+from course_work.services.ai.serving import ModelAsker
 from course_work.services.attachments import Attachments
 from course_work.services.indexing import IndexingWorker
 from course_work.services.mail import Email
@@ -49,7 +51,7 @@ from course_work.services.search_index import SearchIndex
 from course_work.services.sessions import COOKIE_NAME, Sessions
 from course_work.settings_for_tests import NONE, SettingsForTests
 from tests.accounts import sessions_as
-from tests.fakes import Clock, Deferred, FakeProviders, FakeStorageService, RecordingMailer, make_search_index
+from tests.fakes import Clock, Deferred, FakeProviderServices, FakeProviders, FakeStorageService, RecordingMailer, make_search_index
 
 PASSWORD = "long-secure-password"
 
@@ -75,6 +77,8 @@ class WikiClient(AsyncClient):
     search_index: SearchIndex
     # The fake registry every model of the wiki comes from, with what each model was given.
     providers: FakeProviders
+    # The providers' services as the wiki asks them which models they serve.
+    provider_services: FakeProviderServices
     worker: IndexingWorker
     storage: FakeStorageService
     mailer: RecordingMailer
@@ -122,11 +126,19 @@ async def wiki_client(
     app.state.sessions = api_sessions
     app.state.settings_for_tests = settings_for_tests
     app.dependency_overrides[get_search_index] = lambda: api_search_index
-    app.dependency_overrides[get_model_giver] = lambda: providers.model_giver
+    async def model_giver():
+        await providers.model_giver.refresh()
+        return providers.model_giver
+
+    app.dependency_overrides[get_model_giver] = model_giver
+    app.state.model_giver = providers.model_giver
     app.dependency_overrides[get_storage] = lambda: storage
+    # A provider asked whether it serves a model is a fake: `client.provider_services`.
+    provider_services = FakeProviderServices()
+    app.dependency_overrides[get_model_asker] = lambda: ModelAsker(transport=provider_services.transport)
     # Email is recorded, never sent: read it from `client.mailer.sent`.
     mailer = RecordingMailer()
-    app.dependency_overrides[get_mailer] = lambda: mailer
+    app.dependency_overrides[get_mailer] = lambda server=Depends(get_mail_server): mailer.through(server)
     # Invitation and reset links expire by a clock the test moves: `client.clock.pass_(hours=...)`.
     clock = Clock()
     app.dependency_overrides[get_now] = lambda: clock
@@ -137,6 +149,7 @@ async def wiki_client(
         client.sessions = sessions
         client.search_index = search_index
         client.providers = providers
+        client.provider_services = provider_services
         # The wiki's second process, over the same database and clock; the test steps it.
         client.worker = IndexingWorker(session_factory=worker_sessions, search_index=worker_search_index, now=clock)
         client.storage = storage
@@ -196,7 +209,6 @@ async def add_first_system_administrator(client: WikiClient, email: str, *, ackn
             session,
             storage=client.storage,
             defer=deferred,
-            limits=attachment_limits(),
             now=client.clock,
         )
         pages = Pages(session, attachments=attachments, now=client.clock)
@@ -349,3 +361,34 @@ async def ask_for_unlock_link(client: WikiClient, email: str):
     """Ask for an unlock link from a client address nobody asked from before."""
     async with from_elsewhere(client) as someone:
         return await someone.post("/auth/unlock-link", json={"email": email})
+
+
+async def signed_in_first_system_administrator(client: AsyncClient) -> tuple[dict, str]:
+    """The wiki's first user, who administers it, signed in. Returns the user and their token."""
+    user = await add_first_system_administrator(client, "first@example.com")
+    return user, await login(client, "first@example.com")
+
+
+async def signed_in_system_administrator(client: AsyncClient, email: str) -> tuple[dict, str]:
+    """A further system administrator, signed in. Returns the user and their token."""
+    user = await add_system_administrator(client, email)
+    return user, await login(client, email)
+
+
+async def set_active(client: AsyncClient, token: str, user_id: str, is_active: bool) -> None:
+    resp = await client.patch(f"/users/{user_id}", headers=auth_header(token), json={"is_active": is_active})
+    assert resp.status_code == 200, resp.text
+
+
+def as_json(moment: datetime) -> str:
+    return moment.isoformat().replace("+00:00", "Z")
+
+
+async def execute_sql(client: WikiClient, sql: str) -> None:
+    async with client.sessions() as db:
+        await db.execute(text(sql))
+        await db.commit()
+
+
+async def sign_in_with_password(client: AsyncClient, email: str, password: str):
+    return await client.post("/auth/token", data={"username": email, "password": password})

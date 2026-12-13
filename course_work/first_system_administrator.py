@@ -28,12 +28,11 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from course_work.database import act_for
 from course_work.bootstrap import bootstrap_starter_hub
-from course_work.config import get_settings
 from course_work.deps import get_now
 from course_work.models import GlobalRole, User
-from course_work.password_rule import PasswordRefused, check_password
+from course_work.password_rule import PASSWORD_RULE, PasswordRefused, check_password
 from course_work.security import hash_password
-from course_work.services.attachments import AttachmentLimits, Attachments, Storage
+from course_work.services.attachments import Attachments, Storage
 from course_work.services.pages import Pages
 
 logger = logging.getLogger(__name__)
@@ -66,8 +65,10 @@ async def create_first_system_administrator(
     email = _email_address(ask("Email address: "))
     name = _name(ask("Name: "))
     password = ask_secret("Password: ")
+    async with sessions() as session:
+        lengths = await PASSWORD_RULE.get(session)
     try:
-        check_password(password, email=email, name=name)
+        check_password(password, email=email, name=name, **lengths)
     except PasswordRefused as refusal:
         raise Refused(str(refusal)) from None
     if ask_secret("Password again: ") != password:
@@ -100,7 +101,6 @@ async def create_first_system_administrator(
             session,
             storage=storage,
             defer=defer,
-            limits=AttachmentLimits.from_settings(get_settings()),
             now=get_now(),
         )
         pages = Pages(session, attachments=attachments, now=get_now())
@@ -144,13 +144,26 @@ def _name(answer: str) -> str:
     return name
 
 
+class _NoAttachmentFiles:
+    """The storage of a command that keeps no attachment file: the starter page has none. So the command needs
+    neither the attachment files nor the data keys they are encrypted with (ADR-0026)."""
+
+    async def upload_file(self, path: str, content: bytes) -> None:
+        raise RuntimeError("The command keeps no attachment file")
+
+    async def download_file(self, path: str) -> bytes:
+        raise RuntimeError("The command reads no attachment file")
+
+    async def delete_file(self, path: str) -> None:
+        raise RuntimeError("The command erases no attachment file")
+
+
 async def _run() -> User:
     # Imported here so that importing this module does not build the application's engine.
     from course_work.database import AsyncSessionLocal, engine
-    from course_work.services.storage import get_storage_service
 
     try:
-        return await create_first_system_administrator(AsyncSessionLocal, storage=get_storage_service())
+        return await create_first_system_administrator(AsyncSessionLocal, storage=_NoAttachmentFiles())
     finally:
         await engine.dispose()
 

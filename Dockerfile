@@ -5,6 +5,7 @@
 #   worker:             python -m course_work.worker
 #   database accounts:  python -m course_work.database_accounts
 #   migrations:         alembic upgrade head
+#   backup, restore:    the scripts of the services backup and restore (compose.production.yaml)
 #
 # It holds the tokenizer and the document converter's layout and table models, fetched while it is built and read
 # offline, so indexing needs nothing from outside while the wiki runs. It holds no secret, no environment file and
@@ -37,9 +38,26 @@ RUN HF_HOME=/opt/models/huggingface /app/.venv/bin/hf download "$WIKI_AI_CHUNK_T
 
 
 FROM base AS runtime
-# What the document converter's image library (OpenCV) loads from the system to read a PDF.
+# What the document converter's image library (OpenCV) loads from the system to read a PDF, and the fixes Debian has
+# published since the base image was built (SR-16, `make scan`). The base image's pip goes: the libraries are in
+# /app/.venv, and nothing installs anything while the wiki runs.
 RUN apt-get update \
+    && apt-get upgrade --yes \
     && apt-get install --yes --no-install-recommends libgl1 libglib2.0-0 \
+    && python -m pip uninstall --yes --root-user-action=ignore pip \
+    && rm -rf /var/lib/apt/lists/*
+# What `make backup` and `make restore` run (the services backup and restore): age, which encrypts a backup to the
+# operator's public key, and the client of PostgreSQL 18, from PostgreSQL's own repository, whose pg_dump matches the
+# server. The tool that fetched the repository's key goes again.
+RUN apt-get update \
+    && apt-get install --yes --no-install-recommends ca-certificates curl \
+    && install -d /usr/share/postgresql-common/pgdg \
+    && curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc \
+    && echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt bookworm-pgdg main" \
+        > /etc/apt/sources.list.d/pgdg.list \
+    && apt-get update \
+    && apt-get install --yes --no-install-recommends age postgresql-client-18 \
+    && apt-get purge --yes --auto-remove curl \
     && rm -rf /var/lib/apt/lists/*
 RUN groupadd --gid 10001 wiki \
     && useradd --uid 10001 --gid wiki --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin wiki \

@@ -1,0 +1,31 @@
+{
+  "completeness": {
+    "passed": true,
+    "expected": 86,
+    "whole": 86,
+    "missing": [],
+    "incomplete": []
+  },
+  "refusals": {
+    "passed": true,
+    "refusals": 1,
+    "without_event": []
+  },
+  "trace": [
+    {
+      "repetition": 1,
+      "passed": true,
+      "record_id": "ce269fef-5d59-423f-a10b-a81047ca36af",
+      "passages": [
+        "e63c7fd3-4b1c-4117-b4e7-1ed3d30cd8c3",
+        "a05120b6-8246-4eb9-91ad-65d3394d9c84",
+        "8a645b1e-191f-4551-8761-87bbd6565b75",
+        "d17b3878-50d7-4e98-b562-59d18c435701"
+      ],
+      "named": true,
+      "version_id": "13ab7926-1742-41f4-88d5-4b2cc980f6eb",
+      "saved_by": "cebebe78-5160-441a-91dd-fedfab830fa2",
+      "editor_id": "cebebe78-5160-441a-91dd-fedfab830fa2"
+    }
+  ]
+}

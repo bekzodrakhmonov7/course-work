@@ -7,13 +7,18 @@ from course_work import reset_authenticator as command
 from course_work.models import User
 from course_work.reset_authenticator import Refused, reset_authenticator
 from tests.api import WikiClient, add_user, auth_header, security_events, session_token_in, signed_in
-from tests.test_recovery_codes import add_user_with_recovery_codes
-from tests.test_remembered_browsers import sign_in as sign_in_from_browser
-from tests.test_two_step_sign_in import CODE_NEEDED, WRONG_CODE, begin_set_up, code_of, complete_set_up, sign_in
-from tests.test_two_step_sign_in_requirement import (
+from tests.two_step import (
+    CODE_NEEDED,
+    WRONG_CODE,
     add_system_administrator_with_authenticator,
+    add_user_with_recovery_codes,
+    begin_set_up,
+    code_of,
+    complete_set_up,
     me,
     require_of_everyone,
+    sign_in,
+    sign_in_from_browser,
 )
 
 
@@ -23,7 +28,9 @@ async def id_of(client: WikiClient, email: str) -> str:
 
 
 async def run_command(client: WikiClient, email: str) -> str:
-    return await reset_authenticator(client.sessions, email, mailer=client.mailer, wiki_name="Wiki")
+    return await reset_authenticator(
+        client.sessions, email, mailer=client.mailer, wiki_name="Wiki", data_keys=client.app.state.data_keys
+    )
 
 
 async def test_the_command_resets_the_only_system_administrators_authenticator_and_the_password_alone_signs_in(

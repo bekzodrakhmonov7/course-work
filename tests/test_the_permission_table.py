@@ -32,8 +32,8 @@ from tests.api import (
     signed_in,
     token_of,
 )
+from tests.content_scan import IN_ENGLISH
 from tests.hubs import add_member, create_hub, remove_member
-from tests.test_content_scan import IN_ENGLISH
 
 ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 

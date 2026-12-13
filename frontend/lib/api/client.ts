@@ -33,6 +33,7 @@ import type {
   HubPublic,
   HubRead,
   HubsByUse,
+  ModelChoice,
   IndexStatusPublic,
   IndexingOverview,
   InvitationAcceptPayload,
@@ -40,6 +41,18 @@ import type {
   InvitationListed,
   InvitationPublic,
   LinkLifetimes,
+  SessionTimes,
+  AttachmentLimits,
+  IndexingSettings,
+  AssistantSettings,
+  UsageLimits,
+  Lockout,
+  PasswordRule,
+  RequestLimit,
+  LinkInterval,
+  MailSettings,
+  MailSettingsChange,
+  MailTestOutcome,
   Me,
   MyHubRole,
   NeedsAttentionEntry,
@@ -52,6 +65,10 @@ import type {
   PasswordResetPayload,
   PeriodOfRestoring,
   ProviderPublic,
+  ProviderRegistration,
+  ProviderChange,
+  ModelRegistration,
+  ModelSaved,
   QuestionRecordsPeriod,
   SignInAnswer,
   SignInPayload,
@@ -91,6 +108,8 @@ export interface ApiClient {
     signIn(payload: SignInPayload): Promise<SignInResult>;
     /** The user whose session the browser's cookie carries. Rejects with status 401 when there is none. */
     me(): Promise<Me>;
+    /** The shortest and the longest password that may be set now. Open to anyone, signed in or not. */
+    passwordRule(): Promise<PasswordRule>;
     /** Ends the session the browser's cookie carries, and the server clears the cookie. Works without a session too. */
     signOut(): Promise<void>;
     /**
@@ -272,7 +291,7 @@ export interface ApiClient {
     hurry(): Promise<{ hurried: number }>;
   };
   providers: {
-    /** The providers registered in the configuration, in its order, for system administrators only. */
+    /** The registry of providers, in the order registered, for system administrators only; empty with no model registered. */
     list(): Promise<ProviderPublic[]>;
     /** How many hubs switching the provider off would change now. */
     switchingOff(name: string): Promise<HubsByUse>;
@@ -284,6 +303,30 @@ export interface ApiClient {
     switchOff(name: string): Promise<ProviderPublic>;
     /** Switches a provider on again; no hub changes. Resolves with the provider's entry as it is now. */
     switchOn(name: string): Promise<ProviderPublic>;
+    /**
+     * Registers a provider, with no models yet; refused with the rule's sentence. Its kind and location never change
+     * afterwards; the access key is never shown again.
+     */
+    register(provider: ProviderRegistration): Promise<ProviderPublic>;
+    /** Changes a provider's address, access key, or both; a null access key removes it. */
+    change(name: string, change: ProviderChange): Promise<ProviderPublic>;
+    /** Removes a provider with its models; refused, naming the hubs, while a hub uses any of them. */
+    remove(name: string): Promise<void>;
+    /**
+     * Adds a model to a provider; refused with the rule's sentence. Resolves with the provider and a warning when the
+     * provider does not serve the model or could not be asked: the model is saved all the same.
+     */
+    addModel(name: string, model: ModelRegistration): Promise<ModelSaved>;
+    /** Removes a model of a provider; refused, naming the hubs, while a hub uses it. */
+    removeModel(name: string, model: string, purpose: ModelRegistration["purpose"]): Promise<void>;
+    /**
+     * Names the installation's default answering or embedding model, an on-premises model of that purpose. Hubs that
+     * follow the default answering model answer by the new one; every hub keeps its embedding model, and only hubs
+     * created afterwards start with the new one. Resolves with the registry as it is now.
+     */
+    nameDefault(purpose: "answering" | "embedding", model: ModelChoice): Promise<ProviderPublic[]>;
+    /** Sets the relevance or the checking limit, from 0 to 1. Resolves with the registry as it is now. */
+    setLimit(which: "relevance" | "checking", limit: number): Promise<ProviderPublic[]>;
   };
   periodOfRestoring: {
     /** For how many days a deleted page can be restored, for system administrators only. */
@@ -302,6 +345,53 @@ export interface ApiClient {
     get(): Promise<LinkLifetimes>;
     /** Sets both, for links sent from now on. Resolves with the lifetimes as they are now. */
     set(lifetimes: LinkLifetimes): Promise<LinkLifetimes>;
+  };
+  sessionTimes: {
+    /** How long a session lasts unused and at most, for system administrators only. */
+    get(): Promise<SessionTimes>;
+    /** Sets both, for every session from its next request. Resolves with the times as they are now. */
+    set(times: SessionTimes): Promise<SessionTimes>;
+  };
+  attachmentLimits: {
+    /** The largest attachment and the largest an Office file may unpack to, in MB, for system administrators only. */
+    get(): Promise<AttachmentLimits>;
+    /** Sets both, for uploads from now on. Resolves with the limits as they are now. */
+    set(limits: AttachmentLimits): Promise<AttachmentLimits>;
+  };
+  indexingSettings: {
+    /** When a delay is noticed, how many versions a hub may have waiting, and the passage size and overlap, for system
+     * administrators only. */
+    get(): Promise<IndexingSettings>;
+    /** Sets them; the passage size for versions indexed from now on. Resolves with the settings as they are now. */
+    set(settings: IndexingSettings): Promise<IndexingSettings>;
+  };
+  assistant: {
+    /** What the assistant is given and waits for, for system administrators only. */
+    get(): Promise<AssistantSettings>;
+    /** Sets them all, for questions from now on. Resolves with them as they are now. */
+    set(settings: AssistantSettings): Promise<AssistantSettings>;
+  };
+  usageLimits: {
+    /** The questions per minute, a person's daily token quota and a hub's daily token budget, for system administrators only. */
+    get(): Promise<UsageLimits>;
+    /** Sets them all, for questions from now on. Resolves with them as they are now. */
+    set(limits: UsageLimits): Promise<UsageLimits>;
+  };
+  /** The lockout, for system administrators only; `set` resolves with it as it is now. */
+  lockout: { get(): Promise<Lockout>; set(lockout: Lockout): Promise<Lockout> };
+  /** The shortest and longest password, for system administrators only; `set` resolves with them as they are now. */
+  passwordRule: { get(): Promise<PasswordRule>; set(rule: PasswordRule): Promise<PasswordRule> };
+  /** The requests one address may send a minute, for system administrators only. */
+  requestLimit: { get(): Promise<RequestLimit>; set(limit: RequestLimit): Promise<RequestLimit> };
+  /** The shortest time between two emailed links, for system administrators only. */
+  linkInterval: { get(): Promise<LinkInterval>; set(interval: LinkInterval): Promise<LinkInterval> };
+  mailSettings: {
+    /** The mail server in force, for system administrators only; of the password only whether it is set. */
+    get(): Promise<MailSettings>;
+    /** Sets it, from the next mail sent: the password is set when given, cleared when null, kept when left out. */
+    set(change: MailSettingsChange): Promise<MailSettings>;
+    /** Sends a test mail to the caller's own address; resolves with whether the mail server took it. */
+    sendTestMail(): Promise<MailTestOutcome>;
   };
   securityEvents: {
     /** The security events, newest first, 50 a page, filtered; for system administrators only. */
@@ -504,6 +594,7 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
         request<void>("/auth/unlock", { method: "POST", body: json({ token }), auth: { kind: "none" } }),
       resetPassword: (payload) =>
         request<void>("/auth/password-reset/confirm", { method: "POST", body: json(payload), auth: { kind: "none" } }),
+      passwordRule: () => request<PasswordRule>("/auth/password-rule", { auth: { kind: "none" } }),
     },
     hubs: {
       list: () => request<HubPublic[]>("/hubs"),
@@ -622,6 +713,20 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
         request<ProviderPublic>(`/admin/providers/${encodeURIComponent(name)}/switch-off`, { method: "POST" }),
       switchOn: (name) =>
         request<ProviderPublic>(`/admin/providers/${encodeURIComponent(name)}/switch-on`, { method: "POST" }),
+      register: (provider) => request<ProviderPublic>("/admin/providers", { method: "POST", body: json(provider) }),
+      change: (name, change) =>
+        request<ProviderPublic>(`/admin/providers/${encodeURIComponent(name)}`, { method: "PATCH", body: json(change) }),
+      remove: (name) => request<void>(`/admin/providers/${encodeURIComponent(name)}`, { method: "DELETE" }),
+      addModel: (name, model) =>
+        request<ModelSaved>(`/admin/providers/${encodeURIComponent(name)}/models`, { method: "POST", body: json(model) }),
+      removeModel: (name, model, purpose) =>
+        request<void>(`/admin/providers/${encodeURIComponent(name)}/models?${new URLSearchParams({ model, purpose })}`, {
+          method: "DELETE",
+        }),
+      nameDefault: (purpose, model) =>
+        request<ProviderPublic[]>(`/admin/default-models/${purpose}`, { method: "PUT", body: json(model) }),
+      setLimit: (which, limit) =>
+        request<ProviderPublic[]>(`/admin/limits/${which}`, { method: "PUT", body: json({ limit }) }),
     },
     periodOfRestoring: {
       get: () => request<PeriodOfRestoring>("/admin/period-of-restoring"),
@@ -646,6 +751,49 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
           method: "PUT",
           body: json({ invitation_hours, reset_link_hours }),
         }),
+    },
+    sessionTimes: {
+      get: () => request<SessionTimes>("/admin/sessions"),
+      set: ({ idle_minutes, lifetime_hours }) =>
+        request<SessionTimes>("/admin/sessions", { method: "PUT", body: json({ idle_minutes, lifetime_hours }) }),
+    },
+    attachmentLimits: {
+      get: () => request<AttachmentLimits>("/admin/attachment-limits"),
+      set: (limits) => request<AttachmentLimits>("/admin/attachment-limits", { method: "PUT", body: json(limits) }),
+    },
+    indexingSettings: {
+      get: () => request<IndexingSettings>("/admin/indexing-settings"),
+      set: (settings) =>
+        request<IndexingSettings>("/admin/indexing-settings", { method: "PUT", body: json(settings) }),
+    },
+    assistant: {
+      get: () => request<AssistantSettings>("/admin/assistant"),
+      set: (settings) => request<AssistantSettings>("/admin/assistant", { method: "PUT", body: json(settings) }),
+    },
+    usageLimits: {
+      get: () => request<UsageLimits>("/admin/usage-limits"),
+      set: (limits) => request<UsageLimits>("/admin/usage-limits", { method: "PUT", body: json(limits) }),
+    },
+    lockout: {
+      get: () => request<Lockout>("/admin/lockout"),
+      set: (lockout) => request<Lockout>("/admin/lockout", { method: "PUT", body: json(lockout) }),
+    },
+    passwordRule: {
+      get: () => request<PasswordRule>("/admin/password-rule"),
+      set: (rule) => request<PasswordRule>("/admin/password-rule", { method: "PUT", body: json(rule) }),
+    },
+    requestLimit: {
+      get: () => request<RequestLimit>("/admin/request-limit"),
+      set: (limit) => request<RequestLimit>("/admin/request-limit", { method: "PUT", body: json(limit) }),
+    },
+    linkInterval: {
+      get: () => request<LinkInterval>("/admin/link-interval"),
+      set: (interval) => request<LinkInterval>("/admin/link-interval", { method: "PUT", body: json(interval) }),
+    },
+    mailSettings: {
+      get: () => request<MailSettings>("/admin/mail"),
+      set: (change) => request<MailSettings>("/admin/mail", { method: "PUT", body: json(change) }),
+      sendTestMail: () => request<MailTestOutcome>("/admin/mail/test-mail", { method: "POST" }),
     },
     securityEvents: {
       list: (filters = {}) => {

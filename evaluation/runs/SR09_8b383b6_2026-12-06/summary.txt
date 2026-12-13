@@ -1,0 +1,84 @@
+SR-09 run: encryption at rest, backup and restore (ticket 06 of encryption at rest)
+====================================================================================
+
+Commit:  8b383b66996488d8a88dc99e672d9de7ea42cc0c (branch feature/encryption-at-rest), exported with git archive
+         into two folders: a = the installation backed up, b = an empty installation (stands for a new server).
+Date:    2026-12-06, 02:40 to 02:47 UTC.
+Machine: Windows 11 + Docker Desktop (Engine 29.9.3, 32 CPUs, 16 GB for Docker). The project's real Makefile run by
+         GNU Make 4.4.1 in a Linux container (docker:cli + make) against Docker Desktop, as compose projects ear06 (a)
+         and ear06b (b).
+Files:   commands.log = every command, its full output, exit status and duration, in order.
+         tools/ = the helpers, the compose override and the attached file.
+
+Departures from a server installation
+-------------------------------------
+- Compose override (tools/override-*.yaml): own image tags (the user's wiki-* images untouched); reverse proxy
+  published on 127.0.0.1:18443 (a) / :18444 (b) instead of 80/443; the three model services (ollama, reranking,
+  checking) left out and `make models` not run. Models play no part in SR-09; pages and attachments work without them.
+- `make admin` given its answers on standard input (docker compose run -T admin).
+- Backup key pair made with the wiki image's age-keygen in a throwaway folder outside the repository, standing for the
+  operator's own machine.
+
+Checks
+------
+1. A backup is made: PASSED.
+   Without secrets/backup_recipient, `make backup` refused and wrote nothing (exit 2, no backups/ folder). With the
+   public key: backups/wiki-20261206T024336Z.age, 174,312 bytes, 8.5 s.
+   Backup holds nothing in the clear: starts "age-encryption.org/v1" with an X25519 recipient. 0 occurrences of the
+   dump header PGDMP, of the attachment's text, of the admin's email and of the page title. Opened with the right
+   key: database.dump plus the attachment, and that attachment is still the encrypted file (same SHA-256 as on the
+   volume). Data key 1 appears 0 times in the opened backup.
+
+2. Does not open without the private key: PASSED.
+   `age --decrypt` with no identity, and with another key pair's private key: "no identity matched any of the
+   recipients", exit 1 both. `make restore` with the other private key: "the backup could not be opened with this
+   private key, or it is damaged; nothing was changed". Installation a afterwards still served the attachment
+   unchanged.
+
+3. Restore into an empty installation: PASSED.
+   b had no volume, container or secret. It followed README "Restoring a backup": make secrets, make setup, a's
+   data_keys in place of b's, the backup copied over, then make restore. The restore printed "the database and the
+   attachments are those of the backup" and "Checked: the data-keys file holds every data key the stored data needs."
+
+4. Attachment opens afterwards: PASSED.
+   In b, signing in through the proxy as a's admin found page "SR-09 run". Its onboarding-checklist.txt downloaded as
+   19,092 bytes, SHA-256 c567880073d10afb20760d6f9fb91a507139f8c2647ca3b5d4a3ed0897f1a24d. That is the same as the
+   uploaded file and as a's download before the backup. /login answered 200.
+
+5. Attachment file read straight from the volume is not its plaintext: PASSED.
+   On ear06_attachments, read by a separate container with the volume read-only: 19,128 bytes, which is the plaintext
+   plus 36 bytes (format marker "WDK1", key number, nonce, tag). SHA-256 2f0089...c6f0, not the plaintext's.
+   0 occurrences of SR09-PLAINTEXT-MARKER (the plaintext has 200) and 0 of "onboarding". After the restore,
+   ear06b_attachments holds the same encrypted file: same SHA-256, WDK1 header, 0 occurrences.
+
+6. Disk check: RAN; result "could not check".
+   `make up` (a and b) and `sh disk-check.sh` on the Windows host both printed "Disk check: could not check whether
+   Docker's data lies on an encrypted device (Docker's data directory /var/lib/docker is not on this host)", and the
+   wiki started (exit 0). This is the designed answer on Docker Desktop, whose data lies in its own virtual machine.
+   The host's BitLocker state was not established: Get-BitLockerVolume needs administrator rights (Access denied).
+   NOT ACHIEVED HERE: the check on a real Linux server with Docker's data on LUKS. Neither "lies on an encrypted
+   device" nor the warning on an unencrypted disk was shown by this run. That remains for the operator: on the
+   production server, run `make up` (or `sh disk-check.sh`) and record the line it prints.
+
+Restore duration vs NFR-05 (4 h)
+--------------------------------
+From an empty installation to a working wiki: 52 s. The timer started at make secrets in b and stopped once the
+attachment downloaded with the right SHA-256 and /login answered.
+  make secrets 1.8 s
+  make setup 14.5 s
+  data keys + backup put in place 0.6 s
+  make restore (with the key check and the restart) 18.6 s
+  sign in + open the attachment 15.7 s
+Not counted in the 52 s:
+  - building the images (here the backend came from the build cache in 4 s, the web client took 157 s; a first build
+    takes several minutes);
+  - make models (about 6 GB, network-bound);
+  - copying the backup and data keys to the server;
+  - the operator's own time.
+Even with those added (tens of minutes), the restore is far inside NFR-05's four hours. This backup was small
+(174 KB); restore time grows with the database and the attachments but stays dominated by copying and downloads.
+
+Numbering note: "NFR-05's four hours" is the old numbering used by the spec, the README and the code: NFR-05
+Recoverability (RTO 4 h, RPO 24 h). Thesis v24 (26 Nov) removed that requirement, and v24's NFR-05 is learnability
+(evaluation issue 16, section 2). The comparison above is therefore against the removed requirement's target. Cite it
+as recovery evidence for SR-09 ("a restore from it has been done once and written down"), not as a rating of a v24 NFR.

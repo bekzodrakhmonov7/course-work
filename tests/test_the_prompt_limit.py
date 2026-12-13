@@ -1,7 +1,7 @@
 """The prompt sent to the answering model is at most so many tokens, estimated (SR-12): over it, the oldest earlier
-exchanges are left out first, then the worst passages; the system prompt and the question asked now always stay, and
-nothing is refused. The passages left out are neither the answer's sources nor in its question record, and a number
-past those given is invented. An Ollama model is told to hold the longest prompt and room for its answer, so it cuts
+exchanges are left out first, then the worst sentences given; the system prompt and the question asked now always
+stay, and nothing is refused. The sentences left out are never quoted, their passages are not in the question record,
+and a number past those given is invented. An Ollama model is told to hold the longest prompt and room for its answer, so it cuts
 nothing of it.
 """
 
@@ -9,31 +9,32 @@ import re
 from uuid import UUID
 
 import pytest
-from pydantic import ValidationError
 
-from course_work.config import Settings, get_settings
+from course_work.config import get_settings
 from course_work.services.ai.factory import ANSWER_ROOM_TOKENS, Use, build_client
-from course_work.services.ai.providers import load_providers
+from course_work.services.ai.model_giver import ModelGiver
 from course_work.services.rag.ai_retrieval import SYSTEM_PROMPT_TEMPLATE, datamarked, estimated_tokens
+from tests.answers import ask_writing, handbook
+from tests.accounts import sessions_as
 from tests.api import WikiClient, add_first_system_administrator, auth_header, login
-from tests.fakes import PROVIDERS_FILE
-from tests.test_chat import NAMING_EVERY_PASSAGE, add_indexed_page, sources_of, sse_events, start_session
-from tests.test_not_found import ask, handbook, records
+from tests.assistant import in_force, set_assistant
+from tests.chat import NAMING_EVERY_PASSAGE, add_indexed_page, sources_of, sse_events, start_session
+from tests.question_records import records
 
 # A passage of about 800 tokens by the estimate.
 FILLER = " ".join(["filler"] * 200)
 
 
 def numbered(prompt: str) -> list[tuple[str, str]]:
-    """The (number, text) of each passage in the system prompt, as the model was sent it."""
-    return re.findall(r'<source id="(\d+)">\n(.*?)\n</source>', prompt, flags=re.DOTALL)
+    """The (number, text) of each sentence in the system prompt, as the model was sent it."""
+    return re.findall(r'<sentence id="(\d+)">\n(.*?)\n</sentence>', prompt, flags=re.DOTALL)
 
 
 def tokens_of(received: list[str]) -> int:
     return sum(estimated_tokens(text) for text in received)
 
 
-async def test_long_passages_are_left_out_from_the_worst_and_the_sources_keep_their_numbers(
+async def test_long_sentences_are_left_out_from_the_worst_and_the_quotes_keep_their_numbers(
     client: WikiClient, monkeypatch
 ):
     await add_first_system_administrator(client, "prompt-limit@test.com")
@@ -45,7 +46,7 @@ async def test_long_passages_are_left_out_from_the_worst_and_the_sources_keep_th
     best_first = [p.text for p in found]
     # Room for the system prompt, the question and about three and a half passages.
     limit = estimated_tokens(SYSTEM_PROMPT_TEMPLATE + question) + int(3.5 * estimated_tokens(best_first[0]))
-    monkeypatch.setattr(get_settings(), "prompt_max_tokens", limit)
+    in_force(monkeypatch, prompt_max_tokens=limit)
     model = client.providers.local.answering
     model.answer = NAMING_EVERY_PASSAGE
 
@@ -59,16 +60,16 @@ async def test_long_passages_are_left_out_from_the_worst_and_the_sources_keep_th
     given = numbered(prompt)
     count = len(given)
     assert len(best_first) == 8 and 1 <= count < 8
-    # The best passages, numbered from 1 as the sources are.
+    # The best sentences (each passage here is one), numbered from 1 as the quotes are.
     assert given == [(str(i), datamarked(text)) for i, text in enumerate(best_first[:count], 1)]
     assert tokens_of(model.received) <= limit
-    next_passage = f'\n<source id="{count + 1}">\n{datamarked(best_first[count])}\n</source>'
+    next_passage = f'\n<sentence id="{count + 1}">\n{datamarked(best_first[count])}\n</sentence>'
     assert tokens_of(model.received) + estimated_tokens(next_passage) > limit
-    # Nothing is refused: the answer arrives, its sources the passages given, in their numbers.
+    # Nothing is refused: the answer arrives, its quotes the sentences given, in their numbers.
     events = sse_events(resp.text)
-    assert [e["type"] for e in events] == ["token", "sources", "done"]
+    assert [e["type"] for e in events] == ["sentence", "done"]
     assert [(s["number"], s["content"]) for s in sources_of(events)] == list(enumerate(best_first[:count], 1))
-    # The record keeps the passages given, as the model was sent them; a number past them names no passage.
+    # The record keeps the passages whose sentences were given; a number past them names no sentence.
     [record] = await records(client)
     assert [p["passage_id"] for p in record.found] == [str(p.id) for p in found[:count]]
     assert record.named == list(range(1, count + 1))
@@ -80,26 +81,26 @@ async def test_the_oldest_earlier_exchanges_are_left_out_before_any_passage(clie
     token, _, session_id = await handbook(client)
     q1, a1 = " ".join(["first"] * 300), " ".join(["one"] * 300)
     q2, a2 = " ".join(["second"] * 250), " ".join(["two"] * 300)
-    await ask(client, token, session_id, q1, [a1])
-    await ask(client, token, session_id, q2, [a2])
-    _, [whole] = await ask(client, token, session_id, "Q3", ["A3"])
+    await ask_writing(client, token, session_id, q1, [a1 + " [1]"])
+    await ask_writing(client, token, session_id, q2, [a2 + " [1]"])
+    _, [whole] = await ask_writing(client, token, session_id, "Q3", ["Ac [1]"])
     system = whole[0].content
     assert [m.content for m in whole[1:]] == [datamarked(q1), datamarked(a1), datamarked(q2), datamarked(a2), "Q3"]
-    kept = [datamarked(q2), datamarked(a2), "Q3", "A3", "Q4"]
+    kept = [datamarked(q2), datamarked(a2), "Q3", "Ac", "Q4"]
 
     # Room for all but the oldest exchange.
-    monkeypatch.setattr(get_settings(), "prompt_max_tokens", tokens_of([system, *kept]))
-    events, [messages] = await ask(client, token, session_id, "Q4", ["A4"])
+    in_force(monkeypatch, prompt_max_tokens=tokens_of([system, *kept]))
+    events, [messages] = await ask_writing(client, token, session_id, "Q4", ["Ad [1]"])
 
     assert [m.content for m in messages] == [system, *kept]
     assert numbered(messages[0].content) == [("1", datamarked("handbook text"))]
-    assert [e["type"] for e in events] == ["token", "sources", "done"]
+    assert [e["type"] for e in events] == ["sentence", "done"]
 
     # One token less: the next oldest goes too, and the passage still stays.
-    kept = ["Q3", "A3", "Q4", "A4", "Q5"]
+    kept = ["Q3", "Ac", "Q4", "Ad", "Q5"]
     limit = tokens_of([system, datamarked(q2), datamarked(a2), *kept]) - 1
-    monkeypatch.setattr(get_settings(), "prompt_max_tokens", limit)
-    _, [messages] = await ask(client, token, session_id, "Q5", ["A5"])
+    in_force(monkeypatch, prompt_max_tokens=limit)
+    _, [messages] = await ask_writing(client, token, session_id, "Q5", ["Ae [1]"])
 
     assert [m.content for m in messages] == [system, *kept]
 
@@ -108,18 +109,19 @@ async def test_a_limit_below_the_system_prompt_and_the_question_still_sends_them
     client: WikiClient, monkeypatch
 ):
     token, _, session_id = await handbook(client)
-    await ask(client, token, session_id, "Q1", ["A1"])
-    monkeypatch.setattr(get_settings(), "prompt_max_tokens", 1)
+    await ask_writing(client, token, session_id, "Q1", ["Aa [1]"])
+    in_force(monkeypatch, prompt_max_tokens=1)
 
-    events, [messages] = await ask(client, token, session_id, "handbook", ["It says [1]."])
+    events, [messages] = await ask_writing(client, token, session_id, "handbook", ["It says [1]."])
 
     assert [type(m).__name__ for m in messages] == ["SystemMessage", "HumanMessage"]
     assert messages[-1].content == "handbook"
     assert numbered(messages[0].content) == []
-    assert [e["type"] for e in events] == ["token", "sources", "done"]
+    # With no sentence given, the answer names none: it shows no quote and ends "not found".
+    assert [e["type"] for e in events] == ["not_found", "done"]
     assert sources_of(events) == []
     record = (await records(client))[-1]
-    assert (record.end, record.named, record.invented, record.found) == ("unsupported", [], [1], [])
+    assert (record.end, record.named, record.invented, record.found) == ("not_found", [], [1], [])
 
 
 # A passage in English and in Russian, and how many tokens each is datamarked, as the tokenizers of bge-m3 and of
@@ -145,22 +147,18 @@ def test_the_estimate_of_a_datamarked_passage_is_no_less_than_the_tokens_measure
     assert estimated_tokens(datamarked(passage)) >= max(counted.values())
 
 
-def test_the_prompt_is_limited_to_16500_tokens_when_the_setting_is_unset():
-    assert Settings(_env_file=None).prompt_max_tokens == 16_500
+async def test_an_ollama_answering_model_is_told_to_hold_the_prompt_budget_in_force_and_room_for_its_answer(
+    client: WikiClient,
+):
+    token, hub_id, _ = await handbook(client)
+    # As the worker's content scan is given it, and the api's answer alike.
+    giver = ModelGiver(
+        sessions_as(client.sessions, "worker"),
+        data_keys=get_settings().required_data_keys(),
+        build=build_client.__wrapped__,
+    )
+    assert (await giver.model(UUID(hub_id), Use.answering)).model.num_ctx == 16_500 + ANSWER_ROOM_TOKENS
 
+    await set_assistant(client, auth_header(token), prompt_max_tokens=6000)
 
-@pytest.mark.parametrize("value", ["0", "-1", "1.5", "many", ""])
-def test_the_wiki_refuses_to_start_when_the_prompt_limit_is_not_a_whole_number_above_zero(monkeypatch, value):
-    monkeypatch.setenv("WIKI_PROMPT_MAX_TOKENS", value)
-
-    with pytest.raises(ValidationError, match="prompt_max_tokens"):
-        Settings(_env_file=None)
-
-
-def test_an_ollama_answering_model_is_told_to_hold_the_longest_prompt_and_room_for_its_answer(monkeypatch):
-    monkeypatch.setattr(get_settings(), "prompt_max_tokens", 6000)
-    [local] = [provider for provider in load_providers(PROVIDERS_FILE) if provider.kind == "ollama"]
-
-    answering = build_client.__wrapped__(local, "local-answering", Use.answering)
-
-    assert answering.num_ctx == 6000 + ANSWER_ROOM_TOKENS
+    assert (await giver.model(UUID(hub_id), Use.answering)).model.num_ctx == 6000 + ANSWER_ROOM_TOKENS

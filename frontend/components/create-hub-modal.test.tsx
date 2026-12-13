@@ -4,7 +4,7 @@ import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/re
 import type { ComponentProps } from "react";
 import { useAuth } from "@/components/auth-provider";
 import type { ProviderPublic } from "@/lib/api";
-import { fakeUser, type FakeApi } from "@/lib/api/fake";
+import { fakeProvider, fakeProviderModel, fakeUser, type FakeApi } from "@/lib/api/fake";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
 import { CreateHubModal } from "./create-hub-modal";
 
@@ -34,33 +34,21 @@ const ANY_PROVIDER_WARNING =
   "The hub's passages, its questions and the earlier exchanges of its chat sessions may be sent to the provider of each model it uses. Nobody can change the hub's model policy or its embedding model afterwards.";
 /** The registered providers, as "Providers" lists them: a switched-off one's models are not offered. */
 const PROVIDERS: ProviderPublic[] = [
-  {
+  fakeProvider({
     name: "local",
-    location: "on_premises",
-    models: [
-      { name: "local-answering", purpose: "answering" },
-      { name: "bge-m3", purpose: "embedding" },
-    ],
-    switched_on: true,
-    hubs: { answering: 0, embedding: 0 },
-  },
-  {
+    models: [fakeProviderModel("local-answering", "answering"), fakeProviderModel("bge-m3", "embedding")],
+  }),
+  fakeProvider({
     name: "cloud",
     location: "cloud",
-    models: [
-      { name: "cloud-answering", purpose: "answering" },
-      { name: "cloud-embedding", purpose: "embedding" },
-    ],
-    switched_on: true,
-    hubs: { answering: 0, embedding: 0 },
-  },
-  {
+    models: [fakeProviderModel("cloud-answering", "answering"), fakeProviderModel("cloud-embedding", "embedding")],
+  }),
+  fakeProvider({
     name: "gone",
     location: "cloud",
-    models: [{ name: "gone-embedding", purpose: "embedding" }],
+    models: [fakeProviderModel("gone-embedding", "embedding")],
     switched_on: false,
-    hubs: { answering: 0, embedding: 0 },
-  },
+  }),
 ];
 
 /** The picker once the users have loaded into it. */
@@ -122,6 +110,38 @@ describe("CreateHubModal", () => {
     expect(screen.getByText(/indexed by the installation's default embedding model/)).toBeTruthy();
   });
 
+  it("offers the other on-premises embedding models under local only, the default named first", async () => {
+    const providers = [
+      fakeProvider({
+        name: "local",
+        models: [
+          fakeProviderModel("nomic-embed-text", "embedding"),
+          fakeProviderModel("bge-m3", "embedding", { default: true }),
+        ],
+      }),
+      ...PROVIDERS.slice(1),
+    ];
+    const { api } = signedInFakeApi({ currentUser: systemAdministrator(), providers });
+    const create = vi.spyOn(api.hubs, "create");
+    const onClose = vi.fn();
+    renderDialog(api, { onClose });
+    fireEvent.change(await loadedAdministratorPicker(), { target: { value: api.state.currentUser!.id } });
+    fireEvent.change(nameField(), { target: { value: "Sales" } });
+
+    const embedding = (await screen.findByLabelText("Embedding model")) as HTMLSelectElement;
+    expect([...embedding.options].map((o) => o.textContent)).toEqual([
+      "The installation's default: bge-m3 (local, on-premises)",
+      "nomic-embed-text (local, on-premises)",
+    ]);
+    fireEvent.change(embedding, { target: { value: embedding.options[1].value } });
+    fireEvent.click(submitButton());
+
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({ policy: "local_only", embedding_model: { provider: "local", name: "nomic-embed-text" } })
+    );
+  });
+
   it("warns before any configured provider, and only once it is confirmed offers the registered embedding models", async () => {
     const { api } = signedInFakeApi({ currentUser: systemAdministrator(), providers: PROVIDERS });
     const create = vi.spyOn(api.hubs, "create");
@@ -141,7 +161,7 @@ describe("CreateHubModal", () => {
     fireEvent.click(screen.getByRole("button", { name: "Allow any configured provider" }));
     expect(policyPicker().value).toBe("any_configured_provider");
     const embedding = (await screen.findByLabelText("Embedding model")) as HTMLSelectElement;
-    // The default, the only on-premises embedding model, is listed once.
+    // The default is listed once.
     expect([...embedding.options].map((o) => o.textContent)).toEqual([
       "The installation's default: bge-m3 (local, on-premises)",
       "cloud-embedding (cloud, cloud)",

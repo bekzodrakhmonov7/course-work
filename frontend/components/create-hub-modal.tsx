@@ -20,19 +20,20 @@ interface CreateHubModalProps {
 const POLICIES = (Object.keys(POLICY_LABELS) as ModelPolicy[]).map((value) => ({ value, label: POLICY_LABELS[value] }));
 
 /**
- * The entries of the embedding models: the installation's default first, named, then each cloud embedding model of a
- * provider switched on, by name. The default is the only on-premises embedding model the wiki starts with, so it is
- * listed once.
+ * The entries of the embedding models `policy` permits: the installation's default first, named, then each other
+ * embedding model of a provider switched on, by name, on-premises only under "local only". More than one on-premises
+ * embedding model may be registered (docs/adr/0027); the default is listed once.
  */
-const embeddingEntries = (providers: ProviderPublic[]) => {
+const embeddingEntries = (providers: ProviderPublic[], policy: ModelPolicy) => {
   const byName = providers
-    .filter((p) => p.switched_on)
+    .filter((p) => p.switched_on && (policy === "any_configured_provider" || p.location === "on_premises"))
     .flatMap((p) =>
       p.models
         .filter((m) => m.purpose === "embedding")
-        .map((m) => ({ model: { provider: p.name, name: m.name }, location: p.location }))
+        .map((m) => ({ model: { provider: p.name, name: m.name }, location: p.location, isDefault: m.default }))
     );
-  const theDefault = byName.find((m) => m.location === "on_premises");
+  const onPremises = byName.filter((m) => m.location === "on_premises");
+  const theDefault = onPremises.find((m) => m.isDefault) ?? onPremises[0];
   return [
     {
       value: INSTALLATION_DEFAULT,
@@ -41,7 +42,7 @@ const embeddingEntries = (providers: ProviderPublic[]) => {
         : "The installation's default",
     },
     ...byName
-      .filter((m) => m.location !== "on_premises")
+      .filter((m) => m !== theDefault)
       .map((m) => ({ value: keyOf(m.model), label: modelNameWhere(m.model, m.location) })),
   ];
 };
@@ -72,6 +73,8 @@ export function CreateHubModal({ onClose, onCreated }: CreateHubModalProps) {
     setPolicy("local_only");
     setEmbeddingModel(INSTALLATION_DEFAULT);
   }
+
+  const embeddingChoices = embeddingEntries(providers.data ?? [], policy);
 
   async function submit() {
     const hub = await api.hubs.create({
@@ -152,10 +155,10 @@ export function CreateHubModal({ onClose, onCreated }: CreateHubModalProps) {
           </div>
         </div>
       )}
-      {policy === "any_configured_provider" ? (
+      {embeddingChoices.length > 1 ? (
         <Select
           label="Embedding model"
-          options={embeddingEntries(providers.data ?? [])}
+          options={embeddingChoices}
           value={embeddingModel}
           onChange={(e) => setEmbeddingModel(e.target.value)}
           error={providers.error?.message}

@@ -1,0 +1,24 @@
+<p>The severity of an incident decides how fast we react and who is told. When you are unsure between two levels, choose the higher one; it can be lowered later.</p>
+<table>
+<thead>
+<tr><th>Severity</th><th>Examples</th><th>Acknowledge within</th><th>Status update every</th><th>Who is told</th></tr>
+</thead>
+<tbody>
+<tr><td>Sev1</td><td>Readings from more than one utility stop arriving; a billing export holds wrong amounts</td><td>15 minutes</td><td>30 minutes</td><td>the platform lead and the head of Customer Support</td></tr>
+<tr><td>Sev2</td><td>One utility receives no readings; the portal is down</td><td>30 minutes</td><td>1 hour</td><td>the platform lead</td></tr>
+<tr><td>Sev3</td><td>A feature is slow or broken, but a workaround exists</td><td>next working day</td><td>daily</td><td>the squad lead</td></tr>
+<tr><td>Sev4</td><td>Cosmetic problems, wrong texts</td><td>next sprint planning</td><td>–</td><td>–</td></tr>
+</tbody>
+</table>
+<h2>After an incident</h2>
+<p>Every Sev1 and Sev2 incident gets a written post-incident review within 3 working days. The review describes what happened, gives the timeline and lists what we change. It never names a person as the cause.</p>
+<h2>Declaring and changing a severity</h2>
+<p>The engineer on call declares the severity when the incident channel is opened. Anyone may ask for a higher severity, and the engineer on call raises it at once if there is any doubt. Lowering a severity needs the agreement of the incident lead.</p>
+<h2>Roles in an incident</h2>
+<ul>
+<li><strong>Incident lead</strong> – the engineer on call, unless they hand the role over in the channel. Decides what is done next.</li>
+<li><strong>Scribe</strong> – a second engineer who keeps the timeline in the channel, so that the review can be written from it.</li>
+<li><strong>Communications</strong> – for Sev1, the platform lead keeps Customer Support informed.</li>
+</ul>
+<h2>Closing an incident</h2>
+<p>An incident is closed when its cause is removed or a workaround is in place and the readings or exports have caught up. The incident lead writes the closing message in the channel; the review is due from that moment.</p>

@@ -10,9 +10,8 @@ import pytest
 from httpx import AsyncClient
 
 from tests.api import add_first_system_administrator, add_system_administrator, add_user, auth_header, login, security_events
+from tests.chat import ask, rename_session, start_session
 from tests.hubs import add_member, create_hub
-from tests.test_chat import ask, start_session
-from tests.test_renaming_a_chat_session import rename
 
 # Who the other person is: how they are stored, and their hub role in the session's hub (None: not a member).
 OTHERS = {
@@ -55,7 +54,7 @@ async def test_another_person_neither_sees_nor_renames_nor_deletes_nor_asks_in_a
     listed = await client.get("/chat/sessions", headers=auth_header(token), params={"hub_id": hub_id})
     assert (listed.status_code, listed.json()) == (200, [])
     assert (await client.get(f"/chat/sessions/{session_id}", headers=auth_header(token))).status_code == 404
-    assert (await rename(client, token, session_id, "Theirs")).status_code == 404
+    assert (await rename_session(client, token, session_id, "Theirs")).status_code == 404
     assert (await ask(client, token, session_id, "Asked by another")).status_code == 404
     assert (await client.delete(f"/chat/sessions/{session_id}", headers=auth_header(token))).status_code == 404
 

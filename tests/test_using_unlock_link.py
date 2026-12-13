@@ -5,13 +5,18 @@ clock stands at 17 November 2026, 09:30 UTC, so a lockout started at once
 ends at 09:45.
 """
 
+import asyncio
+from datetime import timedelta
 from uuid import UUID
 
-from course_work.models import User
+from sqlalchemy import func, select, text
+
+from course_work.models import UnlockLink, User
+from course_work.services.email_links import active_user_to_email, store_link
 from tests.api import LOCKED_OUT, PASSWORD, WikiClient, add_user, from_elsewhere, security_events, signed_in, token_in
-from tests.api import ask_for_unlock_link as ask
-from tests.api import fail_to_sign_in as fail
-from tests.api import sign_in_from_elsewhere as sign_in
+from tests.api import ask_for_unlock_link
+from tests.api import fail_to_sign_in
+from tests.api import sign_in_from_elsewhere
 
 NOT_VALID = {"detail": "This link is no longer valid.", "code": "unlock_link_not_valid"}
 
@@ -23,15 +28,15 @@ async def use(client: WikiClient, token: str, **kwargs):
 
 async def locked_out_with_a_link(client: WikiClient, email: str = "nina@example.com") -> str:
     """Lock the address out, ask for an unlock link, and return the token of the link the email carries."""
-    await fail(client, email, 5)
-    await ask(client, email)
+    await fail_to_sign_in(client, email, 5)
+    await ask_for_unlock_link(client, email)
     return token_in(client.mailer.sent[-1])
 
 
 async def test_after_the_link_is_used_the_right_password_signs_in_at_once(client):
     await add_user(client, "nina@example.com")
     token = await locked_out_with_a_link(client)
-    assert (await sign_in(client, "nina@example.com", PASSWORD)).status_code == 429
+    assert (await sign_in_from_elsewhere(client, "nina@example.com", PASSWORD)).status_code == 429
 
     response = await use(client, token)
 
@@ -39,7 +44,7 @@ async def test_after_the_link_is_used_the_right_password_signs_in_at_once(client
     assert response.status_code == 204
     assert response.content == b""
     assert "set-cookie" not in response.headers
-    assert (await sign_in(client, "nina@example.com", PASSWORD)).status_code == 200
+    assert (await sign_in_from_elsewhere(client, "nina@example.com", PASSWORD)).status_code == 200
 
 
 async def test_using_the_link_does_not_change_the_password(client):
@@ -47,16 +52,16 @@ async def test_using_the_link_does_not_change_the_password(client):
 
     await use(client, await locked_out_with_a_link(client))
 
-    assert (await sign_in(client, "nina@example.com")).status_code == 401
+    assert (await sign_in_from_elsewhere(client, "nina@example.com")).status_code == 401
 
 
 async def test_after_the_link_is_used_the_count_starts_from_nothing(client):
     await add_user(client, "nina@example.com")
     await use(client, await locked_out_with_a_link(client))
 
-    assert await fail(client, "nina@example.com", 4) == [401, 401, 401, 401]
+    assert await fail_to_sign_in(client, "nina@example.com", 4) == [401, 401, 401, 401]
 
-    assert (await sign_in(client, "nina@example.com", PASSWORD)).status_code == 200
+    assert (await sign_in_from_elsewhere(client, "nina@example.com", PASSWORD)).status_code == 200
 
 
 async def test_the_link_is_refused_a_second_time(client):
@@ -64,13 +69,13 @@ async def test_the_link_is_refused_a_second_time(client):
     token = await locked_out_with_a_link(client)
     assert (await use(client, token)).status_code == 204
     # A lockout the link does not belong to, started before the link would have expired.
-    await fail(client, "nina@example.com", 5)
+    await fail_to_sign_in(client, "nina@example.com", 5)
 
     again = await use(client, token)
 
     assert again.status_code == 410
     assert again.json() == NOT_VALID
-    assert (await sign_in(client, "nina@example.com", PASSWORD)).json() == LOCKED_OUT
+    assert (await sign_in_from_elsewhere(client, "nina@example.com", PASSWORD)).json() == LOCKED_OUT
 
 
 async def test_the_link_works_until_the_end_of_its_lockout_and_no_longer(client, clock):
@@ -92,7 +97,7 @@ async def test_the_link_of_an_earlier_email_is_refused_once_a_newer_email_was_se
     await add_user(client, "nina@example.com")
     first = await locked_out_with_a_link(client)
     clock.pass_(minutes=1)
-    await ask(client, "nina@example.com")
+    await ask_for_unlock_link(client, "nina@example.com")
     second = token_in(mailer.sent[-1])
     assert second != first
 
@@ -100,9 +105,9 @@ async def test_the_link_of_an_earlier_email_is_refused_once_a_newer_email_was_se
 
     assert refused.status_code == 410
     assert refused.json() == NOT_VALID
-    assert (await sign_in(client, "nina@example.com", PASSWORD)).status_code == 429
+    assert (await sign_in_from_elsewhere(client, "nina@example.com", PASSWORD)).status_code == 429
     assert (await use(client, second)).status_code == 204
-    assert (await sign_in(client, "nina@example.com", PASSWORD)).status_code == 200
+    assert (await sign_in_from_elsewhere(client, "nina@example.com", PASSWORD)).status_code == 200
 
 
 async def test_asking_again_within_a_minute_sends_nothing_and_the_link_already_sent_still_works(client, mailer, clock):
@@ -110,11 +115,11 @@ async def test_asking_again_within_a_minute_sends_nothing_and_the_link_already_s
     token = await locked_out_with_a_link(client)
     clock.pass_(seconds=59)
 
-    await ask(client, "nina@example.com")
+    await ask_for_unlock_link(client, "nina@example.com")
 
     assert len(mailer.sent) == 1
     assert (await use(client, token)).status_code == 204
-    assert (await sign_in(client, "nina@example.com", PASSWORD)).status_code == 200
+    assert (await sign_in_from_elsewhere(client, "nina@example.com", PASSWORD)).status_code == 200
 
 
 async def test_a_user_deactivated_after_the_email_was_sent_cannot_use_the_link(client, sessions):
@@ -129,7 +134,37 @@ async def test_a_user_deactivated_after_the_email_was_sent_cannot_use_the_link(c
     assert refused.status_code == 410
     assert refused.json() == NOT_VALID
     # The lockout is as it was.
-    assert (await sign_in(client, "nina@example.com", PASSWORD)).json() == LOCKED_OUT
+    assert (await sign_in_from_elsewhere(client, "nina@example.com", PASSWORD)).json() == LOCKED_OUT
+
+
+async def test_a_link_used_while_a_new_one_is_being_emailed_waits_for_it_and_is_then_refused(client, sessions, clock):
+    # Both hold the user's row before the link's, so neither waits for the other and nobody is answered with an error.
+    await add_user(client, "nina@example.com")
+    token = await locked_out_with_a_link(client)
+    clock.pass_(minutes=1)
+
+    async with sessions() as emailing:
+        user = await active_user_to_email(emailing, "nina@example.com")
+        using = asyncio.create_task(use(client, token))
+        # Wait until the use of the link waits for a lock; in the opposite order it would be holding the link by then.
+        waiting = select(func.count()).select_from(text("pg_locks")).where(text("NOT granted"))
+        async with sessions() as watching:
+            while not await watching.scalar(waiting):
+                await asyncio.sleep(0.01)
+        new_token = await store_link(
+            emailing,
+            UnlockLink,
+            user.id,
+            sent_at=clock(),
+            expires_at=clock() + timedelta(minutes=14),
+            emails_in_lockout=2,
+        )
+        await emailing.commit()
+
+    refused = await using
+    assert refused.status_code == 410
+    assert refused.json() == NOT_VALID
+    assert (await use(client, new_token)).status_code == 204
 
 
 async def test_an_unknown_a_used_a_replaced_and_an_expired_link_get_the_same_answer(client, mailer, clock):
@@ -141,7 +176,7 @@ async def test_an_unknown_a_used_a_replaced_and_an_expired_link_get_the_same_ans
     await use(client, used)
     replaced = await locked_out_with_a_link(client, "replaced@example.com")
     clock.pass_(minutes=1)
-    await ask(client, "replaced@example.com")
+    await ask_for_unlock_link(client, "replaced@example.com")
 
     answers = [await use(client, token) for token in ("no-such-token", used, replaced, expired)]
 
@@ -167,7 +202,7 @@ async def test_the_link_works_with_someone_signed_in_and_that_session_still_answ
     me = await client.get("/auth/me", headers=someone_else)
     assert me.status_code == 200
     assert me.json()["email"] == "omar@example.com"
-    assert (await sign_in(client, "nina@example.com", PASSWORD)).status_code == 200
+    assert (await sign_in_from_elsewhere(client, "nina@example.com", PASSWORD)).status_code == 200
 
 
 async def test_sending_and_using_an_unlock_link_are_security_events_of_its_user(client):

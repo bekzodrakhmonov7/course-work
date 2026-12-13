@@ -15,14 +15,16 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from course_work.database import act_for, asking_in
 from course_work.models import (
+    ATTACHMENT,
+    PAGE,
     Attachment,
     AttachmentVersion,
-    ChunkSourceType,
     Hub,
     IndexingWork,
     Page,
     PageChunk,
     PageVersion,
+    VersionKind,
 )
 from course_work.services.ai.factory import Use
 from course_work.services.ai.model_giver import Choice, ModelGiver, ModelRefused
@@ -30,6 +32,8 @@ from course_work.services.ai.providers import Location
 from course_work.services.attachments import is_searchable
 from course_work.services.content_scan import Fragment, ask_the_model, not_approved, scan
 from course_work.settings_for_tests import NONE, SettingsForTests
+
+from course_work.services.indexing_settings import PassageSize, indexing_tuning
 
 from ._extractor import ExtractionError
 from ._ranking import Found, Passage, joined_by_place, nearest_passages, passages_holding_words
@@ -96,13 +100,23 @@ class SyncOutcome:
 
 class _Query(NamedTuple):
     """A question in searchable form: its vector padded to the stored width, its real length, and the embedding model
-    that made it with its closeness limit and its provider's location."""
+    that made it with its provider's location."""
 
     vector: list[float]
     dimension: int
     model: Choice
-    closeness_limit: float | None
     location: Location
+
+
+class _Loaded(NamedTuple):
+    """A version as making it current reads it: the id of its page or attachment, its page's and its hub's, its
+    number, and how its passage texts are read once its session is closed."""
+
+    owner_id: UUID
+    page_id: UUID
+    hub_id: UUID
+    number: int
+    read: Callable[[], Awaitable[list[str]]]
 
 
 class QuestionNotEmbedded(Exception):
@@ -146,8 +160,8 @@ class SearchIndex:
 
     Dependencies, handed in once:
       session_factory  opens a database session
-      extractor        `.html(html)` and `.file(bytes, content_type, filename)`
-                       return passage texts and raise ExtractionError
+      extractor        `.html(html, passage_size)` and `.file(bytes, content_type, filename, passage_size)`
+                       return passage texts of the `PassageSize` given and raise ExtractionError
       model_giver      the module that gives a model: asked for the hub's embedding model and its answering model,
                        which makes the scan, immediately before each request to them
       storage          the attachment storage (`.download_file(path)`)
@@ -218,7 +232,15 @@ class SearchIndex:
         return await _outcome(
             "page version",
             version_id,
-            self._make_current(version_id, skip_archived=not rebuild, scanned=self._scans(scanned), finish=finish),
+            self._make_version_current(
+                PAGE,
+                version_id,
+                self._load_page_version,
+                lambda version_id, _: {"page_version_id": version_id},
+                skip_archived=not rebuild,
+                scanned=self._scans(scanned),
+                finish=finish,
+            ),
         )
 
     async def make_attachment_current(
@@ -240,7 +262,15 @@ class SearchIndex:
         return await _outcome(
             "attachment version",
             version_id,
-            self._make_attachment_current(version_id, skip_archived=not rebuild, scanned=self._scans(scanned), finish=finish),
+            self._make_version_current(
+                ATTACHMENT,
+                version_id,
+                self._load_attachment_version,
+                lambda version_id, attachment_id: {"attachment_id": attachment_id, "attachment_version_id": version_id},
+                skip_archived=not rebuild,
+                scanned=self._scans(scanned),
+                finish=finish,
+            ),
         )
 
     def _scans(self, scanned: bool) -> bool:
@@ -264,7 +294,7 @@ class SearchIndex:
         than one, it raises ValueError. Both searches get `question` as it is; the `CANDIDATES` best of each are
         joined by place (`_ranking.joined_by_place`). The two read one snapshot of the index, so both see the same
         current versions, pages and hubs. Each passage tells its place in each list, and the result tells what the
-        two lists held before the joining and the closeness limit of the hubs' embedding model (`Found`). The caller decides which hubs the asker
+        two lists held before the joining (`Found`). The caller decides which hubs the asker
         may read. Returns nothing for an empty hub set, asking no model.
         Unlike sync, a provider error (as `QuestionNotEmbedded`) or a database error here is raised, so nothing is
         ever given from word search alone: the caller must be able to tell
@@ -307,7 +337,6 @@ class SearchIndex:
             joined_by_place(by_meaning, by_words, limit),
             nearest=by_meaning[0].distance if by_meaning else None,
             by_words=bool(by_words),
-            closeness_limit=query.closeness_limit,
             embedded_at=query.location,
         )
 
@@ -361,56 +390,59 @@ class SearchIndex:
             pad_vector(raw_vector),
             len(raw_vector),
             Choice(given[0].provider, given[0].name),
-            given[0].closeness_limit,
             given[0].location,
         )
 
     # ----- implementation -----
 
-    # `_make_current` and `_make_attachment_current` raise `_SyncFailed`, which
-    # `_outcome` turns into a `failed` outcome. With `skip_archived` they write
-    # nothing in an archived hub; the hub is asked about again just before
+    # `_make_version_current` raises `_SyncFailed`, which `_outcome` turns into a `failed` outcome. With
+    # `skip_archived` it writes nothing in an archived hub; the hub is asked about again just before
     # writing, since it may be archived while the text is extracted and embedded.
 
-    async def _make_current(
+    async def _make_version_current(
         self,
+        kind: VersionKind,
         version_id: UUID,
+        load: Callable[[AsyncSession, UUID], Awaitable[_Loaded | None]],
+        passage_fields: Callable[[UUID, UUID], dict[str, Any]],
         *,
         skip_archived: bool,
         scanned: bool,
         finish: Callable[[AsyncSession], Awaitable[Any]] | None,
     ) -> SyncOutcome:
+        """Index the version of `kind` and make it its owner's current version, as `make_current` says: `load` reads
+        the version (None once it, its owner or its page is gone), and `passage_fields` gives what a passage of it
+        names besides its page and hub, from the version's id and its owner's."""
         async with self._sessions() as session:
-            version = await session.get(PageVersion, version_id)
-            page = await session.get(Page, version.page_id) if version else None
-            if version is None or page is None:
+            loaded = await load(session, version_id)
+            if loaded is None:
                 return SyncOutcome("removed")
-            if skip_archived and await _hub_is_archived(session, page.hub_id):
+            if skip_archived and await _hub_is_archived(session, loaded.hub_id):
                 return SyncOutcome("archived")
-            page_id, hub_id, number, content = page.id, page.hub_id, version.version_number, version.content
-            its_versions = select(PageVersion.id).where(PageVersion.page_id == page_id)
-            of_it = IndexingWork.page_version_id.in_(its_versions)
+            owner_id, page_id, hub_id, number = loaded.owner_id, loaded.page_id, loaded.hub_id, loaded.number
+            its_versions = select(kind.version.id).where(kind.owner_column == owner_id)
+            of_it = kind.work_column.in_(its_versions)
             approved = await _approved(session, of_it) if scanned else []
 
-        of_page = (PageChunk.page_id == page_id, PageChunk.source_type == ChunkSourceType.page)
-        texts = await self._extract(UNREADABLE_PAGE, self._extractor.html, content)
+        of_owner = (kind.passage_owner == owner_id, PageChunk.source_type == kind.source_type)
+        texts = await loaded.read()
         await self._require_embedding_model(hub_id, texts)
-        if scanned and (fragments := await self._scan(hub_id, texts, of_page, approved)):
+        if scanned and (fragments := await self._scan(hub_id, texts, of_owner, approved)):
             return SyncOutcome("held", fragments=fragments)
         vectors, dimension, made_by = await self._embed(hub_id, texts)
 
         async with self._sessions() as session:
-            # Locked until the passages are committed, as a save locks it: two versions of one page are
-            # made current one after the other, and the later sees whether the earlier became current.
-            page = await session.get(Page, page_id, with_for_update=True)
-            if page is None:
+            # Locked until the passages are committed, as a save or an upload locks it: two versions of one page or
+            # attachment are made current one after the other, and the later sees whether the earlier became current.
+            owner = await session.get(kind.owner, owner_id, with_for_update=True)
+            if owner is None:
                 return SyncOutcome("removed")
             newer_has_been_current = await session.scalar(
-                select(PageVersion.id)
+                select(kind.version.id)
                 .where(
-                    PageVersion.page_id == page_id,
-                    PageVersion.version_number > number,
-                    PageVersion.has_been_current.is_(True),
+                    kind.owner_column == owner_id,
+                    kind.version.version_number > number,
+                    kind.version.has_been_current.is_(True),
                 )
                 .limit(1)
             )
@@ -418,20 +450,21 @@ class SearchIndex:
                 return SyncOutcome("superseded")
             if skip_archived and await _hub_is_archived(session, hub_id):
                 return SyncOutcome("archived")
-            # Moving the pointer is not a change of the page: it keeps its place among the recently changed.
+            # Moving the pointer is not a change of the page or the attachment: a page keeps its place among the
+            # recently changed.
             await session.execute(
-                update(Page)
-                .where(Page.id == page_id)
-                .values(current_version_id=version_id, updated_at=Page.updated_at)
+                update(kind.owner)
+                .where(kind.owner.id == owner_id)
+                .values(current_version_id=version_id, updated_at=kind.owner.updated_at)
             )
             await session.execute(
-                update(PageVersion).where(PageVersion.id == version_id).values(has_been_current=True)
+                update(kind.version).where(kind.version.id == version_id).values(has_been_current=True)
             )
             if finish is not None:
                 await finish(session)
             return await self._replace(
                 session,
-                of_page,
+                of_owner,
                 [
                     PageChunk(
                         page_id=page_id,
@@ -439,105 +472,54 @@ class SearchIndex:
                         chunk_index=position,
                         content=passage_text,
                         words=words(passage_text),
-                        source_type=ChunkSourceType.page,
-                        page_version_id=version_id,
+                        source_type=kind.source_type,
                         embedding=vector,
                         dimension=dimension,
                         embedding_model=made_by and made_by.name,
                         embedding_provider=made_by and made_by.provider,
+                        **passage_fields(version_id, owner_id),
                     )
                     for position, (passage_text, vector) in enumerate(zip(texts, vectors))
                 ],
             )
 
-    async def _make_attachment_current(
-        self,
-        version_id: UUID,
-        *,
-        skip_archived: bool,
-        scanned: bool,
-        finish: Callable[[AsyncSession], Awaitable[Any]] | None,
-    ) -> SyncOutcome:
-        async with self._sessions() as session:
-            version = await session.get(AttachmentVersion, version_id)
-            attachment = await session.get(Attachment, version.attachment_id) if version else None
-            page = await session.get(Page, attachment.page_id) if attachment else None
-            if version is None or attachment is None or page is None:
-                return SyncOutcome("removed")
-            if skip_archived and await _hub_is_archived(session, page.hub_id):
-                return SyncOutcome("archived")
-            attachment_id, page_id, hub_id, number = attachment.id, page.id, page.hub_id, version.version_number
-            path, content_type, filename = version.storage_path, version.content_type, attachment.filename
-            its_versions = select(AttachmentVersion.id).where(AttachmentVersion.attachment_id == attachment_id)
-            of_it = IndexingWork.attachment_version_id.in_(its_versions)
-            approved = await _approved(session, of_it) if scanned else []
+    async def _load_page_version(self, session: AsyncSession, version_id: UUID) -> _Loaded | None:
+        version = await session.get(PageVersion, version_id)
+        page = await session.get(Page, version.page_id) if version else None
+        if version is None or page is None:
+            return None
+        content = version.content
+        # The passage size in force when the version is indexed: a change holds for versions indexed after it.
+        size = (await indexing_tuning(session)).passage_size
+        return _Loaded(
+            page.id,
+            page.id,
+            page.hub_id,
+            version.version_number,
+            lambda: self._extract(UNREADABLE_PAGE, self._extractor.html, content, size),
+        )
 
-        of_attachment = PageChunk.attachment_id == attachment_id
-        # A type that is not searchable (the table of attachment types says which) gives no passages.
-        texts = await self._read_file(path, content_type, filename) if is_searchable(content_type) else []
-        await self._require_embedding_model(hub_id, texts)
-        if scanned and (fragments := await self._scan(hub_id, texts, (of_attachment,), approved)):
-            return SyncOutcome("held", fragments=fragments)
-        vectors, dimension, made_by = await self._embed(hub_id, texts)
+    async def _load_attachment_version(self, session: AsyncSession, version_id: UUID) -> _Loaded | None:
+        version = await session.get(AttachmentVersion, version_id)
+        attachment = await session.get(Attachment, version.attachment_id) if version else None
+        page = await session.get(Page, attachment.page_id) if attachment else None
+        if version is None or attachment is None or page is None:
+            return None
+        path, content_type, filename = version.storage_path, version.content_type, attachment.filename
+        size = (await indexing_tuning(session)).passage_size
 
-        async with self._sessions() as session:
-            # Locked until the passages are committed, as an upload locks it: two versions of one attachment
-            # are made current one after the other, and the later sees whether the earlier became current.
-            attachment = await session.get(Attachment, attachment_id, with_for_update=True)
-            if attachment is None:
-                return SyncOutcome("removed")
-            newer_has_been_current = await session.scalar(
-                select(AttachmentVersion.id)
-                .where(
-                    AttachmentVersion.attachment_id == attachment_id,
-                    AttachmentVersion.version_number > number,
-                    AttachmentVersion.has_been_current.is_(True),
-                )
-                .limit(1)
-            )
-            if newer_has_been_current is not None:
-                return SyncOutcome("superseded")
-            if skip_archived and await _hub_is_archived(session, hub_id):
-                return SyncOutcome("archived")
-            # Moving the pointer is not a change of the attachment.
-            await session.execute(
-                update(Attachment)
-                .where(Attachment.id == attachment_id)
-                .values(current_version_id=version_id, updated_at=Attachment.updated_at)
-            )
-            await session.execute(
-                update(AttachmentVersion).where(AttachmentVersion.id == version_id).values(has_been_current=True)
-            )
-            if finish is not None:
-                await finish(session)
-            return await self._replace(
-                session,
-                (of_attachment,),
-                [
-                    PageChunk(
-                        page_id=page_id,
-                        hub_id=hub_id,
-                        chunk_index=position,
-                        content=passage_text,
-                        words=words(passage_text),
-                        source_type=ChunkSourceType.attachment,
-                        attachment_id=attachment_id,
-                        attachment_version_id=version_id,
-                        embedding=vector,
-                        dimension=dimension,
-                        embedding_model=made_by and made_by.name,
-                        embedding_provider=made_by and made_by.provider,
-                    )
-                    for position, (passage_text, vector) in enumerate(zip(texts, vectors))
-                ],
-            )
+        async def read() -> list[str]:
+            # A type that is not searchable (the table of attachment types says which) gives no passages.
+            return await self._read_file(path, content_type, filename, size) if is_searchable(content_type) else []
 
-    async def _read_file(self, path: str, content_type: str, filename: str) -> list[str]:
+        return _Loaded(attachment.id, page.id, page.hub_id, version.version_number, read)
+
+    async def _read_file(self, path: str, content_type: str, filename: str, size: PassageSize) -> list[str]:
         try:
             data = await self._storage.download_file(path)
         except Exception as exc:
             raise _SyncFailed(f"download failed ({type(exc).__name__})") from exc
-        texts = await self._extract(UNREADABLE_FILE, self._extractor.file, data, content_type, filename)
+        texts = await self._extract(UNREADABLE_FILE, self._extractor.file, data, content_type, filename, size)
         if not texts:
             # A file of a searchable type that holds no text cannot be indexed, as a damaged one cannot.
             raise _SyncFailed(NO_TEXT_IN_FILE, permanent=True)

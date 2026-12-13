@@ -1,8 +1,9 @@
 """Sending email: the one way the wiki's mail leaves it.
 
 Callers build an `Email` and hand it to a `Mailer`. The application's mailer
-speaks SMTP with the settings from the environment; tests put a recorder in
-its place.
+speaks SMTP with the mail server in force, a wiki-wide setting read for each
+request (`course_work/services/mail_settings.py`); tests put a recorder in its
+place.
 """
 
 import asyncio
@@ -14,7 +15,8 @@ from email.message import EmailMessage
 from html import escape
 from typing import Protocol
 
-from course_work.config import Settings
+from course_work.models import MailTls
+from course_work.services.mail_settings import MailServer
 
 
 class MailError(Exception):
@@ -91,14 +93,14 @@ class Mailer(Protocol):
 
 
 class SmtpMailer:
-    """Sends through the SMTP server named in the settings."""
+    """Sends through the mail server given, from its sender address."""
 
-    def __init__(self, settings: Settings):
-        self._settings = settings
+    def __init__(self, server: MailServer):
+        self._server = server
 
     async def send(self, email: Email) -> None:
         message = EmailMessage()
-        message["From"] = self._settings.mail_from
+        message["From"] = self._server.sender
         message["To"] = email.to
         message["Subject"] = email.subject
         message.set_content(email.text)
@@ -106,23 +108,25 @@ class SmtpMailer:
         try:
             # smtplib blocks, so it runs off the event loop.
             await asyncio.to_thread(self._deliver, message)
+        except smtplib.SMTPResponseException as error:
+            # The server's own words, not the bytes smtplib holds them in.
+            said = error.smtp_error.decode(errors="replace") if isinstance(error.smtp_error, bytes) else error.smtp_error
+            raise MailError(f"{error.smtp_code} {said}") from error
         except (OSError, smtplib.SMTPException) as error:
-            raise MailError(str(error)) from error
+            raise MailError(str(error) or type(error).__name__) from error
 
     def _deliver(self, message: EmailMessage) -> None:
-        settings = self._settings
+        server = self._server
         # smtplib's own default does not check the server's certificate; this one does,
         # so nobody between the wiki and the mail server can read the links.
         verified = ssl.create_default_context()
-        if settings.smtp_tls == "tls":
-            smtp = smtplib.SMTP_SSL(
-                settings.smtp_host, settings.smtp_port, timeout=settings.smtp_timeout_seconds, context=verified
-            )
+        if server.tls is MailTls.tls:
+            smtp = smtplib.SMTP_SSL(server.host, server.port, timeout=server.timeout_seconds, context=verified)
         else:
-            smtp = smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=settings.smtp_timeout_seconds)
+            smtp = smtplib.SMTP(server.host, server.port, timeout=server.timeout_seconds)
         with smtp:
-            if settings.smtp_tls == "starttls":
+            if server.tls is MailTls.starttls:
                 smtp.starttls(context=verified)
-            if settings.smtp_username:
-                smtp.login(settings.smtp_username, settings.smtp_password or "")
+            if server.username:
+                smtp.login(server.username, server.password or "")
             smtp.send_message(message)

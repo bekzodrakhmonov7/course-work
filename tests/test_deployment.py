@@ -53,20 +53,26 @@ ALSO_WITH_A_WAY_OUT: dict[str, set[str]] = {"demonstration": {"mailpit"}, "test 
 # The container that fetches the local models (`make models`) has a way out too, and may only because it is run once
 # and removed, away from every other container: the runtime that stays is on the internal network alone.
 FETCHES_THE_MODELS = "models"
+# So does the container that fetches the models of the two TEI services, the reranking model's and the checking
+# model's, for the same reason.
+FETCHES_THE_TEI_MODELS = "tei-models"
+TEI_SERVICES = ("reranking", "checking")
 # The network the reverse proxy reaches the API on.
 BETWEEN_THE_PROXY_AND_THE_API = "proxy-api"
 
 # Containers of images the wiki does not build run as their images ship them: of the container rules only the limits
 # and "may not gain privileges" are asked of them. Every other service is the wiki's own.
-THIRD_PARTY = {"proxy", "postgres", "ollama", "models", "mailpit"}
+THIRD_PARTY = {"proxy", "postgres", "ollama", "models", "mailpit", *TEI_SERVICES}
+# The wiki's own containers that run as root: the fetching of the TEI models writes the volume TEI reads, which is
+# root's. The other rules hold for it.
+OWN_AS_ROOT = {FETCHES_THE_TEI_MODELS}
 
 # Exactly the secrets each service is given; a service not named here is given none.
 SECRETS: dict[str, set[str]] = {
-    "api": {"wiki_secret", "database_url_api", "smtp_password", "provider_keys"},
-    "worker": {"wiki_secret", "database_url_worker", "database_url_expirer", "provider_keys"},
+    "api": {"data_keys", "database_url_api", "provider_keys"},
+    "worker": {"data_keys", "database_url_worker", "database_url_expirer", "provider_keys"},
     "postgres": {"postgres_password"},
     "accounts": {
-        "wiki_secret",
         "database_url_superuser",
         "database_url_owner",
         "database_url_api",
@@ -74,10 +80,22 @@ SECRETS: dict[str, set[str]] = {
         "database_url_expirer",
     },
     # The migrations read the registry of providers (0037, 0038), which refuses a key file that is missing.
-    "migrate": {"wiki_secret", "database_url_owner", "provider_keys"},
-    "admin": {"wiki_secret", "database_url_api", "provider_keys"},
-    "default-models": {"wiki_secret", "provider_keys"},
+    "migrate": {"database_url_owner", "provider_keys"},
+    "admin": {"database_url_api", "provider_keys"},
+    "default-models": {"provider_keys"},
+    # The backup (`make backup`) reads the database as its owner and encrypts to the backup recipient, a public key;
+    # the restore (`make restore`) writes the database as the superuser and is handed the private key on its input.
+    # Neither is given the wiki's own secrets: a backup holds no key of the wiki's.
+    "backup": {"backup_recipient", "database_url_owner"},
+    "restore": {"database_url_superuser"},
 }
+
+# The public key backups are encrypted to (`make backup`).
+BACKUP_RECIPIENT = "backup_recipient"
+
+# The services that encrypt and decrypt with the data keys (ADR-0026); the commands run in the API's container
+# (`exec api`) have them too. No other service is given them.
+GIVEN_THE_DATA_KEYS = {"api", "worker"}
 
 # The addresses of the account that owns the tables and of the database's superuser (docs/adr/0021).
 OWNERS_AND_SUPERUSERS = {"database_url_owner", "database_url_superuser"}
@@ -93,6 +111,8 @@ DEFAULT_LIMITS: dict[str, tuple[int, float]] = {
     "worker": (4 * GB, 2),
     "postgres": (2 * GB, 2),
     "ollama": (12 * GB, 8),
+    "reranking": (4 * GB, 2),
+    "checking": (2 * GB, 2),
 }
 
 
@@ -188,7 +208,8 @@ def test_only_the_services_named_for_the_project_are_on_a_network_with_a_way_out
         if with_a_way_out & set(service.get("networks", {})) or service.get("network_mode", "none") != "none"
     }
 
-    assert on_one <= WITH_A_WAY_OUT | ALSO_WITH_A_WAY_OUT.get(project, set()) | {FETCHES_THE_MODELS}
+    fetchers = {FETCHES_THE_MODELS, FETCHES_THE_TEI_MODELS}
+    assert on_one <= WITH_A_WAY_OUT | ALSO_WITH_A_WAY_OUT.get(project, set()) | fetchers
     assert on_one >= {"proxy", "api", "worker"}
 
 
@@ -207,7 +228,8 @@ def test_the_models_are_fetched_by_a_container_run_once_and_the_runtime_that_sta
     assert {volume["source"] for volume in fetching["volumes"]} == {volume["source"] for volume in runtime["volumes"]}
     (network,) = fetching["networks"]
     assert not configuration["networks"][network].get("internal")
-    assert {name for name, service in services.items() if network in service.get("networks", {})} == {FETCHES_THE_MODELS}
+    on_it = {name for name, service in services.items() if network in service.get("networks", {})}
+    assert on_it == {FETCHES_THE_MODELS, FETCHES_THE_TEI_MODELS}
     assert set(runtime["networks"]) == {"internal"}
     assert "network_mode" not in runtime
     # The container that names the models to fetch is on no network at all.
@@ -215,6 +237,35 @@ def test_the_models_are_fetched_by_a_container_run_once_and_the_runtime_that_sta
     assert not services["default-models"].get("networks")
     # It is asked for the defaults of this project's runtime only: another provider's are not fetched into it.
     assert services["default-models"]["command"][-2:] == ["--local-runtime", "http://ollama:11434"]
+
+
+def test_the_reranking_and_checking_models_run_as_two_services_on_the_internal_network_only_from_fetched_models(
+    project: str,
+) -> None:
+    configuration = render(*PROJECTS[project])
+    services = configuration["services"]
+    fetching = services[FETCHES_THE_TEI_MODELS]
+
+    # Each a long-running TEI service of 1.10 or later, alone with its model, with no way out and fetching nothing.
+    for name in TEI_SERVICES:
+        service = services[name]
+        assert name in long_running(services), name
+        assert re.search(r"text-embeddings-inference:\w+-1\.(1\d|[2-9]\d)", service["image"]), name
+        assert set(service["networks"]) == {"internal"}, name
+        assert "network_mode" not in service, name
+        assert not service.get("ports"), name
+        assert service["environment"]["HF_HUB_OFFLINE"] == "1", name
+        # It serves its model from the volume the fetching container writes, in the folder that container fetches it to.
+        (volume,) = service["volumes"]
+        assert volume["read_only"] is True, name
+        assert {volume["source"]} == {v["source"] for v in fetching["volumes"]}, name
+        model_folder = service["command"][service["command"].index("--model-id") + 1]
+        assert model_folder.removeprefix(volume["target"] + "/") in fetching["command"], name
+    # Fetched once by a container run once, never restarted, which nothing waits for.
+    assert FETCHES_THE_TEI_MODELS not in long_running(services)
+    assert fetching.get("restart", "no") == "no"
+    assert not any(FETCHES_THE_TEI_MODELS in service.get("depends_on", {}) for service in services.values())
+    assert services["reranking"]["command"] != services["checking"]["command"]
 
 
 def test_the_api_takes_the_address_a_request_came_from_only_from_the_reverse_proxy(project: str) -> None:
@@ -289,7 +340,8 @@ def test_the_wikis_own_containers_run_without_root_read_only_and_without_capabil
     assert {"api", "worker", "web"} <= set(own)
     for name, service in own.items():
         user = str(service.get("user", "")).split(":")[0]
-        assert user not in ("", "0", "root"), name
+        assert (user in ("0", "root")) == (name in OWN_AS_ROOT), name
+        assert user != "", name
         assert service.get("read_only") is True, name
         assert service.get("cap_drop") == ["ALL"], name
         assert not service.get("cap_add"), name
@@ -298,7 +350,7 @@ def test_the_wikis_own_containers_run_without_root_read_only_and_without_capabil
 def secrets_in_the_environment(services: dict[str, dict]) -> set[str]:
     """Every "service: variable" whose value is a secret or a database address with a password."""
     # A whole word of the name: WIKI_AI_CHUNK_TOKENIZER and WIKI_USER_DAILY_TOKENS are ordinary settings.
-    secret_name = re.compile(r"(?:^|_)(?:SECRET|PASSWORD|KEY|TOKEN|DATABASE_URL)(?:_|$)")
+    secret_name = re.compile(r"(?:^|_)(?:SECRET|PASSWORD|KEYS?|TOKEN|DATABASE_URL)(?:_|$)")
     address_with_a_password = re.compile(r"://[^/@\s]*:[^/@\s]+@")
 
     found = set()
@@ -320,7 +372,7 @@ def test_a_secret_put_into_the_environment_file_is_found_and_an_ordinary_setting
     ordinary = {"WIKI_AI_CHUNK_TOKENIZER": "some/tokenizer", "WIKI_USER_DAILY_TOKENS": "1000", "WIKI_SMTP_HOST": "mail"}
     secret = {
         "WIKI_SMTP_PASSWORD": "a password",
-        "WIKI_JWT_SECRET_KEY": "a secret",
+        "WIKI_DATA_KEYS": "1 a key",
         "WIKI_OWNER_DATABASE_URL": "postgresql://postgres/wiki",
         "WIKI_MAIL_FROM": "postgresql://wiki_owner:a-password@postgres/wiki",
     }
@@ -338,6 +390,24 @@ def test_each_service_is_given_exactly_its_secrets(services: dict[str, dict]) ->
     assert given == {name: secrets for name, secrets in SECRETS.items() if name in services}
 
 
+def test_the_data_keys_go_to_the_api_and_the_worker_alone_by_their_file(services: dict[str, dict]) -> None:
+    given = {name for name, service in services.items() if "data_keys" in secrets_of(service)}
+    named = {
+        name
+        for name, service in services.items()
+        if (service.get("environment") or {}).get("WIKI_DATA_KEYS_FILE") == "/run/secrets/data_keys"
+    }
+
+    assert given == named == GIVEN_THE_DATA_KEYS
+
+
+def test_the_wikis_old_secret_is_gone(project: str) -> None:
+    configuration = json.dumps(render(*PROJECTS[project]))
+
+    assert "wiki_secret" not in configuration
+    assert "JWT" not in configuration.upper()
+
+
 def test_the_worker_only_reads_attachments(services: dict[str, dict]) -> None:
     mounts = [volume for volume in services["worker"]["volumes"] if volume["source"] == "attachments"]
 
@@ -347,6 +417,43 @@ def test_the_worker_only_reads_attachments(services: dict[str, dict]) -> None:
     assert any(
         volume["source"] == "attachments" and not volume.get("read_only") for volume in services["api"]["volumes"]
     )
+
+
+def test_only_the_services_that_handle_attachment_files_mount_them(services: dict[str, dict]) -> None:
+    mounting = {
+        name
+        for name, service in services.items()
+        if any(volume.get("source") == "attachments" for volume in service.get("volumes") or [])
+    }
+
+    # The files are encrypted (ADR-0026): the API and the worker read them with the data keys; the backup and the
+    # restore carry them as they are. The command that creates the first system administrator stores none.
+    assert mounting == {"api", "worker", "backup", "restore"}
+
+
+def test_the_backup_recipient_goes_only_to_the_backup_command(services: dict[str, dict]) -> None:
+    given = {name for name, service in services.items() if BACKUP_RECIPIENT in secrets_of(service)}
+
+    assert given == {"backup"}
+    assert "backup" not in long_running(services)
+
+
+def test_the_backup_reads_attachments_only_on_the_internal_network(services: dict[str, dict]) -> None:
+    backup = services["backup"]
+
+    assert [(volume["source"], volume.get("read_only")) for volume in backup["volumes"]] == [("attachments", True)]
+    assert set(backup["networks"]) == {"internal"}
+    assert "network_mode" not in backup
+
+
+def test_the_restore_writes_attachments_on_the_internal_network_and_is_run_once(services: dict[str, dict]) -> None:
+    restore = services["restore"]
+
+    assert [(volume["source"], bool(volume.get("read_only"))) for volume in restore["volumes"]] == [
+        ("attachments", False)
+    ]
+    assert set(restore["networks"]) == {"internal"}
+    assert "restore" not in long_running(services)
 
 
 def test_no_long_running_service_holds_the_owners_or_the_superusers_address(services: dict[str, dict]) -> None:
@@ -365,7 +472,7 @@ def test_the_project_is_not_the_development_project(project: str) -> None:
     assert not volumes & {volume["name"] for volume in development.get("volumes", {}).values()}
 
 
-def test_the_demonstration_is_the_production_project_with_a_mail_catcher_and_the_wikis_mail_sent_to_it() -> None:
+def test_the_demonstration_is_the_production_project_with_a_mail_catcher() -> None:
     production = render(PRODUCTION)
     demonstration = render(PRODUCTION, DEMONSTRATION)
 
@@ -373,18 +480,8 @@ def test_the_demonstration_is_the_production_project_with_a_mail_catcher_and_the
     assert demonstration["volumes"] == production["volumes"]
     assert demonstration["secrets"] == production["secrets"]
     assert set(demonstration["services"]) - set(production["services"]) == {"mailpit"}
-    differing = {
-        name for name, service in production["services"].items() if demonstration["services"][name] != service
-    }
-    assert differing == {"api"}
-    # The API differs only in where it sends mail: to the mail catcher, on the internal network.
-    api, shown = production["services"]["api"], demonstration["services"]["api"]
-    assert {key: value for key, value in shown.items() if key != "environment"} == {
-        key: value for key, value in api.items() if key != "environment"
-    }
-    changed = {name for name in shown["environment"] if shown["environment"][name] != api["environment"].get(name)}
-    assert changed and all(name.startswith("WIKI_SMTP_") for name in changed)
-    assert shown["environment"]["WIKI_SMTP_HOST"] == "mailpit"
+    # Where the wiki sends mail is set on its Mail page, so no service of production differs.
+    assert {name: demonstration["services"][name] for name in production["services"]} == production["services"]
     assert "internal" in demonstration["services"]["mailpit"]["networks"]
 
 

@@ -1,0 +1,19 @@
+<h2>Where secrets live</h2>
+<p>Passwords, keys and tokens live only in strongroom, the team's secret store. They are never committed to the repository, never written into configuration files and never pasted into tickets or chat.</p>
+<h2>On your laptop</h2>
+<p>Run <code>strongroom pull --dev</code> to get the development secrets into a file outside the repository. The file is replaced each time you run the command, so do not edit it by hand.</p>
+<h2>In the services</h2>
+<p>The services read their secrets from strongroom when they start. The passwords of the production databases are replaced automatically every 90 days, without a release.</p>
+<h2>If a secret leaks</h2>
+<ol>
+<li>Tell #plat-security within one hour, even if you are not sure that it leaked.</li>
+<li>Whoever owns the secret replaces it at once; the platform lead decides whether more must be done.</li>
+<li>Removing the secret from the history of the repository does not make it safe again: it must be replaced.</li>
+</ol>
+<p>A pre-commit hook scans every commit for anything that looks like a secret. If it stops your commit by mistake, ask in #plat-security before you skip it.</p>
+<h2>Secrets in tests</h2>
+<p>Tests never use a real key or password. They generate fake secrets at the start of each run; a test that needs a real one is a test of the wrong thing.</p>
+<h2>Giving a colleague a secret</h2>
+<p>Never send a secret through chat or e-mail, not even to a colleague. Ask the owner of the secret to grant your colleague access to it in strongroom instead.</p>
+<h2>Keys of outside parties</h2>
+<p>The keys for the radio network partner belong to the Ingest squad, and the keys for the utilities' billing endpoints to the Billing Bridge squad. Ask the squad lead concerned when you need one.</p>

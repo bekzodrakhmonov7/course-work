@@ -30,10 +30,10 @@ from course_work.models import (
     GlobalRole,
     Hub,
     HubRole,
+    MailTls,
     ModelPolicy,
     QuestionEnd,
     SecurityEvent,
-    TwoStepSignInRequirement,
     User,
 )
 from course_work.models import SecurityEventObject as ObjectType
@@ -88,12 +88,34 @@ class Name:
     class of a refusal. Given as a str."""
 
 
+_CHANGED = ("_before", "_after")
+
+
+def changed(**types: type) -> dict[str, type]:
+    """The details of a change of wiki-wide settings (`course_work.services.wiki_wide_settings`): the old and new value
+    of each one changed, `<name>_before` and `<name>_after`, each of its type or None, kept as such: a value not set,
+    or switched off; a secret's as "set" or "not set", a `Name`."""
+    return {f"{name}{when}": kind for name, kind in types.items() for when in _CHANGED}
+
+
 _VERSION = {"version_number": int, "page_id": UUID, "attachment_id": UUID}
 
 # The details each type may hold, each with the type its value must be of.
 DETAILS: dict[EventType, dict[str, type]] = {
     EventType.provider_switched_off: {"hubs_given_the_default": int},
     EventType.provider_switched_on: {},
+    EventType.provider_registered: {},
+    # The old and new address, never the access key.
+    EventType.provider_changed: {**changed(address=Name), "access_key_changed": Flag},
+    EventType.provider_removed: {},
+    EventType.model_added: {"model": Name, "purpose": Name},
+    EventType.model_removed: {"model": Name, "purpose": Name},
+    # The purpose is answering or embedding; each model by its provider and name.
+    # For embedding, how many hubs that followed the default were pinned to the former one, each recorded as a change of
+    # its embedding model.
+    EventType.default_model_set: {"purpose": Name, **changed(model=Name), "hubs_pinned": int},
+    # The limit is relevance or checking.
+    EventType.model_limit_set: {"limit": Name, **changed(limit=float)},
     EventType.provider_error: {"model": Name, "timed_out": Flag},
     EventType.sign_in_succeeded: {"recovery_code": Flag, "remembered_browser": Flag},
     EventType.sign_in_failed: {"reason": SignInFailure, "in_session": Flag},
@@ -107,8 +129,9 @@ DETAILS: dict[EventType, dict[str, type]] = {
     EventType.recovery_code_used: {"left": int},
     EventType.recovery_codes_renewed: {},
     EventType.remembered_browsers_forgotten: {},
-    EventType.two_step_sign_in_requirement_set: {"requirement": TwoStepSignInRequirement},
-    EventType.remembered_browsers_period_set: {"days": int, "switched_off": Flag},
+    EventType.two_step_sign_in_requirement_set: changed(required=bool),
+    # None after: remembering switched off.
+    EventType.remembered_browsers_period_set: changed(remembered_browser_days=int),
     EventType.invitation_sent: {"role": GlobalRole},
     EventType.invitation_resent: {},
     EventType.invitation_revoked: {},
@@ -132,9 +155,34 @@ DETAILS: dict[EventType, dict[str, type]] = {
     EventType.content_flagged: {**_VERSION, "saved_by": UUID},
     EventType.held_version_approved: _VERSION,
     EventType.held_version_rejected: _VERSION,
-    EventType.restoring_period_set: {"days": int},
-    EventType.question_records_period_set: {"days": int},
-    EventType.link_lifetimes_set: {"invitation_hours": int, "reset_link_hours": int},
+    EventType.restoring_period_set: changed(days=int),
+    EventType.question_records_period_set: changed(days=int),
+    EventType.link_lifetimes_set: changed(invitation_hours=int, reset_link_hours=int),
+    EventType.session_times_set: changed(idle_minutes=int, lifetime_hours=int),
+    EventType.attachment_limits_set: changed(largest_attachment_mb=int, largest_unpacked_attachment_mb=int),
+    EventType.indexing_settings_set: changed(
+        delay_notice_minutes=int, most_waiting_versions=int, passage_size_tokens=int, passage_overlap_tokens=int
+    ),
+    EventType.assistant_set: changed(
+        chat_exchanges_sent=int,
+        sentences_given=int,
+        prompt_max_tokens=int,
+        question_max_chars=int,
+        answer_first_token_wait_seconds=int,
+        answer_between_tokens_wait_seconds=int,
+    ),
+    EventType.usage_limits_set: changed(questions_per_minute=int, user_daily_tokens=int, hub_daily_tokens=int),
+    EventType.lockout_set: changed(
+        failed_sign_ins=int, window_minutes=int, lockout_minutes=int, unlock_links_per_lockout=int
+    ),
+    EventType.password_rule_set: changed(shortest=int, longest=int),
+    EventType.request_limit_set: changed(per_minute=int),
+    EventType.link_interval_set: changed(minutes=int),
+    EventType.mail_settings_set: changed(
+        host=Name, port=int, tls=MailTls, username=Name, password=Name, timeout_seconds=int, sender=Name
+    ),
+    # The mail server's error, when it did not take the test mail.
+    EventType.test_mail_sent: {"error": Name},
     # The filters of the page read, never more.
     EventType.question_records_viewed: {"end": QuestionEnd, "from": date, "to": date, "page": int},
     EventType.question_records_exported: {"format": ExportFormat},
@@ -154,6 +202,15 @@ DETAILS: dict[EventType, dict[str, type]] = {
     EventType.attachment_downloaded: _VERSION,
     # A question too long also gives its length, never its text.
     EventType.limit_refused: {"limit": Limit, "length": int},
+    # The operator's: the number of the key, and of the items re-encrypted to it.
+    EventType.data_key_added: {"key_number": int},
+    EventType.stored_data_re_encrypted: {
+        "key_number": int,
+        "attachment_files": int,
+        "authenticator_secrets": int,
+        "access_keys": int,
+        "setting_secrets": int,
+    },
 }
 
 
@@ -208,6 +265,7 @@ async def record(
     *,
     actor: User | None = None,
     actor_email: str | None = None,
+    by_operator: bool = False,
     target: Provider | tuple[ObjectType, UUID | str] | None = None,
     hub: Hub | UUID | None = None,
     outcome: Outcome = Outcome.success,
@@ -217,10 +275,13 @@ async def record(
     """Add a security event to `session`; it is kept when the caller commits, and its log line written then.
 
     `target` is what the event is about: a provider, or a kind of object and its id (a provider's name for a provider).
-    `actor_email` is the email address given by someone without an account; with `actor`, it is not kept. A detail
-    given as None is left out. Raises TypeError or ValueError for details outside the type's closed set, or a target
+    `actor_email` is the email address given by someone without an account; with `actor`, it is not kept. An event
+    `by_operator` is the operator's, done on the server: it takes neither `actor` nor `actor_email`. A detail
+    given as None is left out, unless it is an old or new value of a setting. Raises TypeError or ValueError for details outside the type's closed set, or a target
     that is not a provider or an id.
     """
+    if by_operator and (actor or actor_email):
+        raise ValueError("an event of the operator's names no user")
     object_type, object_id = _target(target)
     # Its number and the database's clock are asked first, not read back from the insert: an INSERT ... RETURNING
     # would need the right to read every event, which only a system administrator's account has (docs/adr/0021).
@@ -231,6 +292,7 @@ async def record(
         event_type=EventType(event_type),
         actor_id=actor.id if actor else None,
         actor_email=None if actor else actor_email,
+        by_operator=by_operator,
         object_type=object_type,
         object_id=object_id,
         hub_id=hub.id if isinstance(hub, Hub) else hub,
@@ -239,7 +301,7 @@ async def record(
         details=_details(event_type, details or {}),
     )
     session.add(event)
-    _pending(session).append((event, actor.email if actor else actor_email))
+    _pending(session).append((event, "operator" if by_operator else actor.email if actor else actor_email))
 
 
 async def record_alone(sessions: async_sessionmaker, event_type: EventType, *, actor_id: UUID | None = None, **given) -> None:
@@ -270,6 +332,9 @@ def _details(event_type: EventType, details: dict[str, Any]) -> dict[str, Any]:
         if name not in allowed:
             raise ValueError(f"{name!r} is not a detail of {event_type.value}")
         if value is None:
+            # An old or new value of a setting that is None is a value; any other detail given as None is left out.
+            if name.endswith(_CHANGED):
+                kept[name] = None
             continue
         expected = allowed[name]
         if expected is Flag:

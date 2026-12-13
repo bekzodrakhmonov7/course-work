@@ -2,70 +2,23 @@
 
 Pages are saved and questions asked over HTTP; the worker is the wiki's second
 process, which the test steps itself (`client.worker.step()`). Which passages a
-question is answered from is read from the sources the answer lists.
+question is answered from is read from the quotes the answer shows.
 """
 
 import asyncio
-import uuid
 
 from course_work.models import WorkState
-from tests.api import WikiClient, add_first_system_administrator, auth_header, login, run_the_worker, wiki_client
+from tests.api import WikiClient, add_first_system_administrator, login, run_the_worker, wiki_client
+from tests.chat import HubWithChatSession, start_session
 from tests.hubs import create_hub
-from tests.test_chat import NAMING_EVERY_PASSAGE, sse_events, start_session
-from tests.test_indexing_work import HeldEmbedding
+from tests.indexing import HeldEmbedding, worker_attempts
 
 
-class Hub:
-    """A hub of the first system administrator, with a chat session of theirs to ask in."""
-
-    def __init__(self, client: WikiClient, token: str, hub_id: str, chat_session_id: str):
-        self.client, self.token, self.id, self.chat_session_id = client, token, hub_id, chat_session_id
-        self.headers = auth_header(token)
-
-    async def create(self, content: str, title: str = "Notes") -> str:
-        created = await self.client.post(
-            f"/hubs/{self.id}/pages", headers=self.headers, json={"title": title, "content": content}
-        )
-        assert created.status_code == 201, created.text
-        return created.json()["id"]
-
-    async def save(self, page_id: str, **changes) -> dict:
-        saved = await self.client.patch(f"/hubs/{self.id}/pages/{page_id}", headers=self.headers, json=changes)
-        assert saved.status_code == 200, saved.text
-        return saved.json()
-
-    async def answered_from(self, question: str = "anything") -> list[str]:
-        """The texts of the passages a question in the hub is answered from, sorted."""
-        self.client.providers.local.answering.answer = NAMING_EVERY_PASSAGE
-        response = await self.client.post(
-            f"/chat/sessions/{self.chat_session_id}/messages",
-            headers={**self.headers, "Accept": "text/event-stream"},
-            json={"content": question},
-        )
-        assert response.status_code == 200, response.text
-        # No `sources` event when the question ends "not found".
-        events = sse_events(response.text)
-        return sorted(source["content"] for e in events if e["type"] == "sources" for source in e["sources"])
-
-    async def found_by_words(self, question: str) -> list[str]:
-        """The texts of the passages of the hub word search finds for `question`, sorted."""
-        found = await self.client.search_index.word_search(question, [uuid.UUID(self.id)], limit=50)
-        return sorted(passage.text for passage in found)
-
-
-async def _hub(client: WikiClient) -> Hub:
+async def _hub(client: WikiClient) -> HubWithChatSession:
     await add_first_system_administrator(client, "admin@example.com")
     token = await login(client, "admin@example.com")
     hub_id = (await create_hub(client, token, "Tea"))["id"]
-    return Hub(client, token, hub_id, await start_session(client, token, hub_id))
-
-
-async def _attempts(client: WikiClient) -> list[WorkState]:
-    """Run the worker until nothing is due; what came of each piece of work it took."""
-    attempts = []
-    while (attempt := await client.worker.step()) is not None:
-        attempts.append(attempt.state)
-    return attempts
+    return HubWithChatSession(client, token, hub_id, await start_session(client, token, hub_id))
 
 
 # ---------- answers come from the current version ----------
@@ -106,7 +59,7 @@ async def test_a_version_saved_over_while_it_was_indexed_still_becomes_current_u
 
         assert (await indexing).state == WorkState.done
         assert await hub.answered_from() == ["sencha"]
-        assert await _attempts(client) == [WorkState.done]
+        assert await worker_attempts(client) == [WorkState.done]
         assert await hub.answered_from() == ["matcha"]
 
 
@@ -138,7 +91,7 @@ async def test_two_saves_before_the_worker_runs_the_second_becomes_current_and_t
     await hub.save(page_id, content="sencha")
     await hub.save(page_id, content="matcha")
 
-    assert sorted(await _attempts(client)) == [WorkState.done, WorkState.skipped]
+    assert sorted(await worker_attempts(client)) == [WorkState.done, WorkState.skipped]
     assert await hub.answered_from() == ["matcha"]
     # The skipped version is not found by its words either.
     assert await hub.found_by_words("oolong sencha matcha") == ["matcha"]
@@ -158,12 +111,12 @@ async def test_work_for_a_version_older_than_the_current_one_is_skipped_and_the_
         stopping.cancel()
         embedding.answer.set()
         await hub.save(page_id, content="matcha")
-        assert await _attempts(client) == [WorkState.done]
+        assert await worker_attempts(client) == [WorkState.done]
 
         # The work of "sencha" is taken again once the stopped worker's time is up.
         client.clock.pass_(minutes=10)
 
-        assert await _attempts(client) == [WorkState.skipped]
+        assert await worker_attempts(client) == [WorkState.skipped]
         assert await hub.answered_from() == ["matcha"]
 
 

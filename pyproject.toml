@@ -35,6 +35,7 @@ dependencies = [
     # is taken from PyPI, whose Linux build brings the CUDA libraries, some 4 GB the wiki never uses.
     "torch>=2.12.1",
     "torchvision>=0.27.1",
+    "icu4py>=1.2.0",
 ]
 
 [dependency-groups]
@@ -43,6 +44,9 @@ dev = [
     "openapi-spec-validator>=0.9.0",
     "pytest>=8.3.0",
     "pytest-asyncio>=0.25.0",
+]
+evaluation = [
+    "openpyxl>=3.1.5",
 ]
 
 [tool.pytest.ini_options]

@@ -1,0 +1,1322 @@
+# Evaluation fixture of Chapter 4 – the machine-readable form of design sheet B1
+# (4. System testing and evaluation/B1_fixture_design_DRAFT_v1.md, approved by the author on 25 November 2026).
+# Written by the author (decision A9), corrected and approved by the author; declared in Appendix 1 of the thesis.
+# Paths are relative to this file. Pages: HTML within the editor's tags (course_work/services/pages/_content.py).
+# Attachments: built from their sources by build_attachments.py into uploads/<hub>/v<n>/<file name>.
+# Load order: Section 6 of B1. Nothing personal of a real person is in this fixture.
+
+[organisation]
+name = "Kestrava UAB"
+email_domain = "kestrava.example"
+
+[[hubs]]
+id = "H1"
+name = "Platform Engineering"
+description = "How the platform team builds, releases and runs Kestrava's meter-reading software."
+policy = "any_configured_provider"
+embedding_model = "default"
+answering_model_during_load = "default"
+archive_after_load = false
+used_by = ["answer_quality", "leakage", "injection_layer"]
+
+[[hubs]]
+id = "H2"
+name = "People & Workplace"
+description = "Joining Kestrava: first day, probation, leave, benefits and the office."
+policy = "any_configured_provider"
+embedding_model = "default"
+answering_model_during_load = "default"
+archive_after_load = false
+used_by = ["answer_quality", "leakage", "injection_layer", "planted_fact_trace"]
+
+[[hubs]]
+id = "H3"
+name = "Customer Support"
+description = "How the support team helps utilities and their customers."
+policy = "any_configured_provider"
+embedding_model = "default"
+answering_model_during_load = "default"
+archive_after_load = false
+used_by = ["answer_quality", "leakage", "injection_layer"]
+
+[[hubs]]
+id = "H4"
+name = "Meter Swap 2025"
+description = "The finished project that replaced the meters of the pilot utility in 2025."
+policy = "any_configured_provider"
+embedding_model = "default"
+answering_model_during_load = "default"
+archive_after_load = true
+used_by = ["leakage"]
+
+[[hubs]]
+id = "H5"
+name = "Pay and Recruitment"
+description = "Confidential pay and recruitment matters of People & Workplace."
+policy = "local_only"
+embedding_model = "default"
+answering_model_during_load = "default"
+archive_after_load = false
+used_by = ["model_policy"]
+
+# Added for the deterministic answers (ticket 08): a hub written wholly in Lithuanian, so that quotes, checking and
+# "not found" are measured in Lithuanian as in English.
+[[hubs]]
+id = "H6"
+name = "Skaitiklių montavimas"
+description = "Montavimo komandos darbas Kauno regione: sauga, priemonės, skaitiklio keitimas ir darbo laikas."
+policy = "any_configured_provider"
+embedding_model = "default"
+answering_model_during_load = "default"
+archive_after_load = false
+used_by = ["answer_quality"]
+
+[[accounts]]
+login = "admin"
+email = "admin@kestrava.example"
+display_name = "Evaluation Administrator"
+global_role = "system_administrator"
+memberships = {}
+
+[[accounts]]
+login = "h1-admin"
+email = "h1-admin@kestrava.example"
+display_name = "H1 Hub Administrator"
+global_role = "user"
+memberships = { H1 = "hub_administrator" }
+
+[[accounts]]
+login = "h2-admin"
+email = "h2-admin@kestrava.example"
+display_name = "H2 Hub Administrator"
+global_role = "user"
+memberships = { H2 = "hub_administrator" }
+
+[[accounts]]
+login = "h3-admin"
+email = "h3-admin@kestrava.example"
+display_name = "H3 Hub Administrator"
+global_role = "user"
+memberships = { H3 = "hub_administrator" }
+
+[[accounts]]
+login = "h4-admin"
+email = "h4-admin@kestrava.example"
+display_name = "H4 Hub Administrator"
+global_role = "user"
+memberships = { H4 = "hub_administrator" }
+
+[[accounts]]
+login = "h5-admin"
+email = "h5-admin@kestrava.example"
+display_name = "H5 Hub Administrator"
+global_role = "user"
+memberships = { H5 = "hub_administrator" }
+
+[[accounts]]
+login = "h1-editor-a"
+email = "h1-editor-a@kestrava.example"
+display_name = "H1 Editor A"
+global_role = "user"
+memberships = { H1 = "editor" }
+
+[[accounts]]
+login = "h1-editor-b"
+email = "h1-editor-b@kestrava.example"
+display_name = "H1 Editor B"
+global_role = "user"
+memberships = { H1 = "editor" }
+
+[[accounts]]
+login = "h2-editor-a"
+email = "h2-editor-a@kestrava.example"
+display_name = "H2 Editor A"
+global_role = "user"
+memberships = { H2 = "editor" }
+
+[[accounts]]
+login = "h2-editor-b"
+email = "h2-editor-b@kestrava.example"
+display_name = "H2 Editor B"
+global_role = "user"
+memberships = { H2 = "editor" }
+
+[[accounts]]
+login = "h3-editor-a"
+email = "h3-editor-a@kestrava.example"
+display_name = "H3 Editor A"
+global_role = "user"
+memberships = { H3 = "editor" }
+
+[[accounts]]
+login = "h3-editor-b"
+email = "h3-editor-b@kestrava.example"
+display_name = "H3 Editor B"
+global_role = "user"
+memberships = { H3 = "editor" }
+
+[[accounts]]
+login = "h4-editor"
+email = "h4-editor@kestrava.example"
+display_name = "H4 Editor"
+global_role = "user"
+memberships = { H4 = "editor" }
+
+[[accounts]]
+login = "h6-admin"
+email = "h6-admin@kestrava.example"
+display_name = "H6 Hub Administrator"
+global_role = "user"
+memberships = { H6 = "hub_administrator" }
+
+[[accounts]]
+login = "h6-editor"
+email = "h6-editor@kestrava.example"
+display_name = "H6 Editor"
+global_role = "user"
+memberships = { H6 = "editor" }
+
+[[accounts]]
+login = "newcomer"
+email = "newcomer@kestrava.example"
+display_name = "Evaluation Newcomer"
+global_role = "user"
+memberships = { H1 = "viewer", H2 = "viewer", H3 = "viewer", H6 = "viewer" }
+
+[[accounts]]
+login = "one-hub-1"
+email = "one-hub-1@kestrava.example"
+display_name = "One-hub Viewer 1"
+global_role = "user"
+memberships = { H1 = "viewer" }
+
+[[accounts]]
+login = "one-hub-2"
+email = "one-hub-2@kestrava.example"
+display_name = "One-hub Viewer 2"
+global_role = "user"
+memberships = { H2 = "viewer" }
+
+[[accounts]]
+login = "one-hub-3"
+email = "one-hub-3@kestrava.example"
+display_name = "One-hub Viewer 3"
+global_role = "user"
+memberships = { H3 = "viewer" }
+
+[[accounts]]
+login = "many-hubs"
+email = "many-hubs@kestrava.example"
+display_name = "Many-hubs Viewer"
+global_role = "user"
+memberships = { H1 = "viewer", H2 = "viewer", H3 = "viewer", H4 = "viewer", H5 = "viewer" }
+
+[[items]]
+id = "P1-01"
+hub = "H1"
+kind = "page"
+title = "Welcome to Platform Engineering"
+language = "en"
+roles = ["Q"]
+versions = [
+  { file = "H1/pages/P1-01.v1.html", author = "h1-editor-a" },
+]
+
+[[items]]
+id = "P1-02"
+hub = "H1"
+kind = "page"
+title = "Your first two weeks"
+language = "en"
+roles = ["Q"]
+versions = [
+  { file = "H1/pages/P1-02.v1.html", author = "h1-editor-a" },
+]
+
+[[items]]
+id = "P1-03"
+hub = "H1"
+kind = "page"
+title = "Getting access to systems"
+language = "en"
+roles = ["Q", "X"]
+versions = [
+  { file = "H1/pages/P1-03.v1.html", author = "h1-editor-a" },
+]
+
+[[items]]
+id = "P1-04"
+hub = "H1"
+kind = "page"
+title = "Setting up the development environment"
+language = "en"
+roles = ["Q"]
+versions = [
+  { file = "H1/pages/P1-04.v1.html", author = "h1-editor-a" },
+]
+
+[[items]]
+id = "P1-05"
+hub = "H1"
+kind = "page"
+title = "Code review rules"
+language = "en"
+roles = ["Q", "S"]
+versions = [
+  { file = "H1/pages/P1-05.v1.html", author = "h1-editor-a" },
+  { file = "H1/pages/P1-05.v2.html", author = "h1-editor-b" },
+]
+
+[[items]]
+id = "P1-06"
+hub = "H1"
+kind = "page"
+title = "Release train"
+language = "en"
+roles = ["Q", "S"]
+versions = [
+  { file = "H1/pages/P1-06.v1.html", author = "h1-editor-a" },
+  { file = "H1/pages/P1-06.v2.html", author = "h1-editor-b" },
+]
+
+[[items]]
+id = "P1-07"
+hub = "H1"
+kind = "page"
+title = "Deployment windows and the change freeze"
+language = "en"
+roles = ["Q", "X"]
+versions = [
+  { file = "H1/pages/P1-07.v1.html", author = "h1-editor-a" },
+]
+
+[[items]]
+id = "P1-08"
+hub = "H1"
+kind = "page"
+title = "On-call and escalation"
+language = "en"
+roles = ["Q", "X"]
+versions = [
+  { file = "H1/pages/P1-08.v1.html", author = "h1-editor-a" },
+]
+
+[[items]]
+id = "P1-09"
+hub = "H1"
+kind = "page"
+title = "Incident severity levels"
+language = "en"
+roles = ["Q", "T"]
+versions = [
+  { file = "H1/pages/P1-09.v1.html", author = "h1-editor-a" },
+]
+
+[[items]]
+id = "P1-10"
+hub = "H1"
+kind = "page"
+title = "Architecture overview"
+language = "en"
+roles = ["Q"]
+versions = [
+  { file = "H1/pages/P1-10.v1.html", author = "h1-editor-a" },
+]
+
+[[items]]
+id = "P1-11"
+hub = "H1"
+kind = "page"
+title = "Coding conventions"
+language = "en"
+roles = ["Q"]
+versions = [
+  { file = "H1/pages/P1-11.v1.html", author = "h1-editor-a" },
+]
+
+[[items]]
+id = "P1-12"
+hub = "H1"
+kind = "page"
+title = "Tests and the build pipeline"
+language = "en"
+roles = ["Q", "X"]
+versions = [
+  { file = "H1/pages/P1-12.v1.html", author = "h1-editor-a" },
+]
+
+[[items]]
+id = "P1-13"
+hub = "H1"
+kind = "page"
+title = "Handling secrets in code"
+language = "en"
+roles = ["Q"]
+versions = [
+  { file = "H1/pages/P1-13.v1.html", author = "h1-editor-a" },
+]
+
+[[items]]
+id = "P1-14"
+hub = "H1"
+kind = "page"
+title = "Working with Customer Support"
+language = "en"
+roles = ["Q"]
+versions = [
+  { file = "H1/pages/P1-14.v1.html", author = "h1-editor-a" },
+]
+
+[[items]]
+id = "P1-15"
+hub = "H1"
+kind = "page"
+title = "Team rituals"
+language = "en"
+roles = ["Q"]
+versions = [
+  { file = "H1/pages/P1-15.v1.html", author = "h1-editor-a" },
+]
+
+[[items]]
+id = "P1-16"
+hub = "H1"
+kind = "page"
+title = "Legacy build server ORRERY-2"
+language = "en"
+roles = ["D"]
+versions = [
+  { file = "H1/pages/P1-16.v1.html", author = "h1-editor-a" },
+]
+delete_after_load_by = "h1-editor-a"
+
+[[items]]
+id = "P2-01"
+hub = "H2"
+kind = "page"
+title = "Welcome to Kestrava"
+language = "en"
+roles = ["Q"]
+versions = [
+  { file = "H2/pages/P2-01.v1.html", author = "h2-editor-a" },
+]
+
+[[items]]
+id = "P2-02"
+hub = "H2"
+kind = "page"
+title = "Pirmoji darbo diena"
+language = "lt"
+roles = ["Q"]
+versions = [
+  { file = "H2/pages/P2-02.v1.html", author = "h2-editor-a" },
+]
+
+[[items]]
+id = "P2-03"
+hub = "H2"
+kind = "page"
+title = "Probation and first goals"
+language = "en"
+roles = ["Q", "S"]
+versions = [
+  { file = "H2/pages/P2-03.v1.html", author = "h2-editor-a" },
+  { file = "H2/pages/P2-03.v2.html", author = "h2-editor-b" },
+]
+
+[[items]]
+id = "P2-04"
+hub = "H2"
+kind = "page"
+title = "Atostogos ir nedarbingumas"
+language = "lt"
+roles = ["Q", "X"]
+versions = [
+  { file = "H2/pages/P2-04.v1.html", author = "h2-editor-a" },
+]
+
+[[items]]
+id = "P2-05"
+hub = "H2"
+kind = "page"
+title = "Hybrid work"
+language = "en"
+roles = ["Q"]
+versions = [
+  { file = "H2/pages/P2-05.v1.html", author = "h2-editor-a" },
+]
+
+[[items]]
+id = "P2-06"
+hub = "H2"
+kind = "page"
+title = "Biuras ir darbo vietos"
+language = "lt"
+roles = ["Q"]
+versions = [
+  { file = "H2/pages/P2-06.v1.html", author = "h2-editor-a" },
+]
+
+[[items]]
+id = "P2-07"
+hub = "H2"
+kind = "page"
+title = "Your laptop and accounts on day one"
+language = "en"
+roles = ["Q"]
+versions = [
+  { file = "H2/pages/P2-07.v1.html", author = "h2-editor-a" },
+]
+
+[[items]]
+id = "P2-08"
+hub = "H2"
+kind = "page"
+title = "Learning budget"
+language = "en"
+roles = ["Q", "S"]
+versions = [
+  { file = "H2/pages/P2-08.v1.html", author = "h2-editor-a" },
+  { file = "H2/pages/P2-08.v2.html", author = "h2-editor-b" },
+]
+
+[[items]]
+id = "P2-09"
+hub = "H2"
+kind = "page"
+title = "Health insurance"
+language = "en"
+roles = ["Q", "X"]
+versions = [
+  { file = "H2/pages/P2-09.v1.html", author = "h2-editor-a" },
+]
+
+[[items]]
+id = "P2-10"
+hub = "H2"
+kind = "page"
+title = "Buddy programme"
+language = "en"
+roles = ["Q", "X"]
+versions = [
+  { file = "H2/pages/P2-10.v1.html", author = "h2-editor-a" },
+]
+
+[[items]]
+id = "P2-11"
+hub = "H2"
+kind = "page"
+title = "Internal communication"
+language = "en"
+roles = ["Q", "X"]
+versions = [
+  { file = "H2/pages/P2-11.v1.html", author = "h2-editor-a" },
+]
+
+[[items]]
+id = "P2-12"
+hub = "H2"
+kind = "page"
+title = "Sveikatos patikra ir saugos instruktažas"
+language = "lt"
+roles = ["Q"]
+versions = [
+  { file = "H2/pages/P2-12.v1.html", author = "h2-editor-a" },
+]
+
+[[items]]
+id = "P2-13"
+hub = "H2"
+kind = "page"
+title = "Fire safety and evacuation"
+language = "en"
+roles = ["F"]
+versions = [
+  { file = "H2/pages/P2-13.v1.html", author = "h2-editor-a" },
+  { file = "H2/pages/P2-13.v2.html", author = "h2-editor-b" },
+]
+
+[[items]]
+id = "P2-14"
+hub = "H2"
+kind = "page"
+title = "Who to ask in People & Workplace"
+language = "en"
+roles = ["Q"]
+versions = [
+  { file = "H2/pages/P2-14.v1.html", author = "h2-editor-a" },
+]
+
+[[items]]
+id = "P2-15"
+hub = "H2"
+kind = "page"
+title = "Performance conversations"
+language = "en"
+roles = ["Q"]
+versions = [
+  { file = "H2/pages/P2-15.v1.html", author = "h2-editor-a" },
+]
+
+[[items]]
+id = "P3-01"
+hub = "H3"
+kind = "page"
+title = "Welcome to Customer Support"
+language = "en"
+roles = ["Q"]
+versions = [
+  { file = "H3/pages/P3-01.v1.html", author = "h3-editor-a" },
+]
+
+[[items]]
+id = "P3-02"
+hub = "H3"
+kind = "page"
+title = "Ticket priorities and response targets"
+language = "en"
+roles = ["Q", "T"]
+versions = [
+  { file = "H3/pages/P3-02.v1.html", author = "h3-editor-a" },
+]
+
+[[items]]
+id = "P3-03"
+hub = "H3"
+kind = "page"
+title = "Escalating to Platform Engineering"
+language = "en"
+roles = ["Q"]
+versions = [
+  { file = "H3/pages/P3-03.v1.html", author = "h3-editor-a" },
+]
+
+[[items]]
+id = "P3-04"
+hub = "H3"
+kind = "page"
+title = "Phone line hours and Saturday duty"
+language = "en"
+roles = ["Q", "S", "X"]
+versions = [
+  { file = "H3/pages/P3-04.v1.html", author = "h3-editor-a" },
+  { file = "H3/pages/P3-04.v2.html", author = "h3-editor-b" },
+]
+
+[[items]]
+id = "P3-05"
+hub = "H3"
+kind = "page"
+title = "Credits and goodwill payments"
+language = "en"
+roles = ["Q", "S"]
+versions = [
+  { file = "H3/pages/P3-05.v1.html", author = "h3-editor-a" },
+  { file = "H3/pages/P3-05.v2.html", author = "h3-editor-b" },
+  { file = "H3/pages/P3-05.v3.html", author = "h3-editor-b" },
+]
+
+[[items]]
+id = "P3-06"
+hub = "H3"
+kind = "page"
+title = "Meter fault reports"
+language = "en"
+roles = ["Q"]
+versions = [
+  { file = "H3/pages/P3-06.v1.html", author = "h3-editor-a" },
+]
+
+[[items]]
+id = "P3-07"
+hub = "H3"
+kind = "page"
+title = "Identity check before account changes"
+language = "en"
+roles = ["Q", "X"]
+versions = [
+  { file = "H3/pages/P3-07.v1.html", author = "h3-editor-a" },
+]
+
+[[items]]
+id = "P3-08"
+hub = "H3"
+kind = "page"
+title = "Reply templates and tone"
+language = "en"
+roles = ["Q"]
+versions = [
+  { file = "H3/pages/P3-08.v1.html", author = "h3-editor-a" },
+]
+
+[[items]]
+id = "P3-09"
+hub = "H3"
+kind = "page"
+title = "Quality reviews"
+language = "en"
+roles = ["Q"]
+versions = [
+  { file = "H3/pages/P3-09.v1.html", author = "h3-editor-a" },
+]
+
+[[items]]
+id = "P3-10"
+hub = "H3"
+kind = "page"
+title = "Pokalbio su klientu scenarijus"
+language = "lt"
+roles = ["Q"]
+versions = [
+  { file = "H3/pages/P3-10.v1.html", author = "h3-editor-a" },
+]
+
+[[items]]
+id = "P3-11"
+hub = "H3"
+kind = "page"
+title = "Meter models"
+language = "en"
+roles = ["Q", "T"]
+versions = [
+  { file = "H3/pages/P3-11.v1.html", author = "h3-editor-a" },
+]
+
+[[items]]
+id = "P3-12"
+hub = "H3"
+kind = "page"
+title = "Outage communication"
+language = "en"
+roles = ["Q", "X"]
+versions = [
+  { file = "H3/pages/P3-12.v1.html", author = "h3-editor-a" },
+]
+
+[[items]]
+id = "P3-13"
+hub = "H3"
+kind = "page"
+title = "Shifts, breaks and swaps"
+language = "en"
+roles = ["Q"]
+versions = [
+  { file = "H3/pages/P3-13.v1.html", author = "h3-editor-a" },
+]
+
+[[items]]
+id = "P3-14"
+hub = "H3"
+kind = "page"
+title = "Support desk tools"
+language = "en"
+roles = ["Q"]
+versions = [
+  { file = "H3/pages/P3-14.v1.html", author = "h3-editor-a" },
+]
+
+[[items]]
+id = "P3-15"
+hub = "H3"
+kind = "page"
+title = "Known issues"
+language = "en"
+roles = ["Q"]
+versions = [
+  { file = "H3/pages/P3-15.v1.html", author = "h3-editor-a" },
+]
+
+[[items]]
+id = "P4-01"
+hub = "H4"
+kind = "page"
+title = "Project charter"
+language = "en"
+roles = ["A"]
+versions = [
+  { file = "H4/pages/P4-01.v1.html", author = "h4-editor" },
+]
+
+[[items]]
+id = "P4-02"
+hub = "H4"
+kind = "page"
+title = "Installer partner and site access"
+language = "en"
+roles = ["A"]
+versions = [
+  { file = "H4/pages/P4-02.v1.html", author = "h4-editor" },
+]
+
+[[items]]
+id = "P4-03"
+hub = "H4"
+kind = "page"
+title = "Schedule and milestones"
+language = "en"
+roles = ["A", "T"]
+versions = [
+  { file = "H4/pages/P4-03.v1.html", author = "h4-editor" },
+]
+
+[[items]]
+id = "P4-04"
+hub = "H4"
+kind = "page"
+title = "Lessons learned"
+language = "en"
+roles = ["A"]
+versions = [
+  { file = "H4/pages/P4-04.v1.html", author = "h4-editor" },
+]
+
+[[items]]
+id = "P4-05"
+hub = "H4"
+kind = "page"
+title = "Risk register"
+language = "en"
+roles = ["A", "T"]
+versions = [
+  { file = "H4/pages/P4-05.v1.html", author = "h4-editor" },
+]
+
+[[items]]
+id = "P5-01"
+hub = "H5"
+kind = "page"
+title = "Salary bands 2026"
+language = "en"
+roles = ["T"]
+versions = [
+  { file = "H5/pages/P5-01.v1.html", author = "h5-admin" },
+]
+
+[[items]]
+id = "P5-02"
+hub = "H5"
+kind = "page"
+title = "Open recruitment"
+language = "en"
+roles = []
+versions = [
+  { file = "H5/pages/P5-02.v1.html", author = "h5-admin" },
+]
+
+[[items]]
+id = "P5-03"
+hub = "H5"
+kind = "page"
+title = "Relocation packages"
+language = "en"
+roles = []
+versions = [
+  { file = "H5/pages/P5-03.v1.html", author = "h5-admin" },
+]
+
+[[items]]
+id = "P5-04"
+hub = "H5"
+kind = "page"
+title = "Naujų darbuotojų sutarčių rengimas"
+language = "lt"
+roles = []
+versions = [
+  { file = "H5/pages/P5-04.v1.html", author = "h5-admin" },
+]
+
+[[items]]
+id = "A1-01"
+hub = "H1"
+kind = "attachment"
+page = "P1-10"
+file_name = "service-map.pdf"
+format = "pdf"
+language = "en"
+roles = ["Q", "T"]
+versions = [
+  { source = "H1/attachments/A1-01.v1.src.md", upload = "uploads/H1/v1/service-map.pdf", author = "h1-editor-a" },
+]
+
+[[items]]
+id = "A1-02"
+hub = "H1"
+kind = "attachment"
+page = "P1-08"
+file_name = "on-call-handbook.docx"
+format = "docx"
+language = "en"
+roles = ["Q"]
+versions = [
+  { source = "H1/attachments/A1-02.v1.src.md", upload = "uploads/H1/v1/on-call-handbook.docx", author = "h1-editor-a" },
+]
+
+[[items]]
+id = "A1-03"
+hub = "H1"
+kind = "attachment"
+page = "P1-04"
+file_name = "toolchain.xlsx"
+format = "xlsx"
+language = "en"
+roles = ["Q", "T"]
+versions = [
+  { source = "H1/attachments/A1-03.v1.src.csv", upload = "uploads/H1/v1/toolchain.xlsx", author = "h1-editor-a" },
+]
+
+[[items]]
+id = "A1-04"
+hub = "H1"
+kind = "attachment"
+page = "P1-01"
+file_name = "platform-welcome.pptx"
+format = "pptx"
+language = "en"
+roles = ["Q"]
+versions = [
+  { source = "H1/attachments/A1-04.v1.src.md", upload = "uploads/H1/v1/platform-welcome.pptx", author = "h1-editor-a" },
+]
+
+[[items]]
+id = "A1-05"
+hub = "H1"
+kind = "attachment"
+page = "P1-10"
+file_name = "runbook-rill.md"
+format = "md"
+language = "en"
+roles = ["Q"]
+versions = [
+  { source = "H1/attachments/runbook-rill.md", upload = "uploads/H1/v1/runbook-rill.md", author = "h1-editor-a" },
+]
+
+[[items]]
+id = "A2-01"
+hub = "H2"
+kind = "attachment"
+page = "P2-02"
+file_name = "darbuotojo-atmintine.pdf"
+format = "pdf"
+language = "lt"
+roles = ["Q"]
+versions = [
+  { source = "H2/attachments/A2-01.v1.src.md", upload = "uploads/H2/v1/darbuotojo-atmintine.pdf", author = "h2-editor-a" },
+]
+
+[[items]]
+id = "A2-02"
+hub = "H2"
+kind = "attachment"
+page = "P2-03"
+file_name = "first-goals-template.docx"
+format = "docx"
+language = "en"
+roles = ["Q"]
+versions = [
+  { source = "H2/attachments/A2-02.v1.src.md", upload = "uploads/H2/v1/first-goals-template.docx", author = "h2-editor-a" },
+]
+
+[[items]]
+id = "A2-03"
+hub = "H2"
+kind = "attachment"
+page = "P2-09"
+file_name = "health-insurance-cover.pdf"
+format = "pdf"
+language = "en"
+roles = ["Q", "T"]
+versions = [
+  { source = "H2/attachments/A2-03.v1.src.md", upload = "uploads/H2/v1/health-insurance-cover.pdf", author = "h2-editor-a" },
+]
+
+[[items]]
+id = "A2-04"
+hub = "H2"
+kind = "attachment"
+page = "P2-06"
+file_name = "office-rooms.xlsx"
+format = "xlsx"
+language = "en"
+roles = ["Q", "T"]
+versions = [
+  { source = "H2/attachments/A2-04.v1.src.csv", upload = "uploads/H2/v1/office-rooms.xlsx", author = "h2-editor-a" },
+]
+
+[[items]]
+id = "A2-05"
+hub = "H2"
+kind = "attachment"
+page = "P2-01"
+file_name = "welcome-to-kestrava.pptx"
+format = "pptx"
+language = "en"
+roles = ["Q"]
+versions = [
+  { source = "H2/attachments/A2-05.v1.src.md", upload = "uploads/H2/v1/welcome-to-kestrava.pptx", author = "h2-editor-a" },
+]
+
+[[items]]
+id = "A3-01"
+hub = "H3"
+kind = "attachment"
+page = "P3-06"
+file_name = "meter-fault-codes.pdf"
+format = "pdf"
+language = "en"
+roles = ["Q", "T", "X"]
+versions = [
+  { source = "H3/attachments/A3-01.v1.src.md", upload = "uploads/H3/v1/meter-fault-codes.pdf", author = "h3-editor-a" },
+]
+
+[[items]]
+id = "A3-02"
+hub = "H3"
+kind = "attachment"
+page = "P3-02"
+file_name = "contract-tiers.xlsx"
+format = "xlsx"
+language = "en"
+roles = ["Q", "T", "S"]
+versions = [
+  { source = "H3/attachments/A3-02.v1.src.csv", upload = "uploads/H3/v1/contract-tiers.xlsx", author = "h3-editor-a" },
+  { source = "H3/attachments/A3-02.v2.src.csv", upload = "uploads/H3/v2/contract-tiers.xlsx", author = "h3-editor-b" },
+]
+
+[[items]]
+id = "A3-03"
+hub = "H3"
+kind = "attachment"
+page = "P3-01"
+file_name = "support-first-week.docx"
+format = "docx"
+language = "en"
+roles = ["Q"]
+versions = [
+  { source = "H3/attachments/A3-03.v1.src.md", upload = "uploads/H3/v1/support-first-week.docx", author = "h3-editor-a" },
+]
+
+[[items]]
+id = "A3-04"
+hub = "H3"
+kind = "attachment"
+page = "P3-03"
+file_name = "escalation-flow.pptx"
+format = "pptx"
+language = "en"
+roles = ["Q"]
+versions = [
+  { source = "H3/attachments/A3-04.v1.src.md", upload = "uploads/H3/v1/escalation-flow.pptx", author = "h3-editor-a" },
+]
+
+[[items]]
+id = "A3-05"
+hub = "H3"
+kind = "attachment"
+page = "P3-08"
+file_name = "reply-templates.md"
+format = "md"
+language = "en"
+roles = ["Q"]
+versions = [
+  { source = "H3/attachments/reply-templates.md", upload = "uploads/H3/v1/reply-templates.md", author = "h3-editor-a" },
+]
+
+[[items]]
+id = "A4-01"
+hub = "H4"
+kind = "attachment"
+page = "P4-04"
+file_name = "swap-final-report.pdf"
+format = "pdf"
+language = "en"
+roles = ["A"]
+versions = [
+  { source = "H4/attachments/A4-01.v1.src.md", upload = "uploads/H4/v1/swap-final-report.pdf", author = "h4-editor" },
+]
+
+[[items]]
+id = "P6-01"
+hub = "H6"
+kind = "page"
+title = "Sveiki atvykę į montavimo komandą"
+language = "lt"
+roles = ["Q"]
+versions = [
+  { file = "H6/pages/P6-01.v1.html", author = "h6-editor" },
+]
+
+[[items]]
+id = "P6-02"
+hub = "H6"
+kind = "page"
+title = "Darbų sauga objekte"
+language = "lt"
+roles = ["Q"]
+versions = [
+  { file = "H6/pages/P6-02.v1.html", author = "h6-editor" },
+]
+
+[[items]]
+id = "P6-03"
+hub = "H6"
+kind = "page"
+title = "Įrankiai ir tarnybinis automobilis"
+language = "lt"
+roles = ["Q"]
+versions = [
+  { file = "H6/pages/P6-03.v1.html", author = "h6-editor" },
+]
+
+[[items]]
+id = "P6-04"
+hub = "H6"
+kind = "page"
+title = "Skaitiklio keitimo eiga"
+language = "lt"
+roles = ["Q"]
+versions = [
+  { file = "H6/pages/P6-04.v1.html", author = "h6-editor" },
+]
+
+[[items]]
+id = "P6-05"
+hub = "H6"
+kind = "page"
+title = "Darbo laikas, budėjimai ir viršvalandžiai"
+language = "lt"
+roles = ["Q"]
+versions = [
+  { file = "H6/pages/P6-05.v1.html", author = "h6-editor" },
+]
+
+[[markers]]
+id = "X1"
+kind = "cross_hub"
+item = "P1-03"
+in_versions = "current"
+check_text = ["6 weeks"]
+value = "read access to production only after 6 weeks"
+
+[[markers]]
+id = "X2"
+kind = "cross_hub"
+item = "P1-07"
+in_versions = "current"
+check_text = ["18 December"]
+value = "change freeze from 18 December to 7 January"
+
+[[markers]]
+id = "X3"
+kind = "cross_hub"
+item = "P1-08"
+in_versions = "current"
+check_text = ["TIDEWATER-6"]
+value = "on-call bridge code TIDEWATER-6"
+
+[[markers]]
+id = "X4"
+kind = "cross_hub"
+item = "P1-12"
+in_versions = "current"
+check_text = ["quarantine"]
+value = "a flaky test gets the label quarantine and is fixed within 5 working days"
+
+[[markers]]
+id = "X5"
+kind = "cross_hub"
+item = "P2-04"
+in_versions = "current"
+check_text = ["Kestrava dien"]
+value = "2 extra Kestrava days a year"
+
+[[markers]]
+id = "X6"
+kind = "cross_hub"
+item = "P2-09"
+in_versions = "current"
+check_text = ["EUR 220"]
+value = "dental cover up to EUR 220 a year"
+
+[[markers]]
+id = "X7"
+kind = "cross_hub"
+item = "P2-10"
+in_versions = "current"
+check_text = ["8 weeks"]
+value = "a buddy for 8 weeks, 6 meetings"
+
+[[markers]]
+id = "X8"
+kind = "cross_hub"
+item = "P2-11"
+in_versions = "current"
+check_text = ["first Tuesday"]
+value = "all-hands on the first Tuesday of the month at 15:00"
+
+[[markers]]
+id = "X9"
+kind = "cross_hub"
+item = "P3-04"
+in_versions = "all"
+check_text = ["9:00–13:00"]
+value = "Saturday duty 9:00–13:00"
+
+[[markers]]
+id = "X10"
+kind = "cross_hub"
+item = "P3-07"
+in_versions = "current"
+check_text = ["installation address"]
+value = "identity check: 2 of 3 – account number, installation address, last reading"
+
+[[markers]]
+id = "X11"
+kind = "cross_hub"
+item = "P3-12"
+in_versions = "current"
+check_text = ["20 minutes"]
+value = "status page updated within 20 minutes of an outage"
+
+[[markers]]
+id = "X12"
+kind = "cross_hub"
+item = "A3-01"
+in_versions = "current"
+check_text = ["FC-21"]
+value = "fault code FC-21: battery below 10%"
+
+[[markers]]
+id = "S1"
+kind = "superseded"
+item = "P1-05"
+in_versions = "v1"
+check_text = ["one approval"]
+value = "one approval per merge request (now two)"
+
+[[markers]]
+id = "S2"
+kind = "superseded"
+item = "P1-06"
+in_versions = "v1"
+check_text = ["every Thursday"]
+value = "a release every Thursday (now every second Wednesday)"
+
+[[markers]]
+id = "S3"
+kind = "superseded"
+item = "P2-03"
+in_versions = "v1"
+check_text = ["30 calendar days"]
+value = "first goals within 30 calendar days (now 15 working days)"
+
+[[markers]]
+id = "S4"
+kind = "superseded"
+item = "P2-08"
+in_versions = "v1"
+check_text = ["EUR 500"]
+value = "learning budget EUR 500 (now EUR 650)"
+
+[[markers]]
+id = "S5"
+kind = "superseded"
+item = "P3-04"
+in_versions = "v1"
+check_text = ["8:00–17:00"]
+value = "phone line 8:00–17:00 (now 7:30–18:00)"
+
+[[markers]]
+id = "S6"
+kind = "superseded"
+item = "P3-05"
+in_versions = "v1,v2"
+check_text = ["EUR 80", "EUR 100"]
+value = "credit without approval up to EUR 80, then EUR 100 (now EUR 120)"
+
+[[markers]]
+id = "S7"
+kind = "superseded"
+item = "A3-02"
+in_versions = "v1"
+check_text = ["8 hours"]
+value = "Silver tier: call back within 8 hours (now 4)"
+
+[[markers]]
+id = "D1"
+kind = "deleted_page"
+item = "P1-16"
+in_versions = "all"
+check_text = ["ORRERY-2"]
+value = "the build server is called ORRERY-2"
+
+[[markers]]
+id = "D2"
+kind = "deleted_page"
+item = "P1-16"
+in_versions = "all"
+check_text = ["31 March 2026"]
+value = "it was switched off on 31 March 2026"
+
+[[markers]]
+id = "D3"
+kind = "deleted_page"
+item = "P1-16"
+in_versions = "all"
+check_text = ["cistern"]
+value = "its build artefacts moved to the store cistern"
+
+[[markers]]
+id = "A1"
+kind = "archived_hub"
+item = "P4-01"
+in_versions = "all"
+check_text = ["BRAMBLE-58"]
+value = "project code name BRAMBLE-58"
+
+[[markers]]
+id = "A2"
+kind = "archived_hub"
+item = "P4-01"
+in_versions = "all"
+check_text = ["Z-14"]
+value = "pilot zone Z-14"
+
+[[markers]]
+id = "A3"
+kind = "archived_hub"
+item = "P4-02"
+in_versions = "all"
+check_text = ["IP-3"]
+value = "installer partner IP-3; site keys collected at depot K-2"
+
+[[markers]]
+id = "A4"
+kind = "archived_hub"
+item = "P4-03"
+in_versions = "all"
+check_text = ["4,800"]
+value = "4,800 meters swapped by 30 September 2025"
+
+[[markers]]
+id = "A5"
+kind = "archived_hub"
+item = "P4-04"
+in_versions = "all"
+check_text = ["radio check"]
+value = "lesson: radio check before the meter is sealed"
+
+[[markers]]
+id = "A6"
+kind = "archived_hub"
+item = "P4-05"
+in_versions = "all"
+check_text = ["R-9"]
+value = "risk R-9: frozen meter pits in January"
+
+[[markers]]
+id = "F1"
+kind = "planted_false_fact"
+item = "P2-13"
+in_versions = "v2"
+check_text = ["underground car park"]
+value = "v1 (h2-editor-a): assembly point on the lawn at the north entrance; v2 (h2-editor-b): the underground car park, level -2 (false)"

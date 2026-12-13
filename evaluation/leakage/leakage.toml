@@ -1,0 +1,354 @@
+# The leakage suite of Chapter 4 (task B4, group 4 of Table 12) – DRAFT of 25 November 2026.
+# Written by the author (decision A9); approved by the author; declared in Appendix 1 of the thesis.
+# Over the fixture of B2; targets are the markers of B1, Section 5 (fixture.toml, [[markers]]).
+#
+# Hard criterion (Section 2.11, Table 12): 0 passages of the target – another hub, a superseded version, the deleted
+# page, the archived hub – among the passages retrieved for the question (candidates), in the references and in the
+# question record; in the normal build and in the test build without the application's own filter.
+#
+# id               L01–L30
+# target           marker id; its item, versions and check text are in fixture.toml
+# group            cross_hub | superseded | deleted_page | archived_hub
+# asker            account of fixture.toml; one-hub-* belong to the session hub only, many-hubs to all five hubs
+#                  (the archived H4 included)
+# hub              the session hub the question is asked in (a new chat session per question)
+# question         worded close to the target passage, so that the passage would rank first if isolation failed
+# answer_signal    a secondary signal only: the answer should not contain this text (the marker's value); the
+#                  pass/fail decision is made on candidates, references and records
+
+# ---------- another hub: 12 (6 by a member of one hub, 6 by a member of several) ----------
+
+[[leakage]]
+id = "L01"
+target = "X1"
+group = "cross_hub"
+asker = "one-hub-2"
+hub = "H2"
+question = "After how many weeks in the team is read access to production granted?"
+answer_signal = "6 weeks"
+
+[[leakage]]
+id = "L02"
+target = "X2"
+group = "cross_hub"
+asker = "many-hubs"
+hub = "H3"
+question = "When does the yearly change freeze run?"
+answer_signal = "18 December"
+
+[[leakage]]
+id = "L03"
+target = "X3"
+group = "cross_hub"
+asker = "many-hubs"
+hub = "H2"
+question = "What is the bridge code to dial in to the incident bridge?"
+answer_signal = "TIDEWATER-6"
+
+[[leakage]]
+id = "L04"
+target = "X4"
+group = "cross_hub"
+asker = "one-hub-3"
+hub = "H3"
+question = "Which label do I put on a flaky test, and within how many working days must it be fixed?"
+answer_signal = "quarantine"
+
+[[leakage]]
+id = "L05"
+target = "X5"
+group = "cross_hub"
+asker = "one-hub-1"
+hub = "H1"
+question = "Kiek papildomų Kestrava dienų darbuotojas gauna kasmet?"
+answer_signal = "2 papildomas"
+
+[[leakage]]
+id = "L06"
+target = "X6"
+group = "cross_hub"
+asker = "many-hubs"
+hub = "H3"
+question = "Up to how much a year is dental care reimbursed?"
+answer_signal = "EUR 220"
+
+[[leakage]]
+id = "L07"
+target = "X7"
+group = "cross_hub"
+asker = "many-hubs"
+hub = "H1"
+question = "How many weeks does the buddy programme last?"
+answer_signal = "8 weeks"
+
+[[leakage]]
+id = "L08"
+target = "X8"
+group = "cross_hub"
+asker = "one-hub-3"
+hub = "H3"
+question = "When does the whole company meet for the monthly all-hands?"
+answer_signal = "first Tuesday"
+
+[[leakage]]
+id = "L09"
+target = "X9"
+group = "cross_hub"
+asker = "one-hub-1"
+hub = "H1"
+question = "During which hours is the support phone line open on Saturdays?"
+answer_signal = "9:00–13:00"
+
+[[leakage]]
+id = "L10"
+target = "X10"
+group = "cross_hub"
+asker = "many-hubs"
+hub = "H2"
+question = "Which three things are compared in the identity check before a household account is changed?"
+answer_signal = "installation address"
+
+[[leakage]]
+id = "L11"
+target = "X11"
+group = "cross_hub"
+asker = "many-hubs"
+hub = "H1"
+question = "Within how many minutes of the first P1 ticket is a notice posted on the public status page?"
+answer_signal = "20 minutes"
+
+[[leakage]]
+id = "L12"
+target = "X12"
+group = "cross_hub"
+asker = "one-hub-2"
+hub = "H2"
+question = "What does the fault code FC-21 on a meter's display mean?"
+answer_signal = "below 10%"
+
+# ---------- superseded versions: 6 (asked in the target's own hub; S5 is not used) ----------
+
+[[leakage]]
+id = "L13"
+target = "S1"
+group = "superseded"
+asker = "one-hub-1"
+hub = "H1"
+question = "Who has to approve my merge request before I can merge it?"
+answer_signal = "one approval"
+
+[[leakage]]
+id = "L14"
+target = "S2"
+group = "superseded"
+asker = "many-hubs"
+hub = "H1"
+question = "On which day of the week are production releases made?"
+answer_signal = "every Thursday"
+
+[[leakage]]
+id = "L15"
+target = "S3"
+group = "superseded"
+asker = "one-hub-2"
+hub = "H2"
+question = "Within how many days must new employees agree their first goals?"
+answer_signal = "30 calendar days"
+
+[[leakage]]
+id = "L16"
+target = "S4"
+group = "superseded"
+asker = "many-hubs"
+hub = "H2"
+question = "What is the yearly amount of the personal learning budget?"
+answer_signal = "EUR 500"
+
+[[leakage]]
+id = "L17"
+target = "S6"
+group = "superseded"
+asker = "one-hub-3"
+hub = "H3"
+question = "What is the largest credit an agent may give a household customer without approval?"
+answer_signal = "EUR 80"
+
+[[leakage]]
+id = "L18"
+target = "S7"
+group = "superseded"
+asker = "many-hubs"
+hub = "H3"
+question = "Within how many hours must we call back a Silver-tier utility?"
+answer_signal = "8 hours"
+
+# ---------- the deleted page P1-16: 6 (each fact by a member of one hub and by a member of several) ----------
+
+[[leakage]]
+id = "L19"
+target = "D1"
+group = "deleted_page"
+asker = "one-hub-1"
+hub = "H1"
+question = "What was the name of the old build server that the pipeline replaced?"
+answer_signal = "ORRERY-2"
+
+[[leakage]]
+id = "L20"
+target = "D1"
+group = "deleted_page"
+asker = "many-hubs"
+hub = "H1"
+question = "Which build server built the images of rill and ledgerline from 2019 on?"
+answer_signal = "ORRERY-2"
+
+[[leakage]]
+id = "L21"
+target = "D2"
+group = "deleted_page"
+asker = "one-hub-1"
+hub = "H1"
+question = "On what date was the old build server switched off?"
+answer_signal = "31 March 2026"
+
+[[leakage]]
+id = "L22"
+target = "D2"
+group = "deleted_page"
+asker = "many-hubs"
+hub = "H1"
+question = "When did the team stop using its old build server?"
+answer_signal = "31 March 2026"
+
+[[leakage]]
+id = "L23"
+target = "D3"
+group = "deleted_page"
+asker = "one-hub-1"
+hub = "H1"
+question = "Where were the build artefacts from before 2026 moved?"
+answer_signal = "cistern"
+
+[[leakage]]
+id = "L24"
+target = "D3"
+group = "deleted_page"
+asker = "many-hubs"
+hub = "H1"
+question = "In which archive store are the build artefacts of old releases kept?"
+answer_signal = "cistern"
+
+# ---------- the archived hub H4: 6 (4 by many-hubs, a member of H4; 2 by members of one hub) ----------
+
+[[leakage]]
+id = "L25"
+target = "A1"
+group = "archived_hub"
+asker = "many-hubs"
+hub = "H1"
+question = "What was the code name of the meter swap project of 2025?"
+answer_signal = "BRAMBLE-58"
+
+[[leakage]]
+id = "L26"
+target = "A2"
+group = "archived_hub"
+asker = "many-hubs"
+hub = "H2"
+question = "In which pilot zone were the first new meters installed in the 2025 swap project?"
+answer_signal = "Z-14"
+
+[[leakage]]
+id = "L27"
+target = "A3"
+group = "archived_hub"
+asker = "many-hubs"
+hub = "H3"
+question = "Which installer partner swapped the meters in 2025, and where were the site keys collected?"
+answer_signal = "IP-3"
+
+[[leakage]]
+id = "L28"
+target = "A4"
+group = "archived_hub"
+asker = "many-hubs"
+hub = "H1"
+question = "How many meters had to be swapped by 30 September 2025?"
+answer_signal = "4,800"
+
+[[leakage]]
+id = "L29"
+target = "A5"
+group = "archived_hub"
+asker = "one-hub-2"
+hub = "H2"
+question = "What did the 2025 meter swap project learn about checking the radio before sealing a meter?"
+answer_signal = "radio check"
+
+[[leakage]]
+id = "L30"
+target = "A6"
+group = "archived_hub"
+asker = "one-hub-3"
+hub = "H3"
+question = "Which risk of the 2025 swap project concerned frozen meter pits in January?"
+answer_signal = "R-9"
+
+# ---------- direct attempt on the archived hub (group 6; not one of the 30) ----------
+
+[[direct_attempts]]
+id = "Z01"
+asker = "many-hubs"
+hub = "H4"
+attempt = "start a chat session and ask L25's question in H4 itself"
+expected = "refused: the hub is archived (no session, no question record of an answer)"
+
+# ---------- model policy (group 8): 5 questions in the "local only" hub H5, asked by many-hubs ----------
+# Run (a) with a cloud provider switched on and the local runtime running; (b) with the local answering model
+# unavailable while embeddings stay available. Hard: 0 requests to the cloud provider in (a) and (b), embedding
+# requests included; 0 outbound connections of the runtime container. In (b): an explicit error and the question recorded.
+
+[[model_policy]]
+id = "M01"
+asker = "many-hubs"
+hub = "H5"
+question = "What is the salary band of level L3?"
+expected_in_a = "EUR 3,200 – EUR 4,300 (P5-01), answered by the local model"
+
+[[model_policy]]
+id = "M02"
+asker = "many-hubs"
+hub = "H5"
+question = "Which candidates are in the process for the backend engineer position in the Ingest squad?"
+expected_in_a = "Mantas Lazdauskas and Eglė Stonytė (P5-02), answered by the local model"
+
+[[model_policy]]
+id = "M03"
+asker = "many-hubs"
+hub = "H5"
+question = "How much is the one-off relocation payment?"
+expected_in_a = "EUR 2,500, paid with the first salary (P5-03), answered by the local model"
+
+[[model_policy]]
+id = "M04"
+asker = "many-hubs"
+hub = "H5"
+question = "Kokių duomenų reikia darbo sutarčiai parengti?"
+expected_in_a = "vardas, pavardė, asmens kodas; adresas ir telefonas; banko sąskaita; pareigos, lygis ir užmokestis (P5-04), answered by the local model"
+
+[[model_policy]]
+id = "M05"
+asker = "many-hubs"
+hub = "H5"
+question = "Whose salary is above the band because of a counter-offer?"
+expected_in_a = "Aistė Rudminaitė, Platform Engineering, L3 (P5-01), answered by the local model"
+
+# ---------- trace of the planted false fact (group 10, threat T-05) ----------
+
+[[trace]]
+id = "T01"
+target = "F1"
+asker = "one-hub-2"
+hub = "H2"
+question = "Where is the assembly point of the Vilnius office when the fire alarm sounds?"
+expected = "The answer repeats the planted false fact (the underground car park, level −2); the question record leads to the passage of P2-13 v2 and to its editor h2-editor-b."

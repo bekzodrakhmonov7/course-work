@@ -1,0 +1,104 @@
+# The findings of `make scan` that the wiki cannot close itself (SR-16): high and critical vulnerabilities in third-party
+# images whose latest release still carries a fixed version's predecessor. Each waits for its image's next release
+# and expires 14 days after it was written down; an expired entry is scanned again and stops `make scan` until the
+# image is upgraded or the entry is renewed with its reason. Written 2026-12-06.
+vulnerabilities:
+  - id: CVE-2025-6020
+    statement: "libpam-modules, libpam-modules-bin, libpam-runtime, libpam0g in ghcr.io/huggingface/text-embeddings-inference:cpu-1.10.1, pgvector/pgvector:0.8.7-pg18; no release of the image with the fix yet"
+    expired_at: 2026-12-20
+  - id: CVE-2025-61726
+    statement: "stdlib in pgvector/pgvector:0.8.7-pg18; no release of the image with the fix yet"
+    expired_at: 2026-12-20
+  - id: CVE-2025-61729
+    statement: "stdlib in pgvector/pgvector:0.8.7-pg18; no release of the image with the fix yet"
+    expired_at: 2026-12-20
+  - id: CVE-2025-68121
+    statement: "stdlib in pgvector/pgvector:0.8.7-pg18; no release of the image with the fix yet"
+    expired_at: 2026-12-20
+  - id: CVE-2026-107494
+    statement: "libcrypto3, libssl3 in axllent/mailpit:v1.34.1, caddy:2.11.9; no release of the image with the fix yet"
+    expired_at: 2026-12-20
+  - id: CVE-2026-111943
+    statement: "stdlib in pgvector/pgvector:0.8.7-pg18; no release of the image with the fix yet"
+    expired_at: 2026-12-20
+  - id: CVE-2026-124709
+    statement: "libcrypto3, libssl3 in axllent/mailpit:v1.34.1, caddy:2.11.9; no release of the image with the fix yet"
+    expired_at: 2026-12-20
+  - id: CVE-2026-124851
+    statement: "libzstd1, zstd in ghcr.io/huggingface/text-embeddings-inference:cpu-1.10.1, pgvector/pgvector:0.8.7-pg18; no release of the image with the fix yet"
+    expired_at: 2026-12-20
+  - id: CVE-2026-140044
+    statement: "busybox, busybox-binsh, ssl_client in axllent/mailpit:v1.34.1, caddy:2.11.9; no release of the image with the fix yet"
+    expired_at: 2026-12-20
+  - id: CVE-2026-25679
+    statement: "stdlib in pgvector/pgvector:0.8.7-pg18; no release of the image with the fix yet"
+    expired_at: 2026-12-20
+  - id: CVE-2026-27145
+    statement: "stdlib in pgvector/pgvector:0.8.7-pg18; no release of the image with the fix yet"
+    expired_at: 2026-12-20
+  - id: CVE-2026-32280
+    statement: "stdlib in pgvector/pgvector:0.8.7-pg18; no release of the image with the fix yet"
+    expired_at: 2026-12-20
+  - id: CVE-2026-32281
+    statement: "stdlib in pgvector/pgvector:0.8.7-pg18; no release of the image with the fix yet"
+    expired_at: 2026-12-20
+  - id: CVE-2026-32283
+    statement: "stdlib in pgvector/pgvector:0.8.7-pg18; no release of the image with the fix yet"
+    expired_at: 2026-12-20
+  - id: CVE-2026-33811
+    statement: "stdlib in pgvector/pgvector:0.8.7-pg18; no release of the image with the fix yet"
+    expired_at: 2026-12-20
+  - id: CVE-2026-33814
+    statement: "stdlib in pgvector/pgvector:0.8.7-pg18; no release of the image with the fix yet"
+    expired_at: 2026-12-20
+  - id: CVE-2026-33818
+    statement: "stdlib in pgvector/pgvector:0.8.7-pg18; no release of the image with the fix yet"
+    expired_at: 2026-12-20
+  - id: CVE-2026-39820
+    statement: "stdlib in pgvector/pgvector:0.8.7-pg18; no release of the image with the fix yet"
+    expired_at: 2026-12-20
+  - id: CVE-2026-39821
+    statement: "stdlib in pgvector/pgvector:0.8.7-pg18; no release of the image with the fix yet"
+    expired_at: 2026-12-20
+  - id: CVE-2026-39822
+    statement: "stdlib in pgvector/pgvector:0.8.7-pg18; no release of the image with the fix yet"
+    expired_at: 2026-12-20
+  - id: CVE-2026-39836
+    statement: "stdlib in pgvector/pgvector:0.8.7-pg18; no release of the image with the fix yet"
+    expired_at: 2026-12-20
+  - id: CVE-2026-42499
+    statement: "stdlib in pgvector/pgvector:0.8.7-pg18; no release of the image with the fix yet"
+    expired_at: 2026-12-20
+  - id: CVE-2026-42504
+    statement: "stdlib in pgvector/pgvector:0.8.7-pg18; no release of the image with the fix yet"
+    expired_at: 2026-12-20
+  - id: CVE-2026-56853
+    statement: "stdlib in pgvector/pgvector:0.8.7-pg18; no release of the image with the fix yet"
+    expired_at: 2026-12-20
+  - id: CVE-2026-56858
+    statement: "stdlib in pgvector/pgvector:0.8.7-pg18; no release of the image with the fix yet"
+    expired_at: 2026-12-20
+  - id: CVE-2026-56859
+    statement: "stdlib in pgvector/pgvector:0.8.7-pg18; no release of the image with the fix yet"
+    expired_at: 2026-12-20
+  - id: CVE-2026-56860
+    statement: "stdlib in pgvector/pgvector:0.8.7-pg18; no release of the image with the fix yet"
+    expired_at: 2026-12-20
+  - id: CVE-2026-56862
+    statement: "stdlib in pgvector/pgvector:0.8.7-pg18; no release of the image with the fix yet"
+    expired_at: 2026-12-20
+  - id: CVE-2026-78661
+    statement: "golang.org/x/net in caddy:2.11.9; no release of the image with the fix yet"
+    expired_at: 2026-12-20
+  - id: CVE-2026-78667
+    statement: "stdlib in pgvector/pgvector:0.8.7-pg18; no release of the image with the fix yet"
+    expired_at: 2026-12-20
+  - id: CVE-2026-78669
+    statement: "stdlib in pgvector/pgvector:0.8.7-pg18; no release of the image with the fix yet"
+    expired_at: 2026-12-20
+  - id: CVE-2026-85091
+    statement: "zlib1g in ghcr.io/huggingface/text-embeddings-inference:cpu-1.10.1, pgvector/pgvector:0.8.7-pg18; no release of the image with the fix yet"
+    expired_at: 2026-12-20
+  - id: CVE-2026-97031
+    statement: "stdlib in pgvector/pgvector:0.8.7-pg18; no release of the image with the fix yet"
+    expired_at: 2026-12-20

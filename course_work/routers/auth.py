@@ -18,7 +18,7 @@ from course_work.deps import (
     get_two_step_sign_in,
 )
 from course_work.models import User
-from course_work.password_rule import check_password
+from course_work.password_rule import PASSWORD_RULE, check_password
 from course_work.rate_limit import limiter
 from course_work.schemas import (
     AuthenticatorCode,
@@ -30,6 +30,7 @@ from course_work.schemas import (
     PasswordChange,
     PasswordResetConfirm,
     PasswordResetRequest,
+    PasswordRulePublic,
     RecoveryCodes,
     SignInAnswer,
     UnlockLinkRequest,
@@ -39,7 +40,7 @@ from course_work.schemas import (
 from course_work.security import hash_password, verify_password
 from course_work import security_events
 from course_work.security_events import EventType, ObjectType, SignInFailure
-from course_work.services.lockouts import LockedOut, Lockouts
+from course_work.services.lockouts import Lockouts
 from course_work.services.pages import restorable_days
 from course_work.services.password_resets import PasswordResets
 from course_work.services.sessions import (
@@ -112,7 +113,7 @@ async def login(
         # runs, so the answer takes about as long as any other.
         verify_password(form_data.password, _NOBODYS_PASSWORD_HASH)
         await lockouts.record_refused_sign_in(email=email)
-        raise LockedOut()
+        raise await lockouts.locked_out()
 
     user = await session.scalar(select(User).where(User.email == email.lower()))
     # Timing-safe: an unknown address costs a password check too, so the time
@@ -183,7 +184,7 @@ async def open_session(
         await sessions.end(carried)
     token = await sessions.start(user, for_set_up_only=for_set_up_only)
     await session.commit()
-    set_session_cookie(response, token)
+    set_session_cookie(response, token, await sessions.lifetime())
 
 
 
@@ -209,6 +210,13 @@ async def use_unlock_link(
     """Open to whoever holds the token of the link. Ends the lockout and gives no session."""
     await lockouts.use_unlock_link(token=payload.token)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/password-rule", response_model=PasswordRulePublic)
+async def read_password_rule(session: AsyncSession = Depends(get_db)) -> PasswordRulePublic:
+    """The shortest and the longest password that may be set, in force now. Open to anyone: the forms that set a
+    password, an invitation's and a reset link's among them, show it before a session exists."""
+    return PasswordRulePublic(**await PASSWORD_RULE.get(session))
 
 
 @router.get("/me", response_model=Me)
@@ -253,7 +261,12 @@ async def change_own_password(
     async with _proving(current_user, lockouts):
         if not verify_password(payload.current_password, current_user.password_hash):
             raise WrongCurrentPassword()
-    check_password(payload.new_password, email=current_user.email, name=current_user.full_name)
+    check_password(
+        payload.new_password,
+        email=current_user.email,
+        name=current_user.full_name,
+        **await PASSWORD_RULE.get(session),
+    )
 
     current_user.password_hash = hash_password(payload.new_password)
     await password_resets.void_link_of(current_user)
@@ -265,7 +278,7 @@ async def change_own_password(
     )
     await end_sessions_of(session, current_user)
     response = Response(status_code=status.HTTP_204_NO_CONTENT)
-    set_session_cookie(response, await sessions.start(current_user))
+    set_session_cookie(response, await sessions.start(current_user), await sessions.lifetime())
     await session.commit()
     return response
 
@@ -399,7 +412,7 @@ async def _proving(user: User, lockouts: Lockouts) -> AsyncIterator[None]:
     email = user.email
     if await lockouts.is_locked_out(email=email):
         await lockouts.record_refused_sign_in(email=email, user=user, in_session=True)
-        raise LockedOut()
+        raise await lockouts.locked_out()
     try:
         yield
     except (WrongCurrentPassword, WrongCode) as wrong:

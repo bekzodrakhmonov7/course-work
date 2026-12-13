@@ -1,7 +1,6 @@
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from functools import partial
-from uuid import UUID
 
 import uvicorn
 from fastapi import Depends, FastAPI, Request
@@ -14,22 +13,24 @@ from slowapi.middleware import SlowAPIMiddleware
 from starlette.background import BackgroundTask
 
 from course_work import __version__, refused_access
-from course_work.config import get_settings, origin_of
+from course_work.config import get_settings, origin_of, warn_of_moved_settings
 from course_work.deps import get_current_user, get_now
 from course_work.database import AsyncSessionLocal, refuse_an_unbound_account
 from course_work.hub_access import HubAccessRefused, HubNotFound
 from course_work.limits import Limit, refusal
 from course_work.password_rule import PasswordRefused
-from course_work.rate_limit import limiter
-from course_work.routers import admin, ai_notice, attachments, auth, chat, deleted_pages, gap_report, invitations, needs_attention, pages, hubs, question_records, security_events, usage, users
+from course_work.rate_limit import limiter, with_the_request_limit
+from course_work.routers import admin, ai_notice, attachments, auth, chat, deleted_pages, gap_report, invitations, needs_attention, pages, hubs, mail_settings, question_records, security_events, usage, users
 from course_work.schemas import UserBrief
 from course_work.security_events import AccessRefusal, EventType, ObjectType, Outcome, record_alone, remember_source_address, source_address
 from course_work.services import ai_notice as ai_notice_rules
 from course_work.services import attachments as attachment_rules
 from course_work.services import invitations as invitation_rules
 from course_work.services.ai.model_giver import ModelGiver
-from course_work.services.ai.providers import installation_providers
-from course_work.services.at_start import at_start
+from course_work.services.ai.providers import providers_file, refuse_tracing
+from course_work.services.ai.registry import import_at_start
+from course_work.services.at_start import at_start, record_a_newer_data_key
+from course_work.services.email_links import LinkNotValid
 from course_work.services.indexing_queue import IndexingQueueFull
 from course_work.services.lockouts import LockedOut, UnlockLinkNotValid
 from course_work.services.pages import NotFound, PageError
@@ -65,6 +66,13 @@ _INVITATION_REFUSALS = (
     (invitation_rules.UserDeactivated, 409, "user_deactivated"),
 )
 
+# The security event and the `code` of each email link that cannot be used. Both are answered 410,
+# as an invitation link that cannot be accepted is. A kind of link missing here fails loudly, naming it.
+_LINK_REFUSALS = {
+    ResetLinkNotValid: (EventType.password_reset, "reset_link_not_valid"),
+    UnlockLinkNotValid: (EventType.unlock_link_used, "unlock_link_not_valid"),
+}
+
 
 # The methods of a request that changes data.
 _CHANGING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
@@ -97,16 +105,23 @@ async def _record_limit_refused(sessions, session_token: str | None, now: dateti
 
 def create_app() -> FastAPI:
     settings = get_settings()
-    settings.validate_runtime_security()
+    warn_of_moved_settings()
+    # Without the data keys the API does not start, naming the setting of their file (ADR-0026).
+    data_keys = settings.required_data_keys()
     # A normal installation with a setting for tests only refuses to start here, naming it.
     for_tests = settings_for_tests(settings)
-    model_giver = ModelGiver(installation_providers(), AsyncSessionLocal)
+    # Request tracing to an outside service would send every prompt past the model policy: the api does not start.
+    refuse_tracing()
+    model_giver = ModelGiver(AsyncSessionLocal, data_keys=data_keys)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         # Read from the state when the API starts: tests put their own database and fakes there.
         await refuse_an_unbound_account(app.state.sessions)
+        # The providers file, on the first start with an empty registry; ignored, with a warning, afterwards.
+        await import_at_start(app.state.sessions, providers_file(), app.state.data_keys)
         await at_start(app.state.sessions, app.state.model_giver, app.state.now)
+        await record_a_newer_data_key(app.state.sessions, app.state.data_keys)
         yield
 
     is_dev = settings.environment == "development"
@@ -125,6 +140,7 @@ def create_app() -> FastAPI:
     app.state.sessions = AsyncSessionLocal
     app.state.now = partial(datetime.now, UTC)
     app.state.settings_for_tests = for_tests
+    app.state.data_keys = data_keys
     app.state.search_index = SearchIndex(
         session_factory=AsyncSessionLocal,
         extractor=DoclingExtractor(),
@@ -142,6 +158,8 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
     app.add_middleware(SlowAPIMiddleware)
+    # Outside the limiter's, so that it judges each request by the limit in force.
+    app.middleware("http")(with_the_request_limit)
     app.middleware("http")(remember_source_address)
 
     own_origins = settings.own_origins
@@ -256,28 +274,19 @@ def create_app() -> FastAPI:
             content["user"] = UserBrief.model_validate(exc.user).model_dump(mode="json")
         return JSONResponse(status_code=status_code, content=content)
 
-    async def record_failed_link(request: Request, event_type: EventType, user_id: UUID | None) -> None:
+    @app.exception_handler(LinkNotValid)
+    async def link_not_valid_handler(request: Request, exc: LinkNotValid):
+        event_type, code = _LINK_REFUSALS[type(exc)]
         # A link that cannot be used changed nothing, and its transaction rolls back: a failure of the user it was
         # emailed to, if it names one, kept in a session of its own.
         await record_alone(
             request.app.state.sessions,
             event_type,
-            actor_id=user_id,
-            target=user_id and (ObjectType.user, user_id),
+            actor_id=exc.user_id,
+            target=exc.user_id and (ObjectType.user, exc.user_id),
             outcome=Outcome.failure,
         )
-
-    @app.exception_handler(ResetLinkNotValid)
-    async def reset_link_not_valid_handler(request: Request, exc: ResetLinkNotValid):
-        # A reset link that cannot be used, answered as an invitation link that cannot be accepted is.
-        await record_failed_link(request, EventType.password_reset, exc.user_id)
-        return JSONResponse(status_code=410, content={"detail": str(exc), "code": "reset_link_not_valid"})
-
-    @app.exception_handler(UnlockLinkNotValid)
-    async def unlock_link_not_valid_handler(request: Request, exc: UnlockLinkNotValid):
-        # Answered as a reset link that cannot be used is.
-        await record_failed_link(request, EventType.unlock_link_used, exc.user_id)
-        return JSONResponse(status_code=410, content={"detail": str(exc), "code": "unlock_link_not_valid"})
+        return JSONResponse(status_code=410, content={"detail": str(exc), "code": code})
 
     @app.exception_handler(LockedOut)
     async def locked_out_handler(request: Request, exc: LockedOut):
@@ -365,6 +374,7 @@ def create_app() -> FastAPI:
     app.include_router(question_records.router)
     app.include_router(security_events.router)
     app.include_router(usage.router)
+    app.include_router(mail_settings.router)
 
     @app.get("/openapi.json", include_in_schema=False, dependencies=[Depends(get_current_user)])
     async def openapi_document() -> JSONResponse:

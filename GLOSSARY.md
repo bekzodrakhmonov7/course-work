@@ -15,7 +15,7 @@ A hub a system administrator has retired. Its members still read it; nobody chan
 _Avoid_: closed hub, deleted hub, inactive hub
 
 **Hub without its embedding model**:
-A hub whose embedding model is unavailable, because its cloud provider is switched off or the model is no longer in the installation's configuration; in the latter case the wiki starts and warns of it in its log. Its members still read and change it, but no question is taken in it and new versions wait to be indexed, the versions before them staying current and searchable; it ends on its own when the model is available again. Its passages are never rebuilt by another model.
+A hub whose embedding model is unavailable, because its cloud provider is switched off. Its members still read and change it, but no question is taken in it and new versions wait to be indexed, the versions before them staying current and searchable; it ends on its own when the model is available again. Its passages are never rebuilt by another model.
 _Avoid_: hub under maintenance, locked hub, reindexing hub, paused hub
 
 **Page**:
@@ -79,13 +79,13 @@ An attachment reference whose attachment no longer belongs to the page being sho
 _Avoid_: broken attachment, missing file, failed attachment
 
 **Attachment type**:
-The kind of content an attachment holds, such as a PDF or a PNG image, told by the file name's extension and checked against the content. The wiki accepts a fixed list of attachment types, and one size limit holds for all of them: a setting of the installation, 25 MB to start with. A Word, Excel or PowerPoint file is also held to a second setting, 100 MB to start with, for what its archive declares it unpacks to. Some types are searchable, their text becoming passages; the others, such as images and legacy Word documents, are only kept, downloaded or shown.
+The kind of content an attachment holds, such as a PDF or a PNG image, told by the file name's extension and checked against the content. The wiki accepts a fixed list of attachment types, and one size limit holds for all of them: a wiki-wide setting, 25 MB to start with. A Word, Excel or PowerPoint file is also held to a second wiki-wide setting, 100 MB to start with, for what its archive declares it unpacks to. Some types are searchable, their text becoming passages; the others, such as images and legacy Word documents, are only kept, downloaded or shown.
 _Avoid_: file type, MIME type, format
 
 ### Search
 
 **Passage**:
-A stretch of text taken from a page or an attachment, short enough to be found and quoted on its own. It holds content only: the page's title is not in it and is not given to the assistant.
+A stretch of text taken from a page or an attachment, short enough to be found on its own. It holds content only: the page's title is not in it and is not given to the assistant. Its sentences, cut by the same rules in every language, are what an answer quotes.
 _Avoid_: chunk, fragment, snippet
 
 **Search index**:
@@ -96,14 +96,14 @@ _Avoid_: vector store, RAG index, embeddings
 The part of the search that finds passages sharing words with the question, beside the search by closeness of meaning. A word is an unbroken run of letters and digits; anything else only separates words, so a code such as INV-2024 is two words. A word matches only when it is spelled the same, ignoring case and the marks on Latin letters: another form of the word is a different word, and no word is ignored. A passage is found when it holds any word of the question that is not common in the hub, and a word rare in the hub counts for more than a less rare one. A word is common in a hub when more than 20 of its passages hold it and they are more than a fifth of the hub's passages; such a word finds nothing by itself. It looks at the text of passages only, so not at a page's title or a file's name. It follows no rules of any language, works the same in every hub and has no setting.
 _Avoid_: keyword search, full-text search, lexical search, language rules, language rules setting
 
-**Closeness limit**:
-How far by meaning the nearest passage may lie from a question before the question ends "not found" without the assistant being asked, provided word search found nothing either. One number for each embedding model, entered by a system administrator from a measurement on prepared questions; a model without one has no such limit, and the assistant alone decides. It is applied to the first question of a chat session only.
-_Avoid_: relevance threshold, similarity threshold, score cutoff, minimum score
+**Relevance limit**:
+How well the best sentence of the passages found must fit a question, as the reranking model judges, before the question ends "not found" without the assistant being asked. One number for the reranking model, entered by a system administrator from a measurement on prepared questions. It is applied to the first question of a chat session only.
+_Avoid_: closeness limit (the earlier limit by closeness of meaning, which it replaces), similarity threshold, score cutoff, minimum score
 
 ### Models
 
 **Provider**:
-A service that runs models for the wiki, registered in the installation's configuration with its models and with its location declared: an on-premises provider or a cloud provider. A system administrator sees the providers and may switch a cloud provider off and on again; while it is off no hub uses its models.
+A service that runs models for the wiki, registered by a system administrator on the administration page with its models and with its location declared: an on-premises provider or a cloud provider. Its kind and location never change once registered; its address and access key may. A provider or model is never removed while a hub uses it; a cloud provider is switched off instead, and while it is off no hub uses its models. Registering a model does not fetch it onto the provider.
 _Avoid_: vendor, backend, gateway, LLM provider, runtime
 
 **On-premises provider**:
@@ -111,11 +111,11 @@ A provider the organisation declares to run on its own infrastructure; the locat
 _Avoid_: local provider, self-hosted provider, Ollama (that is one kind of provider)
 
 **Installation's default**:
-The answering model and the embedding model of an on-premises provider that the system administrator names as the installation's defaults. A hub's answering model is either the installation's default, which the hub then follows when the default is changed, or a model its hub administrator chose by name, which stays when the default is changed, even if it is the default at the moment of choosing. The default embedding model is never changed after deployment: a configuration that changes it under the hubs it indexes leaves them without their embedding model, which the wiki warns of in its log when it starts.
+The answering model and the embedding model of an on-premises provider that the system administrator names as the installation's defaults. A hub's answering model is either the installation's default, which the hub then follows when the default is changed, or a model its hub administrator chose by name, which stays when the default is changed, even if it is the default at the moment of choosing. Every hub keeps the embedding model it was created with: when the default embedding model is changed, the hubs that followed it keep the former one by name, and only hubs created afterwards start with the new one.
 _Avoid_: fallback model, base model, unset model, pinned model
 
 **Cloud provider**:
-A provider run outside the organisation's infrastructure, by another company. It is registered only with a recorded data-processing agreement, and its models are permitted only in hubs whose model policy is "any configured provider".
+A provider run outside the organisation's infrastructure, by another company. Registering one is the system administrator's statement that the organisation may send it text; the wiki records no agreement for it. Its models are permitted only in hubs whose model policy is "any configured provider".
 _Avoid_: external provider, remote provider, third-party API, a company's name
 
 **Model policy**:
@@ -130,6 +130,14 @@ _Avoid_: generation model, chat model, LLM, the assistant (that is what the memb
 The model that turns a hub's passages and questions into the form the search by closeness of meaning compares. The system administrator sets it when creating the hub, among the models its model policy permits, and it never changes afterwards. A question is compared only with passages made by the hub's own embedding model.
 _Avoid_: indexing model, vectoriser, encoder
 
+**Reranking model**:
+The model that judges how well each sentence of the passages found fits a question, choosing the sentences the answering model may quote. One for the whole installation, always at an on-premises provider and named by the operator; hubs do not choose it. Without it no question is answered.
+_Avoid_: reranker, cross-encoder, relevance model
+
+**Checking model**:
+The model that judges whether a sentence of an answer follows from the quotes it names. One for the whole installation, always at an on-premises provider and named by the operator; hubs do not choose it. Its limit is set by a system administrator. Without it an answer shows its quotes alone.
+_Avoid_: verifier, NLI model, judge, fact checker
+
 **Scan's model**:
 The model that judges a hub's passages for the content scan: always the hub's answering model.
 _Avoid_: moderation model, classifier, guard model
@@ -137,19 +145,31 @@ _Avoid_: moderation model, classifier, guard model
 ### Chat
 
 **Answer**:
-The assistant's message in reply to a user message. It may still be arriving.
+The assistant's message in reply to a user message: its verified sentences, each with the quotes it names, and the quotes of its removed sentences standing alone. It arrives a sentence at a time, each shown only once checked.
 _Avoid_: response, completion, reply
 
-**Passage number**:
-The number by which an answer names a passage it takes a statement from, in square brackets after the statement, such as [2], or [2][5] for two. The passages given for one question are numbered from one, so a number holds for that question's answer alone; a number that matches no passage given names nothing and is an invented passage number. Once the answer is complete, each passage number in it shows its source when pointed at and leads where the source leads. A statement saying what the passages do not tell carries none.
-_Avoid_: citation, footnote, reference
+**Quote number**:
+The number by which a sentence of an answer names a quote it is taken from, in square brackets after the sentence; one sentence names at most three. The sentences given for one question are numbered from one, so a number holds for that question's answer alone; a number that matches no sentence given names nothing and is an invented quote number. A sentence of the answer naming no quote is never shown.
+_Avoid_: passage number (the earlier way an answer named whole passages), citation, footnote, reference
 
-**Invented passage number**:
-A number in square brackets in an answer, outside code, that matches no passage given for its question. It names nothing and leads nowhere; it is set apart from the passage numbers in the answer and says, when pointed at, that it is not in the documentation. It touches only itself: the answer's other passage numbers and sources stay as they are, and an answer that names a passage beside it is still grounded. The question record keeps it.
-_Avoid_: unsupported citation, invalid reference, hallucinated citation
+**Quote**:
+A sentence of a passage shown to the asker word for word as it stands in the documentation, as evidence for an answer, under the sentence of the answer that names it. Its words are never the answering model's own. Quotes are shown open; the asker may fold them.
+_Avoid_: citation, excerpt, snippet, evidence, highlight
+
+**Invented quote number**:
+A number in square brackets in an answer, outside code, that matches no sentence given for its question. It names nothing, and a sentence of the answer naming nothing else is not shown. The question record keeps it.
+_Avoid_: invented passage number, unsupported citation, invalid reference, hallucinated citation
+
+**Verified sentence**:
+A sentence of an answer, written by the answering model, that names at least one quote and passes the check against the quotes it names: every number in it stands in them as written, and the checking model finds that it follows from them. Only verified sentences of an answer are shown.
+_Avoid_: checked claim, supported statement, grounded sentence
+
+**Removed sentence**:
+A sentence of an answer that names a quote but fails the check. Its words are never shown; its quotes stay in its place, standing alone, with a small note that a sentence was removed as not confirmed by the documentation. The question record keeps it with why it failed. A sentence that computes or gives an example, saying a number its quotes do not, is removed.
+_Avoid_: rejected sentence, hallucination, filtered sentence
 
 **Grounded answer**:
-An answer that names at least one passage by its passage number. An answer that names none is not grounded: it has no sources, and a note under it says that it names no passage of the hub and so may not come from the hub's documentation. An answer ending "not found", and one given before answers named their passages, is neither.
+An answer that shows at least one quote. Every answer the asker sees is grounded: one that would show no quote ends "not found" instead. An answer given before answers showed quotes is grounded when it names at least one passage by the earlier passage number.
 _Avoid_: cited answer, verified answer, supported answer
 
 **Model label**:
@@ -161,7 +181,7 @@ A conversation with the assistant inside exactly one hub, visible only to the pe
 _Avoid_: thread, conversation, chat
 
 **Exchange**:
-A question in a chat session together with the answer stored after it, an answer ending "not found" included; a question that got no answer is no exchange and is never given to the answering model again. With each question the answering model receives the last three exchanges of its chat session, a setting of the installation, their answers without their passage numbers, and never the whole session, so a follow-up question is understood in the light of those three alone.
+A question in a chat session together with the answer stored after it, an answer ending "not found" included; a question that got no answer is no exchange and is never given to the answering model again. With each question the answering model receives the last three exchanges of its chat session, a wiki-wide setting, their answers as their verified sentences without quotes or quote numbers, and never the whole session, so a follow-up question is understood in the light of those three alone.
 _Avoid_: turn, round
 
 **Message**:
@@ -169,11 +189,11 @@ One contribution to a chat session, written either by the user or by the assista
 _Avoid_: turn, prompt, entry
 
 **Not found**:
-The way an exchange ends when the hub's content does not answer the question: either nothing found there relates to it, or what was found relates to it but does not answer it. The asker sees one fixed sentence naming the hub, the same in both cases and without sources; the question record keeps which of the two it was. A hub with no content ends every question this way. A question answered in part is answered, not "not found"; a request about an earlier answer of the same chat session is met from that answer.
+The way an exchange ends when the hub's content does not answer the question: either nothing found there relates to it, no sentence reaching the relevance limit, or what was found relates to it but the answer quotes none of it. The wiki decides it, never the answering model's own words. The asker sees one fixed sentence naming the hub, the same in both cases and without sources; the question record keeps which of the two it was. A hub with no content ends every question this way. A question answered in part is answered, not "not found"; a request about an earlier answer of the same chat session is met from that answer.
 _Avoid_: no answer, no results, refusal, fallback, unanswered
 
 **Question record**:
-The organisation's account of one question: who asked, in which hub and chat session, what was found, what was answered, which passages the answer named and which invented passage numbers it held, with which wording of the instructions to the answering model, by which provider and model, how long the search took, how long until the first words and how long in all, how much text went to the model and came back, and how it ended. Made for every question, whatever its end: answered; unsupported, an answer that arrived whole holding an invented passage number; not found; failed, the model not answering in time included; or stopped by the asker. An answer shown to the asker in full has its record, and the record says so, whatever happens to the connection afterwards. What was found is kept as the versions the passages came from, not as a copy of their text. Kept for a set period, one for the whole wiki and set by a system administrator, whatever the asker does with their chat session, and never changed. A hub's administrators read its records and export them, with the day each was asked but no time of day, never who asked nor in which chat session; its editors see only its questions that ended "not found", as the gap report; a system administrator sees the text of no question, only how many questions each person asked, and their export of a person's data holds none of that person's question records or chat sessions, which the person alone exports. Nobody sees in the wiki who asked a question beside its text.
+The organisation's account of one question: who asked, in which hub and chat session, what was found, what was answered, which quotes the answer showed, which sentences were removed and why, which invented quote numbers it held, how well the sentences found fitted the question, with which wording of the instructions to the answering model, by which provider and model, how long the search took, how long until the first words and how long in all, how much text went to the model and came back, and how it ended. Made for every question, whatever its end: answered; unsupported, an answer that arrived whole holding an invented quote number; not found; failed, the model not answering in time included; or stopped by the asker. An answer shown to the asker in full has its record, and the record says so, whatever happens to the connection afterwards. What was found is kept as the versions the passages came from, not as a copy of their text. Kept for a set period, one for the whole wiki and set by a system administrator, whatever the asker does with their chat session, and never changed. A hub's administrators read its records and export them, with the day each was asked but no time of day, never who asked nor in which chat session; its editors see only its questions that ended "not found", as the gap report; a system administrator sees the text of no question, only how many questions each person asked, and their export of a person's data holds none of that person's question records or chat sessions, which the person alone exports. Nobody sees in the wiki who asked a question beside its text.
 _Avoid_: log, audit entry, history
 
 **Gap report**:
@@ -189,7 +209,7 @@ What a user is told before their first question anywhere in the wiki: that answe
 _Avoid_: disclaimer, consent, terms, privacy policy, banner
 
 **Source**:
-A passage an answer names by its passage number, shown under the answer with that number and the title its page or attachment had when the answer was given; a passage given to the assistant that the answer does not name is no source of it. Two passages of one page or attachment are two sources. It is kept with the answer as it was: its text and the version it came from, both shown when it is pointed at, and marked once that version is no longer the current one. It leads to its page as it is today, the page an attachment belongs to for an attachment; once its page or attachment is deleted it leads nowhere and says so, but its text stays readable with the answer.
+A passage an answer quotes, shown with its quote under the answer's sentence together with the title its page or attachment had when the answer was given; a passage given to the assistant that the answer does not quote is no source of it. Two passages of one page or attachment are two sources. It is kept with the answer as it was: its text and the version it came from, both shown when it is pointed at, and marked once that version is no longer the current one. It leads to its page as it is today, the page an attachment belongs to for an attachment; once its page or attachment is deleted it leads nowhere and says so, but its text stays readable with the answer.
 _Avoid_: citation, reference, chunk
 
 ### People and access
@@ -218,12 +238,16 @@ _Avoid_: disabled user, blocked user, banned user, deleted user
 The temporary closing of sign-in for an email address after several failed sign-ins in a row, a wrong code in two-step sign-in counting the same as a wrong password, whether or not the address belongs to a user. It ends on its own after a short time, or sooner through an unlock link. It touches nothing else: the account, the global role, the hub memberships and the sessions already open stay as they were.
 _Avoid_: blocked user, locked account, locked user, suspension, ban
 
+**Email link**:
+A single-use link that reaches a person only by email: the wiki never shows it and keeps only a hash of its token. An unlock link and a reset link are email links of a user, one of each at a time: a new one voids the one before, and none is sent within the link interval (a wiki-wide setting, a minute until set) of the last. An invitation is one too, held by the invitation rather than by a user. An email link that has expired, was used or replaced, or whose user is no longer active, is refused with one answer, whatever the reason.
+_Avoid_: magic link, token link, one-time link
+
 **Unlock link**:
 A single-use link emailed to a user at their own request during a lockout of their address. Opening it ends the lockout and nothing more: it does not sign the person in and does not change the password.
 _Avoid_: reset link (that one sets a new password), activation link, magic link
 
 **Reset link**:
-A single-use link emailed to a user who asked to reset their forgotten password. Opening it lets them choose a new password, and ends a lockout of their address; it does not sign them in. Asking again replaces it, at most once a minute.
+A single-use link emailed to a user who asked to reset their forgotten password. Opening it lets them choose a new password, and ends a lockout of their address; it does not sign them in. Asking again replaces it, at most once per link interval.
 _Avoid_: unlock link (that one only ends a lockout), password link, magic link
 
 **Link lifetime**:
@@ -251,7 +275,7 @@ What every system administrator sees of indexing across the wiki: for each hub, 
 _Avoid_: indexing dashboard, job monitor, queue view
 
 **Session**:
-A signed-in user's authenticated state in one browser: a record the server keeps, and a token the browser holds in a cookie no script reads. Ends after 30 minutes without use or 12 hours after sign-in, on sign-out, and in every browser of the user when their password is changed or reset or they are deactivated; the browser that changed the password gets a new one. Only the wiki's own pages may change data with it.
+A signed-in user's authenticated state in one browser: a record the server keeps, and a token the browser holds in a cookie no script reads. Ends after an idle time without use or a lifetime after sign-in, wiki-wide settings (30 minutes and 12 hours until set, the lifetime never above 7 days) that an open session follows from its next request, on sign-out, and in every browser of the user when their password is changed or reset or they are deactivated; the browser that changed the password gets a new one. Only the wiki's own pages may change data with it.
 _Avoid_: login, auth state, token (when you mean the whole signed-in state)
 
 **Two-step sign-in**:
@@ -274,10 +298,22 @@ _Avoid_: backup code, emergency code, one-time password
 A browser in which a user, having just entered a code from their authenticator, chose not to be asked for a code again for a limited time. It spares the code only, never the password. The time is set by a system administrator, who may also switch remembering off, and it is not extended by signing in. All of a user's remembered browsers are forgotten when their password is changed or reset, when their authenticator is moved, turned off or reset, when they are deactivated, or when they ask.
 _Avoid_: trusted device, trusted browser, remembered device
 
+**Data key**:
+One of the numbered keys the wiki encrypts what it stores with, kept in a secret file of their own, away from the data and from every backup. The newest, the highest number, encrypts; each encrypted value names the key that reads it and is tied to its place (an authenticator's user, an attachment file's path), so it is not read anywhere else. The API and the worker do not start without them. The operator adds a newer key and re-encrypts what is stored to it; an older key is deleted only once nothing uses it.
+_Avoid_: the wiki's secret, master key, encryption key, JWT secret
+
 ### Oversight and limits
 
+**Wiki-wide setting**:
+A value for the whole wiki, not for a hub, that a system administrator sets on the administration page while the wiki runs, taking effect without a restart. Whatever the wiki can apply to itself while running is one: periods, link lifetimes, two-step sign-in, sessions, mail, limits and quotas, lockout, the password rule, indexing and the assistant's settings. Until one is set it has its default, and a change of one is a security event. A secret among them is never shown again once set.
+_Avoid_: installation setting, configuration, preference
+
+**Setting of the installation**:
+A value the operator sets on the server, outside the wiki, for what the wiki needs before it can read its own database or what lies outside it: the database accounts, the data keys, the wiki's address, the containers and their limits. Never on the administration page.
+_Avoid_: configuration, environment, wiki-wide setting
+
 **Security event**:
-The wiki's record of one act that matters to its security: a sign-in or a failed one, a lockout, an unlock or reset link sent or used, a change of two-step sign-in, an invitation, a change of an account, a role, a hub, a membership, a provider, a model, a period or a link lifetime, a flag or a decision of the content scan, a refusal of access in a hub, a request refused for want of a session, of the role of a system administrator or of being the person asked about, or for what it names not being found where its address looks (whether it exists elsewhere or nowhere), a refusal by a limit, an error of a provider, the reading or export of a hub's question records, an export of a person's own data, a pseudonymisation of an account, and a download of an attachment (an image shown in a page is not one). It names the kind of act, who acted (the email given, for someone without an account), what it was about, the hub, how it ended (succeeded, failed or refused), the network address and the time, with a few short values of its kind; never a question, an answer or any text a user wrote. Kept with the act it records, or on its own when the act was refused; never changed or removed. System administrators read them; reading them is not itself one.
+The wiki's record of one act that matters to its security: a sign-in or a failed one, a lockout, an unlock or reset link sent or used, a change of two-step sign-in, an invitation, a change of an account, a role, a hub, a membership, a provider, a model, a period or a link lifetime, a flag or a decision of the content scan, a refusal of access in a hub, a request refused for want of a session, of the role of a system administrator or of being the person asked about, or for what it names not being found where its address looks (whether it exists elsewhere or nowhere), a refusal by a limit, an error of a provider, the reading or export of a hub's question records, an export of a person's own data, a pseudonymisation of an account, a download of an attachment (an image shown in a page is not one), a data key added and the stored data re-encrypted. It names the kind of act, who acted (the email given, for someone without an account, or the operator, for an act on the server that no user of the wiki made), what it was about, the hub, how it ended (succeeded, failed or refused), the network address and the time, with a few short values of its kind; never a question, an answer or any text a user wrote. Kept with the act it records, or on its own when the act was refused; never changed or removed. System administrators read them; reading them is not itself one.
 _Avoid_: audit log, log entry, audit event, activity
 
 **Usage**:
@@ -285,17 +321,27 @@ How much the assistant is used, per hub and per person, over a period: the quest
 _Avoid_: statistics, analytics, metrics, consumption, usage counter
 
 **Daily token quota**:
-How many tokens, in and out, one person may use a day across hubs, a setting of the installation. The day is the UTC day; past the quota a person's questions are refused until the next UTC midnight. A question still running counts once its record is written.
+How many tokens, in and out, one person may use a day across hubs, a wiki-wide setting. The day is the UTC day; past the quota a person's questions are refused until the next UTC midnight. A question still running counts once its record is written.
 _Avoid_: credit, budget (that is the hub's); the person is told of "today's allowance"
 
 **Daily token budget**:
-How many tokens, in and out, all the members of one hub may use together a day, a setting of the installation, counted like the daily token quota. Past it every question in the hub is refused until the next UTC midnight, whoever asks.
+How many tokens, in and out, all the members of one hub may use together a day, a wiki-wide setting, counted like the daily token quota. Past it every question in the hub is refused until the next UTC midnight, whoever asks.
 _Avoid_: quota (that is the person's), hub limit, cap
 
 **Questions per minute**:
-How many questions one person may post in the last 60 seconds, across hubs, a setting of the installation. A question past it is refused until a minute after the oldest of those counted; a refused question is not counted.
+How many questions one person may post in the last 60 seconds, across hubs, a wiki-wide setting. A question past it is refused until a minute after the oldest of those counted; a refused question is not counted.
 _Avoid_: rate limit (unqualified, that is also the limit per network address), throttle
 
 **Longest question**:
-How many characters a question may have, a setting of the installation. The question box counts the characters near it and stops at it; the server refuses a longer question with the same sentence, giving its length.
+How many characters a question may have, a wiki-wide setting. The question box counts the characters near it and stops at it; the server refuses a longer question with the same sentence, giving its length.
 _Avoid_: question length limit, max length, character limit
+
+### The installation
+
+**Backup**:
+One file holding the wiki's database and its attachment files, taken one after the other while the wiki runs, encrypted to a public key whose private half only the operator holds, away from the server. It is made without being asked anything, so it can be scheduled, and never unencrypted; it never holds the data keys. A restore brings the database and the attachments back together, and needs the private key and the data keys of the installation the backup came from, saying so when the data keys do not fit. Where backups are kept, and for how long, is the organisation's choice.
+_Avoid_: dump, snapshot, export (that is a person's own data, or a hub's question records)
+
+**Operator**:
+The person who runs the installation on the server: sets it up, starts and upgrades it, makes and restores backups, and adds data keys and re-encrypts what is stored. Not a user of the wiki, and has no account in it; an act of theirs that is a security event names the operator, not a user.
+_Avoid_: system administrator (that is a user of the wiki), admin, ops, sysadmin

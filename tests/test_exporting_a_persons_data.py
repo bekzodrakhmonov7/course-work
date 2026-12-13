@@ -9,7 +9,7 @@ import json
 
 from tests.api import WikiClient, security_events, token_of
 from tests.hubs import remove_member
-from tests.test_pseudonymising_an_account import EMAIL, NAME, a_person_with_data
+from tests.personal_data import EMAIL, NAME, a_person_with_data
 
 
 async def export(client: WikiClient, headers: dict, user_id: str):
@@ -35,15 +35,22 @@ async def test_a_persons_export_holds_their_account_memberships_chats_records_an
     assert chat["hub_id"] == world.hub
     assert [(m["role"], m["content"]) for m in chat["messages"]] == [
         ("user", "When is tea, says alice?"),
-        ("assistant", "Answer"),
+        ("assistant", "Answer."),
     ]
     [record] = data["question_records"]
     assert (record["hub_id"], record["session_id"], record["question"], record["answer"]) == (
         world.hub,
         chat["id"],
         "When is tea, says alice?",
-        "Answer",
+        "Answer [1].",
     )
+    # What the answer was built from: the sentences removed, how the sentences given fitted, and the reranking and
+    # checking models; the evaluation reads them here. The quotes are the documentation's text, not the person's.
+    assert "quotes" not in record
+    assert record["removed"] == []
+    assert len(record["reranking_scores"]) >= 1
+    assert record["reranking_model"] and record["checking_model"]
+    assert (record["from_memory"], record["model_answer"]) == (False, None)
     assert [(v["page_id"], v["hub_id"], v["version_number"]) for v in data["page_versions"]] == [
         (world.page, world.hub, 1)
     ]

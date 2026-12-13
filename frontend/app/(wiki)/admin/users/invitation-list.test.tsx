@@ -28,7 +28,13 @@ function withInvitations() {
   return signedInFakeApi({
     currentUser: systemAdministrator(),
     invitations: [
-      fakeInvitation({ email: "late@example.com", role: "user", expires_at: fromNow(-5), invited_by: colleague }),
+      fakeInvitation({
+        email: "late@example.com",
+        role: "user",
+        expires_at: fromNow(-5),
+        expired: true,
+        invited_by: colleague,
+      }),
       fakeInvitation({ email: "waiting@example.com", role: "admin", expires_at: fromNow(40), invited_by: colleague }),
     ],
   });
@@ -81,21 +87,13 @@ describe("the invitation list on the users page", () => {
     }
   });
 
-  it("leaves out accepted and revoked invitations, and is absent when nothing is waiting", async () => {
-    const { api } = signedInFakeApi({
-      currentUser: systemAdministrator(),
-      invitations: [
-        fakeInvitation({ email: "joined@example.com", status: "accepted" }),
-        fakeInvitation({ email: "withdrawn@example.com", status: "revoked" }),
-      ],
-    });
+  it("is absent when the server lists no invitation waiting", async () => {
+    const { api } = signedInFakeApi({ currentUser: systemAdministrator(), invitations: [] });
 
     renderWithApi(<AdminUsersPage />, api);
     await screen.findByText("root@example.com");
 
     await waitFor(() => expect(screen.queryByRole("region", { name: "Invitations" })).toBeNull());
-    expect(screen.queryByText("joined@example.com")).toBeNull();
-    expect(screen.queryByText("withdrawn@example.com")).toBeNull();
   });
 
   it("an invited address is not among the users", async () => {
@@ -108,9 +106,16 @@ describe("the invitation list on the users page", () => {
   });
 
   it("sending again asks the API for a new link and says the earlier one no longer works", async () => {
-    const { api } = withInvitations();
-    const resend = vi.spyOn(api.invitations, "resend");
+    const { api, user } = withInvitations();
     const late = api.state.invitations[0];
+    // The server starts the link's lifetime anew and answers with the invitation, sent last by the one who resent it.
+    const resend = vi.spyOn(api.invitations, "resend").mockImplementation(async () =>
+      Object.assign(late, {
+        expires_at: fromNow(72),
+        expired: false,
+        invited_by: { id: user.id, email: user.email, full_name: user.full_name },
+      })
+    );
 
     renderWithApi(<AdminUsersPage />, api);
     fireEvent.click(within(await invitationRow("late@example.com")).getByRole("button", { name: "Send again" }));
@@ -197,6 +202,10 @@ describe("the invitation list on the users page", () => {
 
   it("inviting an address that already has an invitation says to send it again, and after a revoke it can be invited", async () => {
     const { api } = withInvitations();
+    api.refuse(
+      "invitations.create",
+      new ApiError("This email address already has an invitation. Send it again instead of inviting anew", 409)
+    );
 
     renderWithApi(<AdminUsersPage />, api);
     await invitationRow("late@example.com");
@@ -210,6 +219,7 @@ describe("the invitation list on the users page", () => {
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     fireEvent.click(within(await invitationRow("late@example.com")).getByRole("button", { name: "Revoke" }));
     await screen.findByText(/late@example\.com revoked/);
+    api.allow("invitations.create");
     fireEvent.click(screen.getByRole("button", { name: /invite$/i }));
     fireEvent.change(screen.getByLabelText("Email"), { target: { value: "late@example.com" } });
     fireEvent.click(screen.getByRole("button", { name: "Send invitation" }));

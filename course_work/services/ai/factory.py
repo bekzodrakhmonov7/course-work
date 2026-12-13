@@ -7,9 +7,10 @@ import importlib
 from functools import cache
 from typing import Any
 
-from course_work.config import get_settings
+from course_work.services.assistant_settings import PROMPT_MAX_TOKENS
 
 from .providers import KINDS, Provider
+from .tei import CheckingClient, RerankingClient
 
 # The tokens left beside the longest prompt for the answer, where a provider must be told how many its model holds.
 ANSWER_ROOM_TOKENS = 4096
@@ -24,14 +25,27 @@ class Use(enum.Enum):
     embedding = "embedding"
 
 
+class InstallationUse(enum.Enum):
+    """What a model of the whole installation is asked for, by no hub's choice (`providers.INSTALLATION_PURPOSES`)."""
+
+    # Judging how well each sentence found fits a question: the reranking model.
+    reranking = "reranking"
+    # Judging whether a sentence of an answer follows from its quotes: the checking model.
+    checking = "verification"
+
+
 def _resolve_class(path: str) -> Any:
     module_name, _, attr = path.partition(":")
     return getattr(importlib.import_module(module_name), attr)
 
 
 @cache
-def build_client(provider: Provider, model: str, use: Use) -> Any:
+def build_client(provider: Provider, model: str, use: Use | InstallationUse) -> Any:
     """The client of `provider`'s `model` for `use`, built once and reused: it holds nothing of a hub."""
+    if use is InstallationUse.reranking:
+        return RerankingClient(provider.address, model)
+    if use is InstallationUse.checking:
+        return CheckingClient(provider.address, model)
     kind = KINDS[provider.kind]
     if use is Use.embedding:
         class_path, model_kwarg = kind.embedding_class_path, kind.embedding_model_kwarg
@@ -42,8 +56,8 @@ def build_client(provider: Provider, model: str, use: Use) -> Any:
     if not class_path:
         raise ValueError(f"Provider {provider.name} has no client for {use.value}")
     kwargs: dict[str, Any] = {model_kwarg: model}
-    if key_kwarg and provider.key_file:
-        kwargs[key_kwarg] = provider.key_file.read_text(encoding="utf-8").strip()
+    if key_kwarg and provider.key:
+        kwargs[key_kwarg] = provider.key
     if base_url_kwarg and (address := provider.address or kind.default_base_url):
         kwargs[base_url_kwarg] = address
     # 0, so the same question over the same sources is answered, and the same passage judged, the same way each time;
@@ -61,5 +75,5 @@ def build_client(provider: Provider, model: str, use: Use) -> Any:
     if use is not Use.embedding and kind.llm_asked_for_usage:
         kwargs["stream_usage"] = True
     if use is not Use.embedding and kind.llm_context_kwarg:
-        kwargs[kind.llm_context_kwarg] = get_settings().prompt_max_tokens + ANSWER_ROOM_TOKENS
+        kwargs[kind.llm_context_kwarg] = (provider.prompt_max_tokens or PROMPT_MAX_TOKENS) + ANSWER_ROOM_TOKENS
     return _resolve_class(class_path)(**kwargs)

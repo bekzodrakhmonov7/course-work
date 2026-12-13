@@ -21,7 +21,7 @@ from course_work.hub_access import (
     NotAMember,
     NotCreatorOrHubAdministrator,
 )
-from course_work.models import Hub, HubMembership, ModelPolicy, HubRole, SwitchedOffProvider, User
+from course_work.models import Hub, HubMembership, ModelPolicy, HubRole, RegisteredProvider, User
 from course_work.services.pages import PageNotFound
 from tests import api
 from tests.wiki import Wiki, add_user
@@ -195,7 +195,9 @@ async def _indexed_by_the_cloud(wiki: Wiki) -> None:
 async def _switch_the_cloud_off(wiki: Wiki) -> None:
     """The cloud provider switched off, through another session: a hub indexed by it is without its embedding model."""
     async with wiki.sessions() as other:
-        other.add(SwitchedOffProvider(provider="cloud"))
+        await other.execute(
+            update(RegisteredProvider).where(RegisteredProvider.name == "cloud").values(switched_on=False)
+        )
         await other.commit()
 
 

@@ -1,7 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { useAuth } from "@/components/auth-provider";
 import { createFakeApi, fakeInvitation, fakeUser, type FakeApi } from "@/lib/api/fake";
+import { ApiError } from "@/lib/api/errors";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
+import { passwordRefused } from "@/test/refusals";
 import AcceptInvitationPage from "./page";
 
 const navigation = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn(), query: "" }));
@@ -34,6 +37,14 @@ function invitedNina(seed: Parameters<typeof createFakeApi>[0] = {}): FakeApi {
   });
 }
 
+/** The browser's session, once it is known: none, or the one the page signed it in with. */
+function Session() {
+  const { user, isLoading } = useAuth();
+  if (isLoading) return null;
+  if (!user) return <p>Signed out</p>;
+  return <p>{`${user.set_up_due ? "Set-up" : "Ordinary"} session of ${user.email}`}</p>;
+}
+
 const nameField = () => screen.getByLabelText("Full name") as HTMLInputElement;
 const passwordField = () => screen.getByLabelText("Password") as HTMLInputElement;
 const type = (field: HTMLInputElement, value: string) => fireEvent.change(field, { target: { value } });
@@ -41,9 +52,10 @@ const submit = () => fireEvent.click(screen.getByRole("button", { name: "Accept 
 const requirement = (text: string | RegExp) => screen.getByText(text).closest("li")!.getAttribute("data-state");
 
 describe("AcceptInvitationPage", () => {
-  it("shows the password requirements and checks them as the person types", () => {
+  it("shows the password requirements and checks them as the person types", async () => {
     renderWithApi(<AcceptInvitationPage />, invitedNina());
 
+    expect(await screen.findByText("12 to 128 characters long")).toBeTruthy();
     expect(requirement("12 to 128 characters long")).toBe("pending");
     expect(requirement("Does not contain your name")).toBe("pending");
     expect(screen.getByText(/does not contain your email address/i)).toBeTruthy();
@@ -65,9 +77,30 @@ describe("AcceptInvitationPage", () => {
     expect(requirement("Does not contain your email address (checked when you submit)")).toBe("pending");
   });
 
+  it("judges the length by the password rule in force and sends a password it allows", async () => {
+    const api = invitedNina({ passwordRule: { shortest: 8, longest: 64 } });
+    renderWithApi(<AcceptInvitationPage />, api);
+
+    type(nameField(), "Nina Novak");
+    type(passwordField(), "river-gate");
+    expect(await screen.findByText("8 to 64 characters long")).toBeTruthy();
+    expect(requirement("8 to 64 characters long")).toBe("met");
+    submit();
+
+    await waitFor(() => expect(navigation.replace).toHaveBeenCalledWith("/dashboard"));
+  });
+
   it("makes the person a user, signs them in and opens the wiki", async () => {
     const api = invitedNina();
-    renderWithApi(<AcceptInvitationPage />, api);
+    renderWithApi(
+      <>
+        <AcceptInvitationPage />
+        <Session />
+      </>,
+      api
+    );
+
+    expect(await screen.findByText("Signed out")).toBeTruthy();
 
     type(nameField(), "Nina Novak");
     type(passwordField(), PASSWORD);
@@ -78,28 +111,35 @@ describe("AcceptInvitationPage", () => {
     expect(nina).toMatchObject({ full_name: "Nina Novak", role: "admin", is_active: true });
     // The browser's session is Nina's, an ordinary one.
     expect(api.state.currentUser).toBe(nina);
-    expect(api.state.setUpSession).toBe(false);
+    expect(screen.getByText("Ordinary session of nina@example.com")).toBeTruthy();
     expect(api.state.invitations[0].status).toBe("accepted");
   });
 
-  it("while two-step sign-in is required, opens the wiki with a set-up session, which shows set-up there", async () => {
-    const api = invitedNina({ requirement: "required" });
-    renderWithApi(<AcceptInvitationPage />, api);
+  it("opens the wiki with the set-up session the server gives while two-step sign-in is required", async () => {
+    const api = invitedNina({ requirement: "required", setUpSession: true });
+    renderWithApi(
+      <>
+        <AcceptInvitationPage />
+        <Session />
+      </>,
+      api
+    );
+
+    expect(await screen.findByText("Signed out")).toBeTruthy();
 
     type(nameField(), "Nina Novak");
     type(passwordField(), PASSWORD);
     submit();
 
     await waitFor(() => expect(navigation.replace).toHaveBeenCalledWith("/dashboard"));
-    const nina = api.state.users.find((u) => u.email === "nina@example.com")!;
-    expect(api.state.currentUser).toBe(nina);
-    expect(api.state.setUpSession).toBe(true);
+    expect(screen.getByText("Set-up session of nina@example.com")).toBeTruthy();
   });
 
   it("does not send a password that fails a requirement it can check itself", async () => {
     const api = invitedNina();
     const accept = vi.spyOn(api.invitations, "accept");
     renderWithApi(<AcceptInvitationPage />, api);
+    await screen.findByText("12 to 128 characters long");
 
     type(nameField(), "Nina Novak");
     type(passwordField(), "short");
@@ -110,7 +150,8 @@ describe("AcceptInvitationPage", () => {
   });
 
   it("tells the person after submitting that the password is on the list of unsafe passwords, and lets them try again", async () => {
-    const api = invitedNina({ unsafePasswords: ["password1234"] });
+    const api = invitedNina();
+    api.refuse("invitations.accept", passwordRefused("unsafe", "The password is on the list of unsafe passwords"));
     renderWithApi(<AcceptInvitationPage />, api);
 
     type(nameField(), "Nina Novak");
@@ -123,6 +164,7 @@ describe("AcceptInvitationPage", () => {
     expect(navigation.replace).not.toHaveBeenCalled();
     expect(api.state.invitations[0].status).toBe("pending");
 
+    api.allow("invitations.accept");
     type(passwordField(), PASSWORD);
     expect(requirement(/not on the list of unsafe passwords/i)).toBe("pending");
     submit();
@@ -130,7 +172,12 @@ describe("AcceptInvitationPage", () => {
   });
 
   it("marks the requirement about the email address once the server, which knows the invited address, refuses", async () => {
-    renderWithApi(<AcceptInvitationPage />, invitedNina());
+    const api = invitedNina();
+    api.refuse(
+      "invitations.accept",
+      passwordRefused("contains_email", "The password must not contain your email address")
+    );
+    renderWithApi(<AcceptInvitationPage />, api);
 
     type(nameField(), "N. Novak");
     type(passwordField(), "nina-is-my-secret");
@@ -140,13 +187,14 @@ describe("AcceptInvitationPage", () => {
     expect(requirement("Does not contain your email address")).toBe("unmet");
   });
 
-  it.each([
-    ["unknown", (api: FakeApi) => void (api.state.invitationTokens = {})],
-    ["used", (api: FakeApi) => void (api.state.invitations[0].status = "accepted")],
-    ["expired", (api: FakeApi) => void (api.state.invitations[0].expires_at = new Date(Date.now() - 1000).toISOString())],
-  ])("shows the one 'no longer valid' message for a link that is %s", async (_why, spoil) => {
+  it("shows the one 'no longer valid' message once the server refuses the link as no longer valid", async () => {
     const api = invitedNina();
-    spoil(api);
+    api.refuse(
+      "invitations.accept",
+      new ApiError("This invitation is no longer valid. Ask a system administrator for a new one", 410, undefined, {
+        code: "invitation_not_valid",
+      })
+    );
     renderWithApi(<AcceptInvitationPage />, api);
 
     type(nameField(), "Nina Novak");

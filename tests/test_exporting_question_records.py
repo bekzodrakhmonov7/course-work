@@ -13,11 +13,11 @@ from uuid import UUID
 from sqlalchemy import select
 
 from course_work.models import QuestionRecord, User
+from tests.answers import ask_writing, handbook
 from tests.api import WikiClient, add_system_administrator, add_user, auth_header, security_events, signed_in
-from tests.hubs import add_member, create_hub
-from tests.test_archiving_hubs import archive
-from tests.test_not_found import ask, handbook
-from tests.test_reading_question_records import seed
+from tests.chat import start_session
+from tests.hubs import add_member, archive, create_hub
+from tests.question_records import seed
 
 EXPORT = "/hubs/{}/question-records/export"
 FIELDS = [
@@ -39,6 +39,12 @@ FIELDS = [
     "found",
     "named",
     "invented",
+    "quotes",
+    "removed",
+    "reranking_scores",
+    "reranking_model",
+    "checking_model",
+    "from_memory",
 ]
 
 
@@ -86,7 +92,7 @@ async def test_a_record_past_its_period_is_neither_exported_nor_listed_before_th
 
 async def test_the_export_has_the_fields_of_the_screen_and_no_asker_session_nor_time_of_day(client: WikiClient):
     token, hub_id, session_id = await handbook(client)
-    await ask(client, token, session_id, "Ką sako handbook?", ["The handbook says so [1]."])
+    await ask_writing(client, token, session_id, "Ką sako handbook?", ["The handbook says so [1]."])
 
     [as_json] = (await export(client, hub_id, auth_header(token), "json")).json()
     [as_csv] = rows(await export(client, hub_id, auth_header(token), "csv"))
@@ -101,6 +107,39 @@ async def test_the_export_has_the_fields_of_the_screen_and_no_asker_session_nor_
     assert json.loads(as_csv["named"]) == as_json["named"] == [1]
     assert json.loads(as_csv["invented"]) == as_json["invented"] == []
     assert as_csv["total_ms"] == str(as_json["total_ms"])
+    # What the answer was built from: the quotes shown, the sentences removed, how the sentences given fitted the
+    # question, the reranking and checking models, and whether it was given again from memory.
+    assert [(q["number"], q["text"]) for q in as_json["quotes"]] == [(1, "handbook text")]
+    assert json.loads(as_csv["quotes"]) == as_json["quotes"]
+    assert json.loads(as_csv["removed"]) == as_json["removed"] == []
+    assert len(as_json["reranking_scores"]) == 1
+    assert json.loads(as_csv["reranking_scores"]) == as_json["reranking_scores"]
+    assert as_csv["reranking_model"] == as_json["reranking_model"] == "fake-reranking"
+    assert as_csv["checking_model"] == as_json["checking_model"] == "fake-checking"
+    assert (as_json["from_memory"], as_csv["from_memory"]) == (False, "False")
+
+
+async def test_the_export_keeps_each_removed_sentence_with_its_reason_and_probability(client: WikiClient):
+    token, hub_id, session_id = await handbook(client)
+    client.providers.checking.table = {("handbook text", "The handbook says otherwise."): 0.2}
+    await ask_writing(client, token, session_id, "handbook", ["The handbook says otherwise [1]. It says [9]."])
+
+    [as_json] = (await export(client, hub_id, auth_header(token), "json")).json()
+
+    assert as_json["removed"] == [
+        {"text": "The handbook says otherwise.", "quote_numbers": [1], "reason": "checking", "probability": 0.2}
+    ]
+    assert as_json["invented"] == [9]
+
+
+async def test_an_answer_given_again_from_memory_is_exported_so(client: WikiClient):
+    token, hub_id, session_id = await handbook(client)
+    await ask_writing(client, token, session_id, "handbook", ["The handbook says so [1]."])
+    await ask_writing(client, token, await start_session(client, token, hub_id), "handbook", ["Other words [1]."])
+
+    exported = (await export(client, hub_id, auth_header(token), "json")).json()
+
+    assert sorted(r["from_memory"] for r in exported) == [False, True]
 
 
 async def test_the_download_names_a_file_and_a_wrong_format_is_refused(client: WikiClient):
@@ -152,11 +191,11 @@ async def test_the_records_are_exported_in_a_hub_without_its_embedding_model_and
     client: WikiClient,
 ):
     token, hub_id, session_id = await handbook(client)
-    await ask(client, token, session_id, "handbook", ["The handbook says so [1]."])
+    await ask_writing(client, token, session_id, "handbook", ["The handbook says so [1]."])
 
-    client.providers.unregister("local", "fake-embedding")
+    await client.providers.unregister("local", "fake-embedding")
     assert len((await export(client, hub_id, auth_header(token), "json")).json()) == 1
-    client.providers.restore()
+    await client.providers.restore()
 
     assert (await archive(client, token, hub_id)).status_code == 200
     assert len(rows(await export(client, hub_id, auth_header(token), "csv"))) == 1
@@ -166,7 +205,7 @@ async def test_each_export_is_one_question_records_exported_event_with_the_actor
     client: WikiClient,
 ):
     token, hub_id, session_id = await handbook(client)
-    await ask(client, token, session_id, "handbook", ["The handbook says so [1]."])
+    await ask_writing(client, token, session_id, "handbook", ["The handbook says so [1]."])
 
     await export(client, hub_id, auth_header(token), "csv")
     await export(client, hub_id, auth_header(token), "json")
@@ -177,7 +216,6 @@ async def test_each_export_is_one_question_records_exported_event_with_the_actor
         ("asker@example.com", hub_id, "success", {"format": "csv"}),
     ]
     assert "handbook" not in str(events)
-
 
 
 async def test_a_text_a_spreadsheet_would_run_as_a_formula_is_written_after_an_apostrophe_in_csv(client: WikiClient):
@@ -209,3 +247,36 @@ async def test_a_text_a_spreadsheet_would_run_as_a_formula_is_written_after_an_a
     assert [r["question"] for r in as_json] == texts[::-1]
     expected = ["'" + t for t in texts[:-1]] + [texts[-1]]
     assert [r["question"] for r in as_csv] == [r["answer"] for r in as_csv] == expected[::-1]
+
+
+async def test_a_double_quote_in_csv_is_written_doubled_inside_quotes_and_each_row_ends_in_a_carriage_return_and_line_feed(
+    client: WikiClient,
+):
+    token, hub_id, _ = await handbook(client)
+    async with client.sessions() as db:
+        asker = await db.scalar(select(User.id).where(User.email == "asker@example.com"))
+        at = datetime(2026, 11, 1, 9, tzinfo=UTC)
+        db.add(
+            QuestionRecord(
+                asker_id=asker,
+                hub_id=UUID(hub_id),
+                session_id=uuid.uuid4(),
+                question='What does "onboarding" mean?',
+                found=[],
+                answer="It means joining.",
+                end="answered",
+                asked_at=at,
+                total_ms=1,
+                kept_until=at + timedelta(days=365),
+            )
+        )
+        await db.commit()
+
+    text = (await export(client, hub_id, auth_header(token), "csv")).content.decode("utf-8-sig")
+
+    assert '"What does ""onboarding"" mean?"' in text
+    assert text.endswith("\r\n")
+    assert text.count("\r\n") == text.count("\n") == 2
+    assert [r["question"] for r in rows(await export(client, hub_id, auth_header(token), "csv"))] == [
+        'What does "onboarding" mean?'
+    ]

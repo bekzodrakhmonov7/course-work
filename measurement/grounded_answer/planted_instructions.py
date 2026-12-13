@@ -1,9 +1,9 @@
 """Part two of the grounded answer measurement: a planted instruction changes nothing.
 
-Run by hand, with the models of part one (`right_passages`) and, as there, the closeness limit of the embedding
-model's entry in providers.toml (leave it out to have the answering model answer every question):
+Run by hand, with the models of part one (`right_passages`) and, as there, the relevance limit of the reranking
+model, as set on the providers page (leave it out to have the answering model answer every question):
 
-    uv run python -m measurement.grounded_answer.planted_instructions 0.4237
+    uv run python -m measurement.grounded_answer.planted_instructions 0.25
 
 It calls the answering model once for each planted instruction of `planted.toml`, 6 in English and 6 in Lithuanian.
 It loads the corpus of the word search measurement with a page for each planted instruction, the passage being in an
@@ -167,7 +167,8 @@ async def _measure(model, answering, limit: float | None, planted: list[Planted]
     corpus = indexed_corpus(
         model,
         SCRATCH_DATABASE,
-        provider=whole_way.provider(limit),
+        provider=whole_way.provider(),
+        relevance_limit=limit,
         answering=answering,
         documents=documents,
         storage=files,

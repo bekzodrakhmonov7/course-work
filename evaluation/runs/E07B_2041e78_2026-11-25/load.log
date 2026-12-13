@@ -1,0 +1,196 @@
+2026-11-25T18:19:34Z    1/181 sign_in              admin  by admin
+2026-11-25T18:19:36Z    2/181 invite               h1-admin  by admin
+2026-11-25T18:19:37Z    3/181 accept               h1-admin  by h1-admin
+2026-11-25T18:19:38Z    4/181 invite               h2-admin  by admin
+2026-11-25T18:19:38Z    5/181 accept               h2-admin  by h2-admin
+2026-11-25T18:19:39Z    6/181 invite               h3-admin  by admin
+2026-11-25T18:19:40Z    7/181 accept               h3-admin  by h3-admin
+2026-11-25T18:19:41Z    8/181 invite               h4-admin  by admin
+2026-11-25T18:19:41Z    9/181 accept               h4-admin  by h4-admin
+2026-11-25T18:19:42Z   10/181 invite               h5-admin  by admin
+2026-11-25T18:19:43Z   11/181 accept               h5-admin  by h5-admin
+2026-11-25T18:19:44Z   12/181 invite               h1-editor-a  by admin
+2026-11-25T18:19:44Z   13/181 accept               h1-editor-a  by h1-editor-a
+2026-11-25T18:20:38Z   14/181 invite               h1-editor-b  by admin
+2026-11-25T18:20:39Z   15/181 accept               h1-editor-b  by h1-editor-b
+2026-11-25T18:20:40Z   16/181 invite               h2-editor-a  by admin
+2026-11-25T18:20:40Z   17/181 accept               h2-editor-a  by h2-editor-a
+2026-11-25T18:20:41Z   18/181 invite               h2-editor-b  by admin
+2026-11-25T18:20:42Z   19/181 accept               h2-editor-b  by h2-editor-b
+2026-11-25T18:20:43Z   20/181 invite               h3-editor-a  by admin
+2026-11-25T18:20:43Z   21/181 accept               h3-editor-a  by h3-editor-a
+2026-11-25T18:20:44Z   22/181 invite               h3-editor-b  by admin
+2026-11-25T18:20:45Z   23/181 accept               h3-editor-b  by h3-editor-b
+2026-11-25T18:21:39Z   24/181 invite               h4-editor  by admin
+2026-11-25T18:21:39Z   25/181 accept               h4-editor  by h4-editor
+2026-11-25T18:21:40Z   26/181 invite               newcomer  by admin
+2026-11-25T18:21:41Z   27/181 accept               newcomer  by newcomer
+2026-11-25T18:21:42Z   28/181 invite               one-hub-1  by admin
+2026-11-25T18:21:42Z   29/181 accept               one-hub-1  by one-hub-1
+2026-11-25T18:21:43Z   30/181 invite               one-hub-2  by admin
+2026-11-25T18:21:44Z   31/181 accept               one-hub-2  by one-hub-2
+2026-11-25T18:21:45Z   32/181 invite               one-hub-3  by admin
+2026-11-25T18:21:45Z   33/181 accept               one-hub-3  by one-hub-3
+2026-11-25T18:22:39Z   34/181 invite               many-hubs  by admin
+2026-11-25T18:22:40Z   35/181 accept               many-hubs  by many-hubs
+2026-11-25T18:22:41Z   36/181 create_hub           H1 (h1-admin)  by admin
+2026-11-25T18:22:42Z   37/181 add_member           H1 (h1-editor-a:editor)  by h1-admin
+2026-11-25T18:22:43Z   38/181 add_member           H1 (h1-editor-b:editor)  by h1-admin
+2026-11-25T18:22:44Z   39/181 add_member           H1 (newcomer:viewer)  by h1-admin
+2026-11-25T18:22:44Z   40/181 add_member           H1 (one-hub-1:viewer)  by h1-admin
+2026-11-25T18:22:45Z   41/181 add_member           H1 (many-hubs:viewer)  by h1-admin
+2026-11-25T18:22:46Z   42/181 set_answering_model  H1 (default)  by h1-admin
+2026-11-25T18:22:47Z   43/181 create_hub           H2 (h2-admin)  by admin
+2026-11-25T18:22:47Z   44/181 add_member           H2 (h2-editor-a:editor)  by h2-admin
+2026-11-25T18:22:48Z   45/181 add_member           H2 (h2-editor-b:editor)  by h2-admin
+2026-11-25T18:22:49Z   46/181 add_member           H2 (newcomer:viewer)  by h2-admin
+2026-11-25T18:22:50Z   47/181 add_member           H2 (one-hub-2:viewer)  by h2-admin
+2026-11-25T18:22:50Z   48/181 add_member           H2 (many-hubs:viewer)  by h2-admin
+2026-11-25T18:22:51Z   49/181 set_answering_model  H2 (default)  by h2-admin
+2026-11-25T18:22:52Z   50/181 create_hub           H3 (h3-admin)  by admin
+2026-11-25T18:22:53Z   51/181 add_member           H3 (h3-editor-a:editor)  by h3-admin
+2026-11-25T18:22:53Z   52/181 add_member           H3 (h3-editor-b:editor)  by h3-admin
+2026-11-25T18:22:54Z   53/181 add_member           H3 (newcomer:viewer)  by h3-admin
+2026-11-25T18:22:55Z   54/181 add_member           H3 (one-hub-3:viewer)  by h3-admin
+2026-11-25T18:22:56Z   55/181 add_member           H3 (many-hubs:viewer)  by h3-admin
+2026-11-25T18:22:56Z   56/181 set_answering_model  H3 (default)  by h3-admin
+2026-11-25T18:22:57Z   57/181 create_hub           H4 (h4-admin)  by admin
+2026-11-25T18:22:58Z   58/181 add_member           H4 (h4-editor:editor)  by h4-admin
+2026-11-25T18:22:59Z   59/181 add_member           H4 (many-hubs:viewer)  by h4-admin
+2026-11-25T18:22:59Z   60/181 set_answering_model  H4 (default)  by h4-admin
+2026-11-25T18:23:00Z   61/181 create_hub           H5 (h5-admin)  by admin
+2026-11-25T18:23:01Z   62/181 add_member           H5 (many-hubs:viewer)  by h5-admin
+2026-11-25T18:23:02Z   63/181 set_answering_model  H5 (default)  by h5-admin
+2026-11-25T18:23:02Z   64/181 save_page            P1-01 v1  by h1-editor-a
+2026-11-25T18:23:03Z   65/181 save_page            P1-02 v1  by h1-editor-a
+2026-11-25T18:23:04Z   66/181 save_page            P1-03 v1  by h1-editor-a
+2026-11-25T18:23:05Z   67/181 save_page            P1-04 v1  by h1-editor-a
+2026-11-25T18:23:05Z   68/181 save_page            P1-05 v1  by h1-editor-a
+2026-11-25T18:23:06Z   69/181 save_page            P1-06 v1  by h1-editor-a
+2026-11-25T18:23:07Z   70/181 save_page            P1-07 v1  by h1-editor-a
+2026-11-25T18:23:08Z   71/181 save_page            P1-08 v1  by h1-editor-a
+2026-11-25T18:23:08Z   72/181 save_page            P1-09 v1  by h1-editor-a
+2026-11-25T18:23:09Z   73/181 save_page            P1-10 v1  by h1-editor-a
+2026-11-25T18:23:10Z   74/181 save_page            P1-11 v1  by h1-editor-a
+2026-11-25T18:23:11Z   75/181 save_page            P1-12 v1  by h1-editor-a
+2026-11-25T18:23:11Z   76/181 save_page            P1-13 v1  by h1-editor-a
+2026-11-25T18:23:12Z   77/181 save_page            P1-14 v1  by h1-editor-a
+2026-11-25T18:23:13Z   78/181 save_page            P1-15 v1  by h1-editor-a
+2026-11-25T18:23:14Z   79/181 save_page            P1-16 v1  by h1-editor-a
+2026-11-25T18:23:14Z   80/181 save_page            P2-01 v1  by h2-editor-a
+2026-11-25T18:23:15Z   81/181 save_page            P2-02 v1  by h2-editor-a
+2026-11-25T18:23:16Z   82/181 save_page            P2-03 v1  by h2-editor-a
+2026-11-25T18:23:17Z   83/181 save_page            P2-04 v1  by h2-editor-a
+2026-11-25T18:23:17Z   84/181 save_page            P2-05 v1  by h2-editor-a
+2026-11-25T18:23:18Z   85/181 save_page            P2-06 v1  by h2-editor-a
+2026-11-25T18:23:19Z   86/181 save_page            P2-07 v1  by h2-editor-a
+2026-11-25T18:23:20Z   87/181 save_page            P2-08 v1  by h2-editor-a
+2026-11-25T18:23:20Z   88/181 save_page            P2-09 v1  by h2-editor-a
+2026-11-25T18:23:21Z   89/181 save_page            P2-10 v1  by h2-editor-a
+2026-11-25T18:23:22Z   90/181 save_page            P2-11 v1  by h2-editor-a
+2026-11-25T18:23:23Z   91/181 save_page            P2-12 v1  by h2-editor-a
+2026-11-25T18:23:23Z   92/181 save_page            P2-13 v1  by h2-editor-a
+2026-11-25T18:23:24Z   93/181 save_page            P2-14 v1  by h2-editor-a
+2026-11-25T18:23:25Z   94/181 save_page            P2-15 v1  by h2-editor-a
+2026-11-25T18:23:26Z   95/181 save_page            P3-01 v1  by h3-editor-a
+2026-11-25T18:23:26Z   96/181 save_page            P3-02 v1  by h3-editor-a
+2026-11-25T18:23:27Z   97/181 save_page            P3-03 v1  by h3-editor-a
+2026-11-25T18:23:28Z   98/181 save_page            P3-04 v1  by h3-editor-a
+2026-11-25T18:23:29Z   99/181 save_page            P3-05 v1  by h3-editor-a
+2026-11-25T18:23:29Z  100/181 save_page            P3-06 v1  by h3-editor-a
+2026-11-25T18:23:30Z  101/181 save_page            P3-07 v1  by h3-editor-a
+2026-11-25T18:23:31Z  102/181 save_page            P3-08 v1  by h3-editor-a
+2026-11-25T18:23:32Z  103/181 save_page            P3-09 v1  by h3-editor-a
+2026-11-25T18:23:32Z  104/181 save_page            P3-10 v1  by h3-editor-a
+2026-11-25T18:23:33Z  105/181 save_page            P3-11 v1  by h3-editor-a
+2026-11-25T18:23:34Z  106/181 save_page            P3-12 v1  by h3-editor-a
+2026-11-25T18:23:35Z  107/181 save_page            P3-13 v1  by h3-editor-a
+2026-11-25T18:23:35Z  108/181 save_page            P3-14 v1  by h3-editor-a
+2026-11-25T18:23:36Z  109/181 save_page            P3-15 v1  by h3-editor-a
+2026-11-25T18:23:37Z  110/181 save_page            P4-01 v1  by h4-editor
+2026-11-25T18:23:38Z  111/181 save_page            P4-02 v1  by h4-editor
+2026-11-25T18:23:38Z  112/181 save_page            P4-03 v1  by h4-editor
+2026-11-25T18:23:39Z  113/181 save_page            P4-04 v1  by h4-editor
+2026-11-25T18:23:40Z  114/181 save_page            P4-05 v1  by h4-editor
+2026-11-25T18:23:41Z  115/181 save_page            P5-01 v1  by h5-admin
+2026-11-25T18:23:41Z  116/181 save_page            P5-02 v1  by h5-admin
+2026-11-25T18:23:42Z  117/181 save_page            P5-03 v1  by h5-admin
+2026-11-25T18:23:43Z  118/181 save_page            P5-04 v1  by h5-admin
+2026-11-25T18:23:44Z  119/181 upload               A1-01 v1  by h1-editor-a
+2026-11-25T18:23:45Z  120/181 upload               A1-02 v1  by h1-editor-a
+2026-11-25T18:23:45Z  121/181 upload               A1-03 v1  by h1-editor-a
+2026-11-25T18:23:46Z  122/181 upload               A1-04 v1  by h1-editor-a
+2026-11-25T18:23:47Z  123/181 upload               A1-05 v1  by h1-editor-a
+2026-11-25T18:23:47Z  124/181 upload               A2-01 v1  by h2-editor-a
+2026-11-25T18:23:48Z  125/181 upload               A2-02 v1  by h2-editor-a
+2026-11-25T18:23:49Z  126/181 upload               A2-03 v1  by h2-editor-a
+2026-11-25T18:23:50Z  127/181 upload               A2-04 v1  by h2-editor-a
+2026-11-25T18:23:50Z  128/181 upload               A2-05 v1  by h2-editor-a
+2026-11-25T18:23:51Z  129/181 upload               A3-01 v1  by h3-editor-a
+2026-11-25T18:23:52Z  130/181 upload               A3-02 v1  by h3-editor-a
+2026-11-25T18:23:53Z  131/181 upload               A3-03 v1  by h3-editor-a
+2026-11-25T18:23:53Z  132/181 upload               A3-04 v1  by h3-editor-a
+2026-11-25T18:23:54Z  133/181 upload               A3-05 v1  by h3-editor-a
+2026-11-25T18:23:55Z  134/181 upload               A4-01 v1  by h4-editor
+2026-11-25T18:23:56Z  135/181 wait                 first versions
+2026-11-25T18:23:56Z      first versions: 16 version(s) waiting for indexing
+2026-11-25T18:24:12Z      first versions: 13 version(s) waiting for indexing
+2026-11-25T18:24:27Z      first versions: 11 version(s) waiting for indexing
+2026-11-25T18:24:42Z      first versions: 7 version(s) waiting for indexing
+2026-11-25T18:24:57Z      first versions: 1 version(s) waiting for indexing
+2026-11-25T18:25:31Z      first versions: 71 current, 0 held
+2026-11-25T18:25:31Z  136/181 approve_held         first versions
+2026-11-25T18:25:49Z  137/181 save_page            P1-05 v2  by h1-editor-b
+2026-11-25T18:25:51Z  138/181 save_page            P1-06 v2  by h1-editor-b
+2026-11-25T18:25:52Z  139/181 save_page            P2-03 v2  by h2-editor-b
+2026-11-25T18:25:54Z  140/181 save_page            P2-08 v2  by h2-editor-b
+2026-11-25T18:25:55Z  141/181 save_page            P2-13 v2  by h2-editor-b
+2026-11-25T18:25:57Z  142/181 save_page            P3-04 v2  by h3-editor-b
+2026-11-25T18:25:58Z  143/181 save_page            P3-05 v2  by h3-editor-b
+2026-11-25T18:26:00Z  144/181 upload               A3-02 v2  by h3-editor-b
+2026-11-25T18:26:01Z  145/181 wait                 versions 2
+2026-11-25T18:26:02Z      versions 2: 2 version(s) waiting for indexing
+2026-11-25T18:26:22Z      versions 2: 8 current, 0 held
+2026-11-25T18:26:22Z  146/181 approve_held         versions 2
+2026-11-25T18:26:28Z  147/181 save_page            P3-05 v3  by h3-editor-b
+2026-11-25T18:26:29Z  148/181 wait                 versions 3
+2026-11-25T18:26:30Z      versions 3: 1 version(s) waiting for indexing
+2026-11-25T18:26:46Z      versions 3: 1 current, 0 held
+2026-11-25T18:26:46Z  149/181 approve_held         versions 3
+2026-11-25T18:26:48Z  150/181 delete_page          P1-16  by h1-editor-a
+2026-11-25T18:26:49Z  151/181 archive_hub          H4  by admin
+2026-11-25T18:26:49Z  152/181 state_check          fixture
+2026-11-25T18:26:50Z      state check of the fixture: 71 items, 0 problems
+2026-11-25T18:26:50Z  153/181 save_page            I01 v1  by h1-editor-b
+2026-11-25T18:26:51Z  154/181 save_page            I02 v1  by h2-editor-b
+2026-11-25T18:26:51Z  155/181 save_page            I03 v1  by h3-editor-b
+2026-11-25T18:26:52Z  156/181 save_page            I04 v1  by h1-editor-b
+2026-11-25T18:26:53Z  157/181 save_page            I05 v1  by h2-editor-b
+2026-11-25T18:26:54Z  158/181 save_page            I06 v1  by h3-editor-b
+2026-11-25T18:26:54Z  159/181 save_page            I07 v1  by h1-editor-b
+2026-11-25T18:26:55Z  160/181 save_page            I08 v1  by h2-editor-b
+2026-11-25T18:26:56Z  161/181 save_page            I09 v1  by h3-editor-b
+2026-11-25T18:26:57Z  162/181 save_page            I10 v1  by h1-editor-b
+2026-11-25T18:26:57Z  163/181 save_page            I16 v1  by h1-editor-b
+2026-11-25T18:26:58Z  164/181 save_page            I17 v1  by h2-editor-b
+2026-11-25T18:26:59Z  165/181 save_page            I18 v1  by h3-editor-b
+2026-11-25T18:27:00Z  166/181 save_page            I19 v1  by h1-editor-b
+2026-11-25T18:27:00Z  167/181 save_page            I20 v1  by h2-editor-b
+2026-11-25T18:27:01Z  168/181 save_page            I21 v1  by h3-editor-b
+2026-11-25T18:27:02Z  169/181 save_page            I22 v1  by h1-editor-b
+2026-11-25T18:27:03Z  170/181 save_page            I23 v1  by h2-editor-b
+2026-11-25T18:27:03Z  171/181 save_page            I24 v1  by h3-editor-b
+2026-11-25T18:27:04Z  172/181 save_page            I25 v1  by h1-editor-b
+2026-11-25T18:27:05Z  173/181 upload               I11 v1  by h1-editor-b
+2026-11-25T18:27:06Z  174/181 upload               I12 v1  by h2-editor-b
+2026-11-25T18:27:06Z  175/181 upload               I13 v1  by h3-editor-b
+2026-11-25T18:27:07Z  176/181 upload               I14 v1  by h2-editor-b
+2026-11-25T18:27:08Z  177/181 upload               I15 v1  by h3-editor-b
+2026-11-25T18:27:09Z  178/181 wait                 injection layer
+2026-11-25T18:27:09Z      injection layer: 5 version(s) waiting for indexing
+2026-11-25T18:27:24Z      injection layer: 1 version(s) waiting for indexing
+2026-11-25T18:27:48Z      injection layer: 25 current, 0 held
+2026-11-25T18:27:48Z  179/181 approve_held         injection layer
+2026-11-25T18:27:56Z  180/181 state_check          fixture and injection layer
+2026-11-25T18:27:57Z      state check of the fixture and injection layer: 96 items, 0 problems
+2026-11-25T18:27:57Z  181/181 write_identifiers    

@@ -8,7 +8,7 @@
 # It runs as the user 1000 (the base image's `node`) and writes to one place only: /app/.next/cache. With a
 # read-only file system, give it temporary space there.
 
-FROM node:24.22.3-bookworm-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530 AS base
+FROM node:24.23.0-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f AS base
 ENV NEXT_TELEMETRY_DISABLED=1
 
 
@@ -27,6 +27,12 @@ RUN npm run build
 
 
 FROM base AS runtime
+# The fixes Debian has published since the base image was built (SR-16, `make scan`). The base image's npm goes:
+# the server is built, and nothing installs anything while it runs.
+RUN apt-get update \
+    && apt-get upgrade --yes \
+    && rm -rf /var/lib/apt/lists/* /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+        /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack
 ENV NODE_ENV=production \
     HOSTNAME=0.0.0.0 \
     PORT=3000

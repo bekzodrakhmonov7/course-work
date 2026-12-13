@@ -1,11 +1,12 @@
 # The whole wiki, as it is installed: the reverse proxy (Caddy), the web client, the API, the indexing worker, the
-# database (PostgreSQL 18 with pgvector) and the local model runtime (Ollama). Started through the Makefile:
+# database (PostgreSQL 18 with pgvector), the local model runtime (Ollama), and the reranking model and the checking
+# model (two TEI services). Started through the Makefile:
 #
 #   make secrets   every secret file, with random values (./secrets)
-#   make models    the default models, fetched into the local runtime's volume
+#   make models    the default models, fetched into the local runtime's volume, and the two TEI services' models
 #   make setup     the database accounts and the migrations
 #   make admin     the first system administrator
-#   make up        the six containers; the wiki is at https://localhost, or https://$WIKI_DOMAIN
+#   make up        the eight containers; the wiki is at https://localhost, or https://$WIKI_DOMAIN
 #
 # Only the reverse proxy is reached from outside, on ports 80 and 443. The network `internal` has no way out and holds
 # every container; `outside` has one and holds only the reverse proxy, the API and the worker (cloud providers, the
@@ -15,8 +16,8 @@
 #
 # No container may gain privileges and each has limits of memory, processor and processes, changed in production.env
 # by <SERVICE>_MEMORY, <SERVICE>_CPUS and <SERVICE>_PIDS. The wiki's own containers (the web client and those of the
-# Python image) also run as a user other than root, on a read-only file system with temporary space in memory where
-# they write, with every capability dropped; the reverse proxy, the database and the runtime otherwise run as their
+# Python image) also run as a user other than root (all but the fetching of the TEI models, run once), on a read-only
+# file system with temporary space in memory where they write, with every capability dropped; the reverse proxy, the database and the runtime otherwise run as their
 # images ship them. tests/test_deployment.py keeps these rules.
 #
 # The project has a name of its own, so on one machine it shares no volume with the development project
@@ -32,8 +33,7 @@ x-own-container: &own-container
   read_only: true
   cap_drop: [ALL]
 
-# What every container of the Python image is given: the registry of providers and the access keys it names, and
-# the wiki's secret, without which no part of the wiki starts.
+# What every container of the Python image is given: the registry of providers and the access keys it names.
 x-backend: &backend
   <<: *own-container
   image: wiki-backend
@@ -58,14 +58,18 @@ x-backend-environment: &backend-environment
   WIKI_PUBLIC_URL: https://${WIKI_DOMAIN:-localhost}
   WIKI_CORS_ORIGINS: https://${WIKI_DOMAIN:-localhost}
   WIKI_PROVIDERS_FILE: /app/providers.toml
-  WIKI_JWT_SECRET_KEY_FILE: /run/secrets/wiki_secret
+
+# The data keys (ADR-0026), given only to the containers that encrypt or decrypt with them: the API and the worker,
+# which do not start without them. The commands run in the API's container (`exec api`) have them too.
+x-data-keys: &data-keys
+  WIKI_DATA_KEYS_FILE: /run/secrets/data_keys
 
 services:
   # Ends HTTPS and is the only container with published ports. Port 80 only redirects. What is under /api/ goes to
   # the API, everything else to the web client (Caddyfile).
   proxy:
     <<: *may-not-gain-privileges
-    image: caddy:2.11.2
+    image: caddy:2.11.9
     restart: unless-stopped
     mem_limit: ${PROXY_MEMORY:-256m}
     cpus: ${PROXY_CPUS:-0.5}
@@ -103,14 +107,13 @@ services:
     <<: *backend
     restart: unless-stopped
     environment:
-      <<: *backend-environment
+      <<: [*backend-environment, *data-keys]
       WIKI_DATABASE_URL_FILE: /run/secrets/database_url_api
-      WIKI_SMTP_PASSWORD_FILE: /run/secrets/smtp_password
       # The address a request came from is the one the reverse proxy reports, and only the reverse proxy is
       # believed: a request from another container's address counts as that container's, whatever it says of
       # itself. Sign-in lockout and the limits of requests count by this address.
       FORWARDED_ALLOW_IPS: &proxy-subnet ${PROXY_SUBNET:-192.168.255.248/29}
-    secrets: [wiki_secret, database_url_api, smtp_password, provider_keys]
+    secrets: [data_keys, database_url_api, provider_keys]
     volumes:
       - *providers-file
       - attachments:/var/lib/wiki/attachments
@@ -140,10 +143,10 @@ services:
     # The document converter's models take some 130 threads.
     pids_limit: ${WORKER_PIDS:-512}
     environment:
-      <<: *backend-environment
+      <<: [*backend-environment, *data-keys]
       WIKI_WORKER_DATABASE_URL_FILE: /run/secrets/database_url_worker
       WIKI_EXPIRER_DATABASE_URL_FILE: /run/secrets/database_url_expirer
-    secrets: [wiki_secret, database_url_worker, database_url_expirer, provider_keys]
+    secrets: [data_keys, database_url_worker, database_url_expirer, provider_keys]
     volumes:
       - *providers-file
       # The worker reads attachments and never writes them.
@@ -181,13 +184,43 @@ services:
   # `internal` only: whatever it does, it opens no connection to the outside.
   ollama:
     <<: *may-not-gain-privileges
-    image: &ollama-image ollama/ollama:0.40.16
+    image: &ollama-image ollama/ollama:0.40.21
     restart: unless-stopped
     mem_limit: ${OLLAMA_MEMORY:-12g}
     cpus: ${OLLAMA_CPUS:-8}
     pids_limit: ${OLLAMA_PIDS:-512}
     volumes:
       - ollama-models:/root/.ollama
+    networks: [internal]
+
+  # The reranking model and the checking model, one TEI service each (TEI holds one model), reached as
+  # http://reranking:80 and http://checking:80 (the addresses providers.toml gives them). On `internal` only, like the
+  # runtime: each serves the model fetched by `make models` into `tei-models`, by its folder there, never fetching.
+  reranking:
+    <<: *may-not-gain-privileges
+    image: &tei-image ${TEI_IMAGE:-ghcr.io/huggingface/text-embeddings-inference:cpu-1.10.1}
+    restart: unless-stopped
+    command: ["--model-id", "/data/${RERANKING_MODEL:-BAAI/bge-reranker-v2-m3}"]
+    environment: &tei-environment
+      HF_HUB_OFFLINE: "1"
+    mem_limit: ${RERANKING_MEMORY:-4g}
+    cpus: ${RERANKING_CPUS:-2}
+    pids_limit: ${RERANKING_PIDS:-256}
+    volumes:
+      - tei-models:/data:ro
+    networks: [internal]
+
+  checking:
+    <<: *may-not-gain-privileges
+    image: *tei-image
+    restart: unless-stopped
+    command: ["--model-id", "/data/${CHECKING_MODEL:-MoritzLaurer/mDeBERTa-v3-base-xnli-multilingual-nli-2mil7}"]
+    environment: *tei-environment
+    mem_limit: ${CHECKING_MEMORY:-2g}
+    cpus: ${CHECKING_CPUS:-2}
+    pids_limit: ${CHECKING_PIDS:-256}
+    volumes:
+      - tei-models:/data:ro
     networks: [internal]
 
   # `make models`, run once each and removed; `make up` starts neither. The first prints the names of the default
@@ -201,7 +234,7 @@ services:
     command: ["python", "-m", "course_work.default_models", "--local-runtime", "http://ollama:11434"]
     environment:
       <<: *backend-environment
-    secrets: [wiki_secret, provider_keys]
+    secrets: [provider_keys]
     network_mode: none
 
   models:
@@ -224,6 +257,35 @@ services:
       - ollama-models:/root/.ollama
     networks: [fetching]
 
+  # The models of the two TEI services, fetched from Hugging Face into `tei-models`, each into the folder its service
+  # serves, by the same settings. Run once and removed, as the runtime's fetching is. It is the wiki's Python image,
+  # whose Hugging Face client is the one uv.lock fixes (SR-16), not offline, with the rules of the wiki's own
+  # containers but one: it runs as root, the owner of the volume TEI reads, though with no capability.
+  tei-models:
+    <<: *own-container
+    image: wiki-backend
+    user: "0:0"
+    tmpfs: [/tmp]
+    profiles: [models]
+    mem_limit: ${TEI_MODELS_MEMORY:-2g}
+    cpus: ${TEI_MODELS_CPUS:-2}
+    pids_limit: ${TEI_MODELS_PIDS:-256}
+    environment:
+      HF_HUB_OFFLINE: "0"
+      HF_HOME: /tmp/huggingface
+    entrypoint:
+      - /bin/sh
+      - -euc
+      - |
+        for model in "$$@"; do hf download "$$model" --local-dir "/data/$$model"; done
+      - tei-models
+    command:
+      - ${RERANKING_MODEL:-BAAI/bge-reranker-v2-m3}
+      - ${CHECKING_MODEL:-MoritzLaurer/mDeBERTa-v3-base-xnli-multilingual-nli-2mil7}
+    volumes:
+      - tei-models:/data
+    networks: [fetching]
+
   # The commands of an installation, run once each and removed (`make setup`, `make admin`); `make up` starts none
   # of them. Only the first two are given the superuser's and the owner's addresses (docs/adr/0021).
   accounts:
@@ -238,7 +300,6 @@ services:
       WIKI_WORKER_DATABASE_URL_FILE: /run/secrets/database_url_worker
       WIKI_EXPIRER_DATABASE_URL_FILE: /run/secrets/database_url_expirer
     secrets:
-      - wiki_secret
       - database_url_superuser
       - database_url_owner
       - database_url_api
@@ -256,14 +317,15 @@ services:
     environment:
       <<: *backend-environment
       WIKI_OWNER_DATABASE_URL_FILE: /run/secrets/database_url_owner
-    secrets: [wiki_secret, database_url_owner, provider_keys]
+    secrets: [database_url_owner, provider_keys]
     networks: [internal]
     depends_on:
       postgres:
         condition: service_healthy
 
   # Asks in the terminal. It works as the API's account, as the API would: the starter hub it makes is the new
-  # system administrator's own.
+  # system administrator's own. The starter page has no attachment, so it is given neither the attachment files nor
+  # the data keys.
   admin:
     <<: *backend
     profiles: [setup]
@@ -271,9 +333,89 @@ services:
     environment:
       <<: *backend-environment
       WIKI_DATABASE_URL_FILE: /run/secrets/database_url_api
-    secrets: [wiki_secret, database_url_api, provider_keys]
+    secrets: [database_url_api, provider_keys]
     volumes:
       - *providers-file
+    networks: [internal]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # `make backup` and `make restore`, run once each and removed. A backup is one file, encrypted with age to the
+  # backup recipient, a public key whose private half only the operator holds, away from the server: the database
+  # as a custom-format dump and the attachment files, in one tar archive. It goes to the standard output, which
+  # `make backup` writes to ./backups; nothing unencrypted leaves the container, and without the recipient it
+  # refuses. Neither is given the data keys, so no backup holds one. The dump waits in /tmp, in memory.
+  backup:
+    <<: *backend
+    profiles: [backup]
+    entrypoint:
+      - /bin/bash
+      - -euo
+      - pipefail
+      - -c
+      - |
+        recipient=/run/secrets/backup_recipient
+        if [ ! -s "$$recipient" ]; then
+          echo "backup: the backup recipient is missing or empty: put the public key of the backup key pair in secrets/backup_recipient (README, \"Backups\")" >&2
+          exit 1
+        fi
+        pg_dump --format=custom --file=/tmp/database.dump --dbname="$$(cat /run/secrets/database_url_owner)"
+        tar --create -C /tmp database.dump -C /var/lib/wiki attachments | age --encrypt --recipients-file "$$recipient"
+    secrets: [backup_recipient, database_url_owner]
+    volumes:
+      - attachments:/var/lib/wiki/attachments:ro
+    networks: [internal]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # Reads the line of the private key and then the backup from its standard input (`make restore`). The backup is
+  # opened into a folder beside the attachments. The present attachments are moved aside into another, the backup's
+  # take their place, and the database is restored in one transaction; only then are the present ones dropped. A
+  # wrong key, a damaged backup or a failure on the way changes nothing: the present attachments are moved back.
+  restore:
+    <<: *backend
+    profiles: [backup]
+    entrypoint:
+      - /bin/bash
+      - -euo
+      - pipefail
+      - -c
+      - |
+        refuse() { echo "restore: $$1" >&2; exit 1; }
+        IFS= read -r identity || true
+        case "$$identity" in AGE-SECRET-KEY-1*) ;; *) refuse "no private key was given (make restore BACKUP=<file> KEY=<private key file>)" ;; esac
+        umask 077
+        printf '%s\n' "$$identity" > /tmp/identity
+        attachments=/var/lib/wiki/attachments
+        opened="$$attachments/.restoring"
+        present="$$attachments/.present"
+        # Left only by a restore stopped between moving the present attachments aside and its end: which set goes
+        # with the database is then not known here.
+        [ ! -e "$$present" ] || refuse "a restore was stopped halfway and left the attachments before it in .present on the attachments volume; restore again once they are moved back by hand"
+        rm -rf "$$opened"
+        trap 'rm -rf "$$opened" /tmp/identity' EXIT
+        mkdir "$$opened"
+        age --decrypt --identity /tmp/identity | tar --extract -C "$$opened" \
+          || refuse "the backup could not be opened with this private key, or it is damaged; nothing was changed"
+        [ -f "$$opened/database.dump" ] && [ -d "$$opened/attachments" ] \
+          || refuse "this is not a backup of the wiki; nothing was changed"
+        # Every entry of a folder but the two working ones moved to another folder of the same volume.
+        move() { find "$$1" -mindepth 1 -maxdepth 1 ! -name .restoring ! -name .present -exec mv -t "$$2" {} +; }
+        put_back() {
+          find "$$attachments" -mindepth 1 -maxdepth 1 ! -name .restoring ! -name .present -exec rm -rf {} +
+          move "$$present" "$$attachments" && rmdir "$$present"
+        }
+        mkdir "$$present"
+        { move "$$attachments" "$$present" && move "$$opened/attachments" "$$attachments" \
+          && pg_restore --clean --if-exists --single-transaction --exit-on-error \
+            --dbname="$$(cat /run/secrets/database_url_superuser)" "$$opened/database.dump"; } \
+          || { put_back; refuse "the backup could not be restored; nothing was changed"; }
+        rm -rf "$$present"
+        echo "restore: the database and the attachments are those of the backup" >&2
+    secrets: [database_url_superuser]
+    volumes:
       - attachments:/var/lib/wiki/attachments
     networks: [internal]
     depends_on:
@@ -297,14 +439,17 @@ networks:
 volumes:
   postgres-data:
   ollama-models:
+  tei-models:
   attachments:
   caddy-data:
   caddy-config:
 
 # Written by `make secrets`, which overwrites none that exists. Each database address holds its account's password.
 secrets:
-  wiki_secret:
-    file: ./secrets/wiki_secret
+  # One data key per line: a key number and 32 random bytes in base64. Kept away from the data volumes and from every
+  # backup.
+  data_keys:
+    file: ./secrets/data_keys
   database_url_api:
     file: ./secrets/database_url_api
   database_url_worker:
@@ -318,8 +463,10 @@ secrets:
   postgres_password:
     file: ./secrets/postgres_password
   # The mail server's password; empty when the mail server asks for none.
-  smtp_password:
-    file: ./secrets/smtp_password
   # A folder: the access key files of the providers, named in providers.toml as /run/secrets/provider_keys/<file>.
   provider_keys:
     file: ./secrets/provider_keys
+  # The public key of the backup key pair, made by the operator with age-keygen on their own machine (README,
+  # "Backups"); `make secrets` does not write it.
+  backup_recipient:
+    file: ./secrets/backup_recipient

@@ -4,68 +4,52 @@ import uuid
 
 import pytest
 
-from course_work.models import Hub, HubMembership, HubRole, NotFoundReason, QuestionEnd, QuestionRecord, User
+from course_work.models import NotFoundReason, QuestionEnd, QuestionRecord
 from course_work.services.ai.factory import Use
-from course_work.services.ai.model_giver import ModelGiver
 from course_work.services.search_index import Found, Passage
 from measurement import not_found, word_search
 from measurement.not_found import whole_way
-from tests.fakes import FakeAnsweringModel
+from measurement.word_search import with_relevance_limit
+from tests.fakes import FakeAnsweringModel, model_giver_over, with_installation_fakes
 
 
 class OnePassageIndex:
-    """Finds one passage for every question, at the distance the test gives, and nothing by words, with the closeness
-    limit of the hub's embedding model, as the search index does."""
-
-    def __init__(self, nearest: float, model_giver: ModelGiver):
-        self.nearest = nearest
-        self.model_giver = model_giver
+    """Finds one passage for every question, and nothing by words."""
 
     async def search(self, query, hub_ids, *, asker=None, chat_session=None):
-        embedding = await self.model_giver.model(hub_ids[0], Use.embedding)
         passage = Passage(
             id=uuid.uuid4(), page_id=uuid.uuid4(), hub_id=hub_ids[0], attachment_id=None,
             page_version_id=None, attachment_version_id=None, source_type="page", position=0,
-            text="Leave is 25 days a year.", distance=self.nearest, meaning_place=1, word_place=None,
+            text="Leave is 25 days a year.", distance=0.3, meaning_place=1, word_place=None,
         )  # fmt: skip
-        return Found([passage], nearest=self.nearest, by_words=False, closeness_limit=embedding.closeness_limit)
-
-
-@pytest.fixture
-async def asker(sessions):
-    """A member of the hub "Handbook"; returns (the hub, the member)."""
-    async with sessions() as session:
-        hub, user = Hub(name="Handbook"), User(email="asker@example.com", password_hash="x")
-        session.add_all([hub, user])
-        await session.flush()
-        session.add(HubMembership(hub_id=hub.id, user_id=user.id, role=HubRole.viewer))
-        await session.commit()
-    return hub, user
+        return Found([passage], nearest=0.3, by_words=False)
 
 
 @pytest.fixture
 def run(sessions, asker):
-    """Asks a question as the script does: the nearest passage at the distance given, the embedding model with the
-    closeness limit given, and the answering model writing the chunks given, as a real one following the prompt
+    """Asks a question as the script does: the reranking model scoring the passage's sentence as given, with the
+    relevance limit given, and the answering model writing the chunks given, as a real one following the prompt
     would."""
     hub, user = asker
 
-    async def ask(question: str, *, nearest: float, writes: list[str], limit: float | None = 0.5) -> QuestionRecord:
-        model_giver = ModelGiver(
-            (whole_way.provider(limit),), sessions, build=lambda *_: FakeAnsweringModel(answer=writes)
+    async def ask(question: str, *, score: float, writes: list[str], limit: float | None = 0.5) -> QuestionRecord:
+        model_giver = await model_giver_over(
+            sessions,
+            (whole_way.provider(), *with_relevance_limit(limit)),
+            build=with_installation_fakes(lambda *_: FakeAnsweringModel(answer=writes), score=score),
         )
-        return await whole_way.ask(OnePassageIndex(nearest, model_giver), model_giver, sessions, hub, user, question)
+        return await whole_way.ask(OnePassageIndex(), model_giver, sessions, hub, user, question)
 
     return ask
 
 
 async def test_a_question_goes_the_whole_way_and_its_question_record_tells_how_it_ended(run):
-    writes = ["[[NOT FOUND: unanswered]]"]
+    writes = ["The documentation does not tell."]
 
-    far = await run("How many moons has Jupiter?", nearest=0.7, writes=writes)
-    near = await run("Who signs form F-17?", nearest=0.3, writes=writes)
+    far = await run("How many moons has Jupiter?", score=0.1, writes=writes)
+    near = await run("Who signs form F-17?", score=0.9, writes=writes)
 
-    # Beyond the limit no model is asked; within it the model's mark ends the question.
+    # Below the limit no model is asked; above it an answer showing no quote ends it.
     assert (far.question, far.end, far.reason, far.model) == (
         "How many moons has Jupiter?", "not_found", "unrelated", None
     )
@@ -75,15 +59,15 @@ async def test_a_question_goes_the_whole_way_and_its_question_record_tells_how_i
 
 
 async def test_every_question_is_the_first_of_its_session_so_the_limit_applies_to_each(run):
-    writes = ["Leave is ", "25 days."]
+    writes = ["Leave is ", "25 days [1]."]
 
-    first = await run("How many moons has Jupiter?", nearest=0.7, writes=writes)
-    second = await run("How many moons has Saturn?", nearest=0.7, writes=writes)
+    first = await run("How many moons has Jupiter?", score=0.1, writes=writes)
+    second = await run("How many moons has Saturn?", score=0.1, writes=writes)
     # A run without a limit measures the model alone.
-    alone = await run("How long is leave?", nearest=0.7, writes=writes, limit=None)
+    alone = await run("How long is leave?", score=0.1, writes=writes, limit=None)
 
     assert [(r.end, r.reason) for r in (first, second)] == [("not_found", "unrelated")] * 2
-    assert (alone.end, alone.answer) == ("answered", "Leave is 25 days.")
+    assert (alone.end, alone.answer) == ("answered", "Leave is 25 days [1].")
 
 
 def ended(kind: str, question: str, end: QuestionEnd, reason: NotFoundReason | None = None, model="a-model"):
@@ -106,7 +90,7 @@ def test_the_report_gives_the_right_ends_of_each_kind_the_reasons_the_model_gave
     ]
 
     assert whole_way.report(results, 0.4237).splitlines() == [
-        "Closeness limit: 0.4237",
+        "Relevance limit: 0.4237",
         "kind        right end   not found by the limit  by the model",
         "answered      1/3  33%                       0             1",
         "unrelated     2/3  67%                       1             1",
@@ -143,7 +127,7 @@ def test_an_unsupported_answer_is_an_answered_end_of_a_question_with_an_answer()
 def test_a_run_without_a_limit_says_the_model_alone_decided():
     results = [ended("answered", "Who signs form F-17?", QuestionEnd.answered)]
 
-    assert whole_way.report(results, None).splitlines()[0] == "Closeness limit: none, the answering model alone decides"
+    assert whole_way.report(results, None).splitlines()[0] == "Relevance limit: none, the answering model alone decides"
 
 
 def test_the_script_measures_with_the_models_it_names_and_the_limit_it_is_given(monkeypatch, capsys):
@@ -169,9 +153,9 @@ def test_the_script_measures_with_the_models_it_names_and_the_limit_it_is_given(
         "Answering model: qwen3:4b-instruct of ollama at http://127.0.0.1:11434",
     ]
     assert measured == [("the answering client", 0.4237)]
-    # The limit is the embedding model's, as providers.toml gives it.
-    embedding, answering = whole_way.provider(0.4237).models
-    assert (embedding.name, embedding.closeness_limit, answering.closeness_limit) == ("bge-m3", 0.4237, None)
+    # The limit is the reranking model's, as providers.toml gives it.
+    reranking = next(m for p in with_relevance_limit(0.4237) for m in p.models if m.purpose == "reranking")
+    assert (reranking.name, reranking.limit) == ("BAAI/bge-reranker-v2-m3", 0.4237)
 
 
 def test_a_named_anthropic_model_answers_with_the_key_of_its_file(monkeypatch, capsys, tmp_path):
@@ -180,7 +164,7 @@ def test_a_named_anthropic_model_answers_with_the_key_of_its_file(monkeypatch, c
     built, measured = [], []
 
     def build(provider, name, use):
-        built.append((provider.name, provider.kind, provider.location, provider.key_file, name, use))
+        built.append((provider.name, provider.kind, provider.location, provider.key, name, use))
         return f"the {use.value} client"
 
     async def measure(model, answering, limit, questions, name=None):
@@ -193,7 +177,7 @@ def test_a_named_anthropic_model_answers_with_the_key_of_its_file(monkeypatch, c
 
     assert whole_way.main(["0.4237", "--anthropic", "claude-sonnet-5-5", "--key-file", str(key_file)]) == 1
 
-    assert built[1] == ("anthropic", "anthropic", "cloud", key_file, "claude-sonnet-5-5", Use.answering)
+    assert built[1] == ("anthropic", "anthropic", "cloud", "not a real key", "claude-sonnet-5-5", Use.answering)
     assert capsys.readouterr().out.splitlines()[1] == "Answering model: claude-sonnet-5-5 of anthropic (cloud)"
     assert measured == [("the answering client", 0.4237)]
 
@@ -233,7 +217,7 @@ def test_a_named_ollama_model_answers_in_place_of_the_measurements_own(monkeypat
     assert built[1] == ("ollama", "qwen3:8b", Use.answering)
     assert capsys.readouterr().out.splitlines()[1] == "Answering model: qwen3:8b of ollama at http://127.0.0.1:11434"
     assert measured == [("the answering client", 0.3914, "qwen3:8b")]
-    assert [m.name for m in whole_way.provider(0.3914, "qwen3:8b").models] == ["bge-m3", "qwen3:8b"]
+    assert [m.name for m in whole_way.provider("qwen3:8b").models] == ["bge-m3", "qwen3:8b"]
 
 
 def test_ollama_and_anthropic_exclude_each_other(tmp_path):

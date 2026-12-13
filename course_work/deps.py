@@ -8,18 +8,20 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from course_work import security_events
 from course_work.config import get_settings
+from course_work.data_keys import DataKeys
 from course_work.database import act_for, get_session
 from course_work.hub_access import HubAccess, HubAccessRefused
 from course_work.hub_acts import HubAct
 from course_work.refused_access import AccessRefusal, Refused, remember_actor
 from course_work.models import GlobalRole, Hub, User
-from course_work.security import authenticator_secret_key
 from course_work.security_events import EventType, ObjectType, Outcome
 from course_work.services.ai.model_giver import ModelGiver
-from course_work.services.attachments import AttachmentLimits, Attachments, Storage
+from course_work.services.ai.serving import ModelAsker
+from course_work.services.attachments import Attachments, Storage
 from course_work.services.invitations import Invitations
 from course_work.services.lockouts import Lockouts
 from course_work.services.mail import Mailer, SmtpMailer
+from course_work.services.mail_settings import MailServer, mail_server
 from course_work.services.pages import Pages
 from course_work.services.password_resets import PasswordResets
 from course_work.services.search_index import SearchIndex
@@ -43,9 +45,17 @@ def get_settings_for_tests(request: Request) -> SettingsForTests:
     return request.app.state.settings_for_tests
 
 
-def get_model_giver(request: Request) -> ModelGiver:
-    """The module that gives a model (built in `create_app`); tests override this."""
-    return request.app.state.model_giver
+async def get_model_giver(request: Request) -> ModelGiver:
+    """The module that gives a model (built in `create_app`), the registry read afresh for this request; tests override
+    this."""
+    model_giver = request.app.state.model_giver
+    await model_giver.refresh()
+    return model_giver
+
+
+def get_model_asker() -> ModelAsker:
+    """What asks a provider whether it serves a model; tests override this with a fake network."""
+    return ModelAsker()
 
 
 def get_storage() -> Storage:
@@ -53,9 +63,21 @@ def get_storage() -> Storage:
     return get_storage_service()
 
 
-def get_mailer() -> Mailer:
-    """What sends the wiki's email; tests override this with a recorder."""
-    return SmtpMailer(get_settings())
+def get_data_keys(request: Request) -> DataKeys:
+    """The data keys the application started with (read in `create_app`)."""
+    return request.app.state.data_keys
+
+
+async def get_mail_server(
+    session: AsyncSession = Depends(get_db), data_keys: DataKeys = Depends(get_data_keys)
+) -> MailServer:
+    """The mail server in force, read for this request."""
+    return await mail_server(session, data_keys)
+
+
+def get_mailer(server: MailServer = Depends(get_mail_server)) -> Mailer:
+    """What sends the wiki's email, through the mail server in force; tests override this with a recorder."""
+    return SmtpMailer(server)
 
 
 def get_now() -> Callable[[], datetime]:
@@ -95,6 +117,7 @@ def get_lockouts(
 
 def get_two_step_sign_in(
     background_tasks: BackgroundTasks,
+    data_keys: DataKeys = Depends(get_data_keys),
     session: AsyncSession = Depends(get_db),
     mailer: Mailer = Depends(get_mailer),
     now: Callable[[], datetime] = Depends(get_now),
@@ -106,7 +129,7 @@ def get_two_step_sign_in(
         wiki_name=get_settings().app_name,
         now=now,
         defer=background_tasks.add_task,
-        secret_key=authenticator_secret_key(),
+        data_keys=data_keys,
     )
 
 
@@ -130,11 +153,6 @@ def get_password_resets(
     )
 
 
-def attachment_limits() -> AttachmentLimits:
-    """The sizes no attachment may exceed, as the installation's configuration sets them."""
-    return AttachmentLimits.from_settings(get_settings())
-
-
 def get_attachments(
     background_tasks: BackgroundTasks,
     session: AsyncSession = Depends(get_db),
@@ -146,7 +164,6 @@ def get_attachments(
         session,
         storage=storage,
         defer=background_tasks.add_task,
-        limits=attachment_limits(),
         now=now,
     )
 

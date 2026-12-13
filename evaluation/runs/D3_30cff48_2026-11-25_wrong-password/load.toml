@@ -1,0 +1,6 @@
+run = "D3"
+commit = "30cff48"
+started = "2026-11-25T19:40:02Z"
+url = "https://localhost/api"
+fixture = "C:\\Users\\Admin\\Documents\\bachelor's thesis\\code\\evaluation\\fixture\\fixture.toml"
+with_injection_layer = false

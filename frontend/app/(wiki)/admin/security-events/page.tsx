@@ -2,13 +2,12 @@
 
 import { useState } from "react";
 import { useAuth } from "@/components/auth-provider";
-import { useRequireAccess, WikiTopbar } from "@/components/shell";
+import { AdminScreenFrame } from "@/components/shell";
 import { Button } from "@/components/ui/button";
-import { ErrorBanner } from "@/components/ui/error-banner";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
-import { Spinner } from "@/components/ui/spinner";
 import { Table, Tbody, Td, Th, Thead, Tr } from "@/components/ui/table";
+import { Loaded } from "@/components/ui/loaded";
 import { useResource } from "@/components/ui/use-resource";
 import type {
   SecurityEventFilters,
@@ -18,12 +17,18 @@ import type {
   SecurityEventType,
 } from "@/lib/api";
 import { howMany } from "@/lib/deleted-pages";
-import { canSeeAdminArea } from "@/lib/permissions";
 import { displayName, parseApiDate } from "@/lib/utils";
 
 const TYPES: Record<SecurityEventType, string> = {
   provider_switched_off: "Provider switched off",
   provider_switched_on: "Provider switched on",
+  provider_registered: "Provider registered",
+  provider_changed: "Provider changed",
+  provider_removed: "Provider removed",
+  model_added: "Model added",
+  model_removed: "Model removed",
+  default_model_set: "Default model named",
+  model_limit_set: "Model limit set",
   provider_error: "Provider error",
   sign_in_succeeded: "Signed in",
   sign_in_failed: "Sign-in failed",
@@ -64,6 +69,17 @@ const TYPES: Record<SecurityEventType, string> = {
   restoring_period_set: "Period of restoring set",
   question_records_period_set: "Period of question records set",
   link_lifetimes_set: "Link lifetimes set",
+  session_times_set: "Session times set",
+  attachment_limits_set: "Attachment limits set",
+  indexing_settings_set: "Indexing settings set",
+  assistant_set: "Assistant settings set",
+  usage_limits_set: "Usage limits set",
+  lockout_set: "Lockout set",
+  password_rule_set: "Password rule set",
+  request_limit_set: "Request limit set",
+  link_interval_set: "Link interval set",
+  mail_settings_set: "Mail settings set",
+  test_mail_sent: "Test mail sent",
   question_records_viewed: "Question records viewed",
   question_records_exported: "Question records exported",
   gap_report_viewed: "Gap report viewed",
@@ -71,6 +87,8 @@ const TYPES: Record<SecurityEventType, string> = {
   usage_viewed: "Usage viewed",
   attachment_downloaded: "Attachment downloaded",
   limit_refused: "Refused by a limit",
+  data_key_added: "Data key added",
+  stored_data_re_encrypted: "Stored data re-encrypted",
 };
 const OUTCOMES: Record<SecurityEventOutcome, string> = {
   success: "Success",
@@ -92,7 +110,6 @@ const startOf = (day: string, daysLater = 0) => {
  */
 export default function SecurityEventsPage() {
   const { user } = useAuth();
-  const allowed = useRequireAccess(canSeeAdminArea(user), "/dashboard");
   const [type, setType] = useState("");
   const [hubId, setHubId] = useState("");
   const [actorId, setActorId] = useState("");
@@ -112,13 +129,10 @@ export default function SecurityEventsPage() {
   };
   const eventsRes = useResource((api) => api.securityEvents.list(filters), [type, hubId, actorId, outcome, from, to, page], {
     fallback: "Failed to load the security events",
-    enabled: allowed,
   });
   const choicesRes = useResource((api) => Promise.all([api.hubs.directory(), api.users.list()]), [], {
     fallback: "Failed to load the hubs and people",
-    enabled: allowed,
   });
-  if (!allowed) return null;
 
   /** A filter's setter that also goes back to the first page. */
   const filter = (set: (value: string) => void) => (value: string) => {
@@ -128,61 +142,45 @@ export default function SecurityEventsPage() {
   const [hubs, users] = choicesRes.data ?? [[], []];
 
   return (
-    <>
-      <WikiTopbar
-        breadcrumbs={[
-          { label: "Administration", href: "/admin/users" },
-          { label: "Security events" },
-        ]}
-      />
-      <main className="flex-1 overflow-y-auto px-6 py-6">
-        <div className="mx-auto max-w-6xl">
-          <div className="mb-6">
-            <h1 className="text-xl font-semibold text-fg">Security events</h1>
-            <p className="mt-1 text-sm text-fg-muted">
-              Who did what, how it ended, from which address and when. Events are kept and never changed.
-            </p>
-          </div>
+    <AdminScreenFrame
+      segment="security-events"
+      intro="Who did what, how it ended, from which address and when. Events are kept and never changed."
+    >
+      <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-6">
+        <Select
+          label="Type"
+          options={[{ value: "", label: "All types" }, ...Object.entries(TYPES).map(([value, label]) => ({ value, label }))]}
+          value={type}
+          onChange={(e) => filter(setType)(e.target.value)}
+        />
+        <Select
+          label="Hub"
+          options={[{ value: "", label: "All hubs" }, ...hubs.map((h) => ({ value: h.id, label: h.name }))]}
+          value={hubId}
+          onChange={(e) => filter(setHubId)(e.target.value)}
+        />
+        <Select
+          label="Person"
+          options={[{ value: "", label: "Everyone" }, ...users.map((u) => ({ value: u.id, label: displayName(u) }))]}
+          value={actorId}
+          onChange={(e) => filter(setActorId)(e.target.value)}
+        />
+        <Select
+          label="Outcome"
+          options={[
+            { value: "", label: "All outcomes" },
+            ...Object.entries(OUTCOMES).map(([value, label]) => ({ value, label })),
+          ]}
+          value={outcome}
+          onChange={(e) => filter(setOutcome)(e.target.value)}
+        />
+        <Input label="From" type="date" value={from} onChange={(e) => filter(setFrom)(e.target.value)} />
+        <Input label="To" type="date" value={to} onChange={(e) => filter(setTo)(e.target.value)} />
+      </div>
 
-          <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-6">
-            <Select
-              label="Type"
-              options={[{ value: "", label: "All types" }, ...Object.entries(TYPES).map(([value, label]) => ({ value, label }))]}
-              value={type}
-              onChange={(e) => filter(setType)(e.target.value)}
-            />
-            <Select
-              label="Hub"
-              options={[{ value: "", label: "All hubs" }, ...hubs.map((h) => ({ value: h.id, label: h.name }))]}
-              value={hubId}
-              onChange={(e) => filter(setHubId)(e.target.value)}
-            />
-            <Select
-              label="Person"
-              options={[{ value: "", label: "Everyone" }, ...users.map((u) => ({ value: u.id, label: displayName(u) }))]}
-              value={actorId}
-              onChange={(e) => filter(setActorId)(e.target.value)}
-            />
-            <Select
-              label="Outcome"
-              options={[
-                { value: "", label: "All outcomes" },
-                ...Object.entries(OUTCOMES).map(([value, label]) => ({ value, label })),
-              ]}
-              value={outcome}
-              onChange={(e) => filter(setOutcome)(e.target.value)}
-            />
-            <Input label="From" type="date" value={from} onChange={(e) => filter(setFrom)(e.target.value)} />
-            <Input label="To" type="date" value={to} onChange={(e) => filter(setTo)(e.target.value)} />
-          </div>
-
-          {eventsRes.status === "loading" ? (
-            <div className="flex justify-center py-12">
-              <Spinner className="h-8 w-8" />
-            </div>
-          ) : eventsRes.status === "error" ? (
-            <ErrorBanner message={eventsRes.error.message} />
-          ) : eventsRes.data.total === 0 ? (
+      <Loaded resource={eventsRes}>
+        {(events) =>
+          events.total === 0 ? (
             <div className="rounded-lg border border-line bg-white py-12 text-center">
               <p className="text-sm text-fg-muted">No security events.</p>
             </div>
@@ -202,34 +200,34 @@ export default function SecurityEventsPage() {
                   </Tr>
                 </Thead>
                 <Tbody>
-                  {eventsRes.data.events.map((event, i) => (
+                  {events.events.map((event, i) => (
                     <EventRow key={`${event.occurred_at}-${i}`} event={event} />
                   ))}
                 </Tbody>
               </Table>
               <div className="mt-4 flex items-center justify-between">
                 <p className="text-sm text-fg-muted">
-                  {`Page ${eventsRes.data.page} of ${eventsRes.data.pages}, ${howMany(eventsRes.data.total, "event")}`}
+                  {`Page ${events.page} of ${events.pages}, ${howMany(events.total, "event")}`}
                 </p>
                 <div className="flex gap-2">
                   <Button variant="secondary" disabled={page <= 1} onClick={() => setPage(page - 1)}>
                     Previous
                   </Button>
-                  <Button variant="secondary" disabled={page >= eventsRes.data.pages} onClick={() => setPage(page + 1)}>
+                  <Button variant="secondary" disabled={page >= events.pages} onClick={() => setPage(page + 1)}>
                     Next
                   </Button>
                 </div>
               </div>
             </>
-          )}
-        </div>
-      </main>
-    </>
+          )
+        }
+      </Loaded>
+    </AdminScreenFrame>
   );
 }
 
 function EventRow({ event }: { event: SecurityEventPublic }) {
-  const details = Object.entries(event.details).map(([name, value]) => `${name.replaceAll("_", " ")}: ${value}`);
+  const details = Object.entries(event.details).map(([name, value]) => `${name.replaceAll("_", " ")}: ${value ?? "none"}`);
   return (
     <Tr>
       <Td className="text-sm text-fg-muted">
@@ -237,7 +235,13 @@ function EventRow({ event }: { event: SecurityEventPublic }) {
       </Td>
       <Td className="text-sm text-fg">{TYPES[event.type] ?? event.type}</Td>
       <Td className="text-sm text-fg-muted">
-        {event.actor ? <span title={event.actor.email}>{event.actor.name}</span> : (event.actor_email ?? "—")}
+        {event.actor ? (
+          <span title={event.actor.email}>{event.actor.name}</span>
+        ) : event.by_operator ? (
+          "Operator"
+        ) : (
+          (event.actor_email ?? "—")
+        )}
       </Td>
       <Td className="text-sm text-fg-muted">
         {event.object_type ? `${OBJECTS[event.object_type]} ${event.object_id ?? ""}`.trim() : "—"}

@@ -59,6 +59,7 @@ function attachment(overrides: Partial<AttachmentPublic>): AttachmentPublic {
     is_searchable: true,
     version_count: 1,
     current_version_number: 1,
+    index_status: null,
     ...overrides,
   };
 }
@@ -86,6 +87,15 @@ async function openTheEditor(content: string) {
     attachmentBytes: { [attachmentBytesKey(CHART.id, 1)]: new Blob([CHART_1], { type: "image/png" }) },
   });
   api.state.members.push(fakeMembership(hub.id, user.id, "editor"));
+  // The server keeps a file of a name the page has as that attachment's next version, and answers with the attachment.
+  vi.spyOn(api.attachments, "upload").mockImplementation(async (_hubId, pageId, file) => {
+    const named = api.state.attachments.find((a) => a.page_id === pageId && a.filename === file.name)!;
+    const next = named.version_count + 1;
+    const answered = { ...named, version_count: next, current_version_number: next, file_size: file.size };
+    api.state.attachments = api.state.attachments.map((a) => (a.id === named.id ? answered : a));
+    api.state.attachmentBytes[attachmentBytesKey(named.id, next)] = new Blob([file], { type: named.content_type });
+    return answered;
+  });
   const rendered = renderWithApi(
     <WikiProviders>
       <HubLayout>
@@ -101,11 +111,11 @@ async function openTheEditor(content: string) {
   return { api, page, editor };
 }
 
-/** Upload `name` through the Attach dialog with the button it offers, `button`, and close the dialog. */
-async function attach(name: string, bytes: BlobPart, button: "Upload" | "Upload & Insert") {
+/** Upload `name`, of the type the browser gives it, through the Attach dialog with the button it offers, `button`, and close the dialog. */
+async function attach(name: string, bytes: BlobPart, button: "Upload" | "Upload & Insert", type = "") {
   fireEvent.click(screen.getByTitle("Attach file"));
   await screen.findByText("Choose a file to upload");
-  fireEvent.change(screen.getByLabelText("File to attach"), { target: { files: [new File([bytes], name)] } });
+  fireEvent.change(screen.getByLabelText("File to attach"), { target: { files: [new File([bytes], name, { type })] } });
   await screen.findByText(/will become version/);
   fireEvent.click(screen.getByRole("button", { name: new RegExp(`${button.replace("&", "\\&")}$`) }));
   fireEvent.click(await screen.findByRole("button", { name: "Done" }));
@@ -133,7 +143,7 @@ describe("a new version uploaded in the editor of a page", () => {
     const [img] = Array.from(editor().querySelectorAll("img"));
     await waitFor(async () => expect(await shownBytes(img)).toEqual(Array.from(CHART_1)));
 
-    await attach("Chart.PNG", CHART_2, "Upload");
+    await attach("chart.png", CHART_2, "Upload", "image/png");
 
     await waitFor(async () => {
       const shown = editor().querySelectorAll("img");
@@ -146,7 +156,7 @@ describe("a new version uploaded in the editor of a page", () => {
     const { api, editor } = await openTheEditor('<p>See <a href="attachment:att-report">report.pdf</a>.</p>');
     const save = vi.spyOn(api.pages, "update");
 
-    await attach("Report.pdf", "%PDF-1.4\n%corrected", "Upload");
+    await attach("report.pdf", "%PDF-1.4\n%corrected", "Upload");
     fireEvent.click(screen.getByRole("button", { name: /save/i }));
 
     expect(editor().querySelectorAll('a[href="attachment:att-report"]')).toHaveLength(1);

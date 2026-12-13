@@ -2,7 +2,8 @@ import "@/test/dialog-polyfills";
 import "@/test/tiptap-polyfills";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
-import type { HubRole, UserPublic } from "@/lib/api";
+import type { HubRole } from "@/lib/api";
+import { ApiError } from "@/lib/api";
 import { fakeHub, fakeMembership, fakePage, fakeUser, fakeVersion, type FakeApi } from "@/lib/api/fake";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
 import { WikiProviders } from "@/components/shell";
@@ -11,8 +12,8 @@ import PageLayout from "./layout";
 import PageReaderPage from "./page";
 import PageEditorPage from "./edit/page";
 
-// Viewers read the current version of a page, editors and hub administrators the newest (docs/adr/0005).
-// The fake API makes a saved version current at `api.makeCurrent()`, the step of the worker the tests control.
+// Viewers read the current version of a page, editors and hub administrators the newest (docs/adr/0005). The server
+// decides which version each is served; the fake keeps what a test seeds (`served`), so these tests seed it.
 
 const params: { hubId?: string; pageId?: string } = {};
 vi.mock("next/navigation", () => ({
@@ -30,24 +31,37 @@ afterEach(() => {
 const editor = fakeUser({ email: "editor@example.com", full_name: "Edda Editor" });
 
 /** A hub "Docs" with the page "Tea", reading "oolong" at version 1, current; `editor` is an editor of it. */
-function hubWithTea(role: HubRole): { api: FakeApi; me: UserPublic; hubId: string; pageId: string } {
+function hubWithTea(role: HubRole): { api: FakeApi; hubId: string; pageId: string } {
   const hub = fakeHub({ name: "Docs" });
   const page = fakePage({ id: "tea", hub_id: hub.id, title: "Tea", content: "<p>oolong</p>" });
   params.hubId = hub.id;
   params.pageId = page.id;
   const { api, user } = signedInFakeApi({ hubs: [hub], pages: [page], users: [editor] });
   api.state.members.push(fakeMembership(hub.id, user.id, role), fakeMembership(hub.id, editor.id, "editor"));
-  return { api, me: user, hubId: hub.id, pageId: page.id };
+  return { api, hubId: hub.id, pageId: page.id };
 }
 
-/** `editor` does `act` with the fake API, and the session goes back to `me`. */
-async function asTheEditor<T>(api: FakeApi, me: UserPublic, act: () => Promise<T>): Promise<T> {
-  api.state.currentUser = editor;
-  try {
-    return await act();
-  } finally {
-    api.state.currentUser = me;
-  }
+/** The page "Matcha" `editor` has just made: version 1, not yet current. */
+function newPage(api: FakeApi, hubId: string) {
+  const created = fakePage({
+    hub_id: hubId,
+    title: "Matcha",
+    content: "<p>matcha</p>",
+    created_by_id: editor.id,
+    latest_version_number: 1,
+    current_version_number: null,
+  });
+  api.state.pages.push(created);
+  return created;
+}
+
+/** The page as the server serves it to the caller: its text and the numbers of its newest and its current version. */
+function served(api: FakeApi, pageId: string, content: string, latest: number, current: number | null) {
+  Object.assign(api.state.pages.find((p) => p.id === pageId)!, {
+    content,
+    latest_version_number: latest,
+    current_version_number: current,
+  });
 }
 
 function render(api: FakeApi, route: "read" | "edit" = "read") {
@@ -62,16 +76,14 @@ function render(api: FakeApi, route: "read" | "edit" = "read") {
 }
 
 describe("after a save", () => {
-  it("a viewer reads the old text until the version is current", async () => {
-    const { api, me, hubId, pageId } = hubWithTea("viewer");
-    await asTheEditor(api, me, () => api.pages.update(hubId, pageId, { content: "<p>sencha</p>" }));
+  it("a viewer reads the text they are served, the old one until the version is current", async () => {
+    const { api, pageId } = hubWithTea("viewer");
 
     render(api);
     expect(await screen.findByText("oolong")).toBeTruthy();
-    expect(screen.queryByText("sencha")).toBeNull();
 
     cleanup();
-    api.makeCurrent();
+    served(api, pageId, "<p>sencha</p>", 2, 2);
     render(api);
     expect(await screen.findByText("sencha")).toBeTruthy();
   });
@@ -79,15 +91,16 @@ describe("after a save", () => {
   it.each<HubRole>(["editor", "admin"])(
     "a member with hub role %s reads the new text at once, with a note of the version answers come from",
     async (role) => {
-      const { api, me, hubId, pageId } = hubWithTea(role);
-      await asTheEditor(api, me, () => api.pages.update(hubId, pageId, { content: "<p>sencha</p>" }));
+      const { api, pageId } = hubWithTea(role);
+      // The editor saved "sencha": version 2, not yet current.
+      served(api, pageId, "<p>sencha</p>", 2, 1);
 
       render(api);
       expect(await screen.findByText("sencha")).toBeTruthy();
       expect(screen.getByText("The assistant still answers from version 1.")).toBeTruthy();
 
       cleanup();
-      api.makeCurrent();
+      served(api, pageId, "<p>sencha</p>", 2, 2);
       render(api);
       await screen.findByText("sencha");
       expect(screen.queryByText(/The assistant still answers/)).toBeNull();
@@ -95,8 +108,7 @@ describe("after a save", () => {
   );
 
   it("shows a viewer nothing of the version answers come from", async () => {
-    const { api, me, hubId, pageId } = hubWithTea("viewer");
-    await asTheEditor(api, me, () => api.pages.update(hubId, pageId, { content: "<p>sencha</p>" }));
+    const { api } = hubWithTea("viewer");
 
     render(api);
     await screen.findByText("oolong");
@@ -105,8 +117,9 @@ describe("after a save", () => {
   });
 
   it("an editor who saves twice before indexing edits from their first save, not from the current version", async () => {
-    const { api, me, hubId, pageId } = hubWithTea("editor");
-    await asTheEditor(api, me, () => api.pages.update(hubId, pageId, { content: "<p>sencha</p>" }));
+    const { api, pageId } = hubWithTea("editor");
+    // The editor saved "sencha": version 2, not yet current.
+    served(api, pageId, "<p>sencha</p>", 2, 1);
 
     render(api, "edit");
 
@@ -117,22 +130,24 @@ describe("after a save", () => {
 
 describe("a page with no current version", () => {
   it("is not found by a viewer until it is current", async () => {
-    const { api, me, hubId } = hubWithTea("viewer");
-    const created = await asTheEditor(api, me, () => api.pages.create(hubId, { title: "Matcha", content: "<p>matcha</p>" }));
+    const { api, hubId } = hubWithTea("viewer");
+    const created = newPage(api, hubId);
     params.pageId = created.id;
+    api.refuse("pages.get", new ApiError("Page not found", 404));
 
     render(api);
     expect(await screen.findByText("Page not found")).toBeTruthy();
 
     cleanup();
-    api.makeCurrent();
+    api.allow("pages.get");
+    served(api, created.id, "<p>matcha</p>", 1, 1);
     render(api);
     expect(await screen.findByText("matcha")).toBeTruthy();
   });
 
   it("tells an editor the assistant does not answer from it yet", async () => {
-    const { api, me, hubId } = hubWithTea("editor");
-    const created = await asTheEditor(api, me, () => api.pages.create(hubId, { title: "Matcha", content: "<p>matcha</p>" }));
+    const { api, hubId } = hubWithTea("editor");
+    const created = newPage(api, hubId);
     params.pageId = created.id;
 
     render(api);
@@ -142,14 +157,13 @@ describe("a page with no current version", () => {
 });
 
 describe("the history", () => {
-  it("lists to a viewer only the versions that have been current, never a skipped one", async () => {
-    const { api, me, hubId, pageId } = hubWithTea("viewer");
-    api.state.versions.push(fakeVersion({ page_id: pageId, version_number: 1, content: "<p>oolong</p>" }));
-    await asTheEditor(api, me, async () => {
-      await api.pages.update(hubId, pageId, { content: "<p>sencha</p>" });
-      await api.pages.update(hubId, pageId, { content: "<p>matcha</p>" });
-    });
-    api.makeCurrent();
+  it("lists to a viewer the versions they are served: those that have been current, a skipped one left out", async () => {
+    const { api, pageId } = hubWithTea("viewer");
+    served(api, pageId, "<p>matcha</p>", 3, 3);
+    api.state.versions.push(
+      fakeVersion({ page_id: pageId, version_number: 1, content: "<p>oolong</p>", is_latest: false }),
+      fakeVersion({ page_id: pageId, version_number: 3, content: "<p>matcha</p>" })
+    );
 
     render(api);
     fireEvent.click(await screen.findByRole("button", { name: /v3/ }));

@@ -13,8 +13,8 @@ from course_work.config import get_settings
 from course_work.models import UnlockLink
 from course_work.services.lockouts import Lockouts
 from tests.api import WikiClient, add_user, token_in
-from tests.api import ask_for_unlock_link as ask
-from tests.api import fail_to_sign_in as fail
+from tests.api import ask_for_unlock_link
+from tests.api import fail_to_sign_in
 from tests.fakes import Clock, Deferred, RecordingMailer
 
 
@@ -27,9 +27,9 @@ async def test_an_active_user_whose_address_is_locked_out_is_emailed_a_link_that
     client, mailer
 ):
     await add_user(client, "nina@example.com")
-    await fail(client, "nina@example.com", 5)
+    await fail_to_sign_in(client, "nina@example.com", 5)
 
-    response = await ask(client, "Nina@Example.com")
+    response = await ask_for_unlock_link(client, "Nina@Example.com")
 
     assert response.status_code == 204
     assert response.content == b""
@@ -51,11 +51,11 @@ async def test_the_answer_is_the_same_whatever_the_address_and_only_the_active_l
     await add_user(client, "open@example.com")
     await add_user(client, "deactivated@example.com", is_active=False)
     for address in ("locked-out@example.com", "deactivated@example.com", "nobody@example.com"):
-        await fail(client, address, 5)
-    await fail(client, "open@example.com", 4)
+        await fail_to_sign_in(client, address, 5)
+    await fail_to_sign_in(client, "open@example.com", 4)
 
     answers = [
-        await ask(client, address)
+        await ask_for_unlock_link(client, address)
         for address in ("locked-out@example.com", "open@example.com", "deactivated@example.com", "nobody@example.com")
     ]
 
@@ -68,20 +68,20 @@ async def test_the_answer_is_the_same_whatever_the_address_and_only_the_active_l
 
 async def test_a_user_is_emailed_at_most_one_link_a_minute_and_three_in_a_lockout(client, mailer, clock):
     await add_user(client, "nina@example.com")
-    await fail(client, "nina@example.com", 5)
-    await ask(client, "nina@example.com")
+    await fail_to_sign_in(client, "nina@example.com", 5)
+    await ask_for_unlock_link(client, "nina@example.com")
     first = token_in(mailer.sent[0])
 
     # Within the minute nothing is sent, and the link already sent stays the one that works.
     clock.pass_(seconds=59)
-    assert (await ask(client, "nina@example.com")).status_code == 204
+    assert (await ask_for_unlock_link(client, "nina@example.com")).status_code == 204
     assert len(mailer.sent) == 1
     [stored] = await stored_links(client)
     assert stored.token_hash == hashlib.sha256(first.encode()).hexdigest()
 
     # After it a new link is sent, and it is the only one kept.
     clock.pass_(seconds=1)
-    await ask(client, "nina@example.com")
+    await ask_for_unlock_link(client, "nina@example.com")
     assert len(mailer.sent) == 2
     second = token_in(mailer.sent[1])
     assert second != first
@@ -89,12 +89,12 @@ async def test_a_user_is_emailed_at_most_one_link_a_minute_and_three_in_a_lockou
     assert stored.token_hash == hashlib.sha256(second.encode()).hexdigest()
 
     clock.pass_(minutes=1)
-    await ask(client, "nina@example.com")
+    await ask_for_unlock_link(client, "nina@example.com")
     assert len(mailer.sent) == 3
 
     # The fourth request of the lockout, however late.
     clock.pass_(minutes=5)
-    fourth = await ask(client, "nina@example.com")
+    fourth = await ask_for_unlock_link(client, "nina@example.com")
     assert fourth.status_code == 204
     assert fourth.content == b""
     assert len(mailer.sent) == 3
@@ -102,17 +102,17 @@ async def test_a_user_is_emailed_at_most_one_link_a_minute_and_three_in_a_lockou
 
 async def test_a_new_lockout_of_the_same_address_allows_three_emails_again(client, mailer, clock):
     await add_user(client, "nina@example.com")
-    await fail(client, "nina@example.com", 5)
+    await fail_to_sign_in(client, "nina@example.com", 5)
     for _ in range(4):
-        await ask(client, "nina@example.com")
+        await ask_for_unlock_link(client, "nina@example.com")
         clock.pass_(minutes=1)
     assert len(mailer.sent) == 3
 
     # The first lockout ends at 09:45; the next starts then.
     clock.pass_(minutes=11)
-    await fail(client, "nina@example.com", 5)
+    await fail_to_sign_in(client, "nina@example.com", 5)
     for _ in range(4):
-        await ask(client, "nina@example.com")
+        await ask_for_unlock_link(client, "nina@example.com")
         clock.pass_(minutes=1)
 
     assert len(mailer.sent) == 6
@@ -121,10 +121,10 @@ async def test_a_new_lockout_of_the_same_address_allows_three_emails_again(clien
 
 async def test_the_answer_does_not_depend_on_the_email_being_sent(client, mailer):
     await add_user(client, "nina@example.com")
-    await fail(client, "nina@example.com", 5)
+    await fail_to_sign_in(client, "nina@example.com", 5)
     mailer.fail = True
 
-    response = await ask(client, "nina@example.com")
+    response = await ask_for_unlock_link(client, "nina@example.com")
 
     assert response.status_code == 204
     assert response.content == b""
@@ -132,7 +132,7 @@ async def test_the_answer_does_not_depend_on_the_email_being_sent(client, mailer
 
 async def test_the_caller_is_answered_before_anything_is_stored_or_sent(client, sessions):
     await add_user(client, "nina@example.com")
-    await fail(client, "nina@example.com", 5)
+    await fail_to_sign_in(client, "nina@example.com", 5)
     mailer, after_the_answer = RecordingMailer(), Deferred()
 
     async with sessions() as session:
@@ -158,9 +158,9 @@ async def test_the_caller_is_answered_before_anything_is_stored_or_sent(client, 
 
 async def test_an_address_that_is_not_an_email_address_is_answered_as_any_other(client, mailer):
     # The sign-in form sends whatever was typed, and sign-in closes for that too.
-    await fail(client, "not an address", 5)
+    await fail_to_sign_in(client, "not an address", 5)
 
-    response = await ask(client, "not an address")
+    response = await ask_for_unlock_link(client, "not an address")
 
     assert response.status_code == 204
     assert response.content == b""
@@ -178,8 +178,8 @@ async def test_asking_is_limited_to_five_requests_a_minute_from_one_client_addre
 async def test_a_password_reset_that_ends_the_lockout_leaves_no_unlock_link_behind(client, mailer):
     # Otherwise the link could end a lockout that starts before it expires, one it does not belong to.
     await add_user(client, "nina@example.com")
-    await fail(client, "nina@example.com", 5)
-    await ask(client, "nina@example.com")
+    await fail_to_sign_in(client, "nina@example.com", 5)
+    await ask_for_unlock_link(client, "nina@example.com")
     await client.post("/auth/password-reset", json={"email": "nina@example.com"})
     reset = await client.post(
         "/auth/password-reset/confirm",
@@ -192,13 +192,13 @@ async def test_a_password_reset_that_ends_the_lockout_leaves_no_unlock_link_behi
 
 async def test_recording_a_failed_sign_in_removes_the_unlock_links_past_their_expiry(client, clock):
     await add_user(client, "nina@example.com")
-    await fail(client, "nina@example.com", 5)
-    await ask(client, "nina@example.com")
+    await fail_to_sign_in(client, "nina@example.com", 5)
+    await ask_for_unlock_link(client, "nina@example.com")
 
     clock.pass_(minutes=14, seconds=59)
-    await fail(client, "someone-else@example.com", 1)
+    await fail_to_sign_in(client, "someone-else@example.com", 1)
     assert len(await stored_links(client)) == 1
 
     clock.pass_(seconds=1)
-    await fail(client, "someone-else@example.com", 1)
+    await fail_to_sign_in(client, "someone-else@example.com", 1)
     assert await stored_links(client) == []

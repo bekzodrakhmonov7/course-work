@@ -19,6 +19,7 @@ function attachment(overrides: Partial<AttachmentPublic>): AttachmentPublic {
     is_searchable: true,
     version_count: 1,
     current_version_number: 1,
+    index_status: null,
     ...overrides,
   };
 }

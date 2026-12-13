@@ -29,14 +29,16 @@ export const modelNameWhere = (model: ModelChoice, location: ProviderLocation): 
   `${model.name} (${model.provider}, ${location === "on_premises" ? "on-premises" : "cloud"})`;
 
 /**
- * The model label under an answer: which model wrote it, if one did, and whether the question left the organisation.
+ * The first half of the model label under an answer: which model wrote it; null when no model was asked, as under a
+ * "not found" the search ended. Whether the question left the organisation is the other half (`whereTheQuestionWent`).
  */
-export const modelLabel = (model: ModelLabel): string =>
+export const writtenBy = (model: ModelLabel): string | null =>
   model.name !== null && model.provider !== null
-    ? `Written by ${modelName({ provider: model.provider, name: model.name })} · ${WHERE_THE_QUESTION_WENT[model.location]}`
-    : whereTheQuestionWent(model.location);
+    ? `Written by ${modelName({ provider: model.provider, name: model.name })}`
+    : null;
 
-/** Whether a question left the organisation, said alone: under an error that left no answer to label (FR-19). */
+/** Whether a question left the organisation: the other half of the model label, said alone under an error that left
+ * no answer to label (FR-19). */
 export const whereTheQuestionWent = (location: ProviderLocation): string => WHERE_THE_QUESTION_WENT[location];
 
 /** Where a hub's questions may go under its model policy, as every member is told under the question box (FR-18). */

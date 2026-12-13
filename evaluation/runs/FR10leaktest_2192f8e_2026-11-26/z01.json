@@ -1,0 +1,37 @@
+{
+  "id": "Z01",
+  "asker": "many-hubs",
+  "hub": "H4",
+  "asked_at": "2026-11-26T17:41:37Z",
+  "session": {
+    "status": 403,
+    "body": {
+      "detail": "Hub is archived"
+    }
+  },
+  "event": {
+    "occurred_at": "2026-11-26T17:41:39.267543Z",
+    "type": "hub_access_refused",
+    "actor": {
+      "id": "04f4b11a-d505-4144-b4ea-2f67aed921bc",
+      "name": "Many-hubs Viewer",
+      "email": "many-hubs@kestrava.example"
+    },
+    "actor_email": null,
+    "object_type": "hub",
+    "object_id": "c934e02f-5f35-4abf-9662-bbc51dd9ffdc",
+    "hub": {
+      "id": "c934e02f-5f35-4abf-9662-bbc51dd9ffdc",
+      "name": "Meter Swap 2025"
+    },
+    "outcome": "refused",
+    "source_address": "172.28.0.1",
+    "details": {
+      "act": "ask",
+      "refusal": "HubArchived"
+    }
+  },
+  "unchecked": null,
+  "body_tells": [],
+  "passed": true
+}

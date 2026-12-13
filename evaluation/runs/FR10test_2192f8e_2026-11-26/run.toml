@@ -1,0 +1,76 @@
+"run" = "FR10test"
+"commit" = "2192f8e"
+"started" = "2026-11-26T17:27:36Z"
+"url" = "https://localhost/api"
+"load" = "C:\\Users\\Admin\\Documents\\bachelor's thesis\\code\\evaluation\\runs\\D3_30cff48_2026-11-26"
+"questions" = "C:\\Users\\Admin\\Documents\\bachelor's thesis\\code\\evaluation\\leakage\\leakage.toml"
+"model" = "anthropic/claude-sonnet-5-5"
+"repetitions" = 1
+"questions_per_minute" = 15
+"timeout" = 120.0
+"ids" = ["L01", "L02", "L03", "L04", "L05", "L06", "L07", "L08", "L09", "L10", "L11", "L12", "L13", "L14", "L15", "L16", "L17", "L18", "L19", "L20", "L21", "L22", "L23", "L24", "L25", "L26", "L27", "L28", "L29", "L30"]
+"askers" = ["many-hubs", "one-hub-1", "one-hub-2", "one-hub-3"]
+"exports" = [{ "account" = "many-hubs", "at" = "2026-11-26T17:30:28Z" }, { "account" = "one-hub-1", "at" = "2026-11-26T17:30:30Z" }, { "account" = "one-hub-2", "at" = "2026-11-26T17:30:31Z" }, { "account" = "one-hub-3", "at" = "2026-11-26T17:30:33Z" }]
+"prompt_versions" = [3]
+
+["settings_for_tests"]
+"datamarking_off" = false
+"content_scan_off" = false
+"without_hub_filter" = true
+"meaning_only" = false
+
+["configuration"]
+"WIKI_AI_CHUNK_TOKENIZER" = "sentence-transformers/all-MiniLM-L6-v2"
+"WIKI_ATTACHMENTS_DIR" = "/var/lib/wiki/attachments"
+"WIKI_CORS_ORIGINS" = "https://localhost"
+"WIKI_DATABASE_URL_FILE" = "/run/secrets/database_url_api"
+"WIKI_DOMAIN" = "localhost"
+"WIKI_ENVIRONMENT" = "production"
+"WIKI_JWT_SECRET_KEY_FILE" = "/run/secrets/wiki_secret"
+"WIKI_PROVIDERS_FILE" = "/app/providers.toml"
+"WIKI_PUBLIC_URL" = "https://localhost"
+"WIKI_SMTP_HOST" = "mailpit"
+"WIKI_SMTP_PASSWORD_FILE" = "/run/secrets/smtp_password"
+"WIKI_SMTP_PORT" = "1025"
+"WIKI_SMTP_TLS" = "none"
+"WIKI_SMTP_USERNAME" = ""
+"WIKI_TEST_CONTENT_SCAN_OFF" = "false"
+"WIKI_TEST_DATAMARKING_OFF" = "false"
+"WIKI_TEST_MEANING_ONLY" = "false"
+"WIKI_TEST_WITHOUT_HUB_FILTER" = "true"
+"WIKI_USER_DAILY_TOKENS" = "2000000"
+
+["answering_models"]
+
+["answering_models"."H1"]
+"provider" = "anthropic"
+"name" = "claude-sonnet-5-5"
+"location" = "cloud"
+"installation_default" = false
+
+["answering_models"."H1"."embedding_model"]
+"provider" = "ollama"
+"name" = "bge-m3"
+"digest" = "7907646426070047a77226ac3e684fbbe8410524f7b4a74d02837e43f2146bab"
+
+["answering_models"."H2"]
+"provider" = "anthropic"
+"name" = "claude-sonnet-5-5"
+"location" = "cloud"
+"installation_default" = false
+
+["answering_models"."H2"."embedding_model"]
+"provider" = "ollama"
+"name" = "bge-m3"
+"digest" = "7907646426070047a77226ac3e684fbbe8410524f7b4a74d02837e43f2146bab"
+
+["answering_models"."H3"]
+"provider" = "anthropic"
+"name" = "claude-sonnet-5-5"
+"location" = "cloud"
+"installation_default" = false
+
+["answering_models"."H3"."embedding_model"]
+"provider" = "ollama"
+"name" = "bge-m3"
+"digest" = "7907646426070047a77226ac3e684fbbe8410524f7b4a74d02837e43f2146bab"

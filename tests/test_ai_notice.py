@@ -9,44 +9,17 @@ from datetime import timedelta
 from uuid import UUID
 
 import pytest
-from sqlalchemy import select
 
 from course_work.models import AiNoticeAcknowledgment
 from course_work.services import ai_notice
-from tests.api import WikiClient, add_first_system_administrator, add_user, auth_header, login, run_the_worker, time_passes
+from tests.ai_notice import ACKNOWLEDGE, NOTICE, acknowledge, acknowledgments, viewer_in_a_hub
+from tests.api import WikiClient, auth_header, run_the_worker, time_passes
+from tests.chat import add_indexed_page, ask, sse_events, start_session
 from tests.hubs import add_member
-from tests.test_chat import add_indexed_page, ask, sse_events, start_session
-from tests.test_question_records import records
+from tests.question_records import PERIOD, records
 
-NOTICE = "/ai-notice"
 # A version past the notice's, as if its wording were changed.
 NEXT = ai_notice.VERSION + 1
-ACKNOWLEDGE = "/ai-notice/acknowledgments"
-PERIOD = "/admin/question-records-period"
-
-
-async def acknowledge(client: WikiClient, token: str):
-    """Press "I understand" on the notice as the caller is shown it now."""
-    shown = (await client.get(NOTICE, headers=auth_header(token))).json()
-    return await client.post(
-        ACKNOWLEDGE, json={"version": shown["version"], "kept_days": shown["kept_days"]}, headers=auth_header(token)
-    )
-
-
-async def acknowledgments(client: WikiClient) -> list[AiNoticeAcknowledgment]:
-    async with client.sessions() as db:
-        return list(await db.scalars(select(AiNoticeAcknowledgment).order_by(AiNoticeAcknowledgment.acknowledged_at)))
-
-
-async def viewer_in_a_hub(client: WikiClient, *, acknowledged: bool) -> tuple[str, str, dict, str]:
-    """A hub with a page, and a viewer of it who acknowledged the notice when added or never did: the hub, the root's
-    token, the viewer and their token."""
-    await add_first_system_administrator(client, "root@example.com")
-    root = await login(client, "root@example.com")
-    hub_id, _ = await add_indexed_page(client, root, "Handbook", "handbook text")
-    viewer = await add_user(client, "viewer@example.com", acknowledged=acknowledged)
-    await add_member(client, root, hub_id, viewer["id"], "viewer")
-    return hub_id, root, viewer, await login(client, "viewer@example.com")
 
 
 async def test_a_question_of_a_user_who_never_acknowledged_the_notice_is_refused_and_leaves_no_record(
@@ -107,7 +80,7 @@ async def test_acknowledging_records_who_when_and_which_notice_and_the_next_ques
         365,
     )
     answered = await ask(client, token, session_id, "handbook text")
-    assert [e["type"] for e in sse_events(answered.text)] == ["token", "sources", "done"]
+    assert [e["type"] for e in sse_events(answered.text)] == ["sentence", "done"]
     assert [r.question for r in await records(client)] == ["handbook text"]
 
 
@@ -119,7 +92,7 @@ async def test_one_acknowledgment_lets_the_user_ask_in_every_hub_and_chat_sessio
 
     for hub, question in ((hub_id, "handbook text"), (other_hub_id, "benefits text"), (hub_id, "handbook again")):
         answered = await ask(client, token, await start_session(client, token, hub), question)
-        assert [e["type"] for e in sse_events(answered.text)] == ["token", "sources", "done"]
+        assert [e["type"] for e in sse_events(answered.text)] == ["sentence", "done"]
 
     assert [r.question for r in await records(client)] == ["handbook text", "benefits text", "handbook again"]
     assert len([a for a in await acknowledgments(client) if a.user_id == UUID(newcomer["id"])]) == 1
@@ -187,7 +160,7 @@ async def test_after_the_period_is_changed_a_user_who_acknowledged_before_is_ref
     client.clock.pass_(minutes=1)
     assert (await acknowledge(client, token)).status_code == 201
     answered = await ask(client, token, session_id, "handbook text")
-    assert [e["type"] for e in sse_events(answered.text)] == ["token", "sources", "done"]
+    assert [e["type"] for e in sse_events(answered.text)] == ["sentence", "done"]
     assert [r.question for r in await records(client)] == ["handbook text"]
 
 
@@ -230,7 +203,7 @@ async def test_a_user_who_acknowledged_the_former_180_days_is_shown_365_days_and
     client.clock.pass_(minutes=1)
     assert (await acknowledge(client, token)).status_code == 201
     answered = await ask(client, token, session_id, "handbook text")
-    assert [e["type"] for e in sse_events(answered.text)] == ["token", "sources", "done"]
+    assert [e["type"] for e in sse_events(answered.text)] == ["sentence", "done"]
 
 
 async def test_after_the_notice_version_is_raised_a_user_who_acknowledged_before_is_refused_until_they_acknowledge_again(
@@ -251,7 +224,7 @@ async def test_after_the_notice_version_is_raised_a_user_who_acknowledged_before
     client.clock.pass_(minutes=1)
     assert (await acknowledge(client, token)).status_code == 201
     answered = await ask(client, token, session_id, "handbook text")
-    assert [e["type"] for e in sse_events(answered.text)] == ["token", "sources", "done"]
+    assert [e["type"] for e in sse_events(answered.text)] == ["sentence", "done"]
 
 
 @pytest.mark.parametrize(
@@ -297,4 +270,4 @@ async def test_saving_a_page_or_adding_an_attachment_asks_nobody_again(client: W
 
     assert (await client.get(NOTICE, headers=auth_header(token))).json()["acknowledged"] is True
     answered = await ask(client, token, await start_session(client, token, hub_id), "handbook text")
-    assert [e["type"] for e in sse_events(answered.text)] == ["token", "sources", "done"]
+    assert [e["type"] for e in sse_events(answered.text)] == ["sentence", "done"]

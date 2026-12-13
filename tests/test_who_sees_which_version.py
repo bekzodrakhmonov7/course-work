@@ -5,12 +5,11 @@ which the test steps itself (`run_the_worker`).
 """
 
 from tests.api import WikiClient, add_first_system_administrator, add_user, auth_header, login, run_the_worker
+from tests.chat import HubWithChatSession, start_session
 from tests.hubs import add_member, create_hub
-from tests.test_chat import start_session
-from tests.test_current_version import Hub
 
 
-class Members(Hub):
+class Members(HubWithChatSession):
     """A hub of the first system administrator, its hub administrator, with an editor and a viewer."""
 
     editor: dict[str, str]

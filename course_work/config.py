@@ -1,30 +1,84 @@
+import logging
+import os
+from collections.abc import Mapping
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 from urllib.parse import urlsplit
 
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-# The settings that are secrets (SR-10): the wiki's secret, each database account's address with its password, the mail
-# server's password. Each can be given as a file instead: the setting of the same name ending in `_file`
-# (WIKI_JWT_SECRET_KEY_FILE, WIKI_DATABASE_URL_FILE, ...) names it.
+from course_work.data_keys import DataKeys, MalformedDataKeys
+
+# The settings that are secrets (SR-10): the data keys and each database account's address with its password. Each
+# can be given as a file instead: the setting of the same name ending in `_file`
+# (WIKI_DATA_KEYS_FILE, WIKI_DATABASE_URL_FILE, ...) names it.
 SECRET_SETTINGS = (
-    "jwt_secret_key",
+    "data_keys",
     "database_url",
     "worker_database_url",
     "expirer_database_url",
     "owner_database_url",
     "superuser_database_url",
-    "smtp_password",
 )
 
-# The mail server's password is empty where the mail server asks for none.
-MAY_BE_EMPTY = ("smtp_password",)
+
+# The environment names of values that were settings of the installation and are now wiki-wide settings, set on the
+# administration page (GLOSSARY "Wiki-wide setting"). They are no longer read; one still set is warned of at start-up
+# (`warn_of_moved_settings`).
+MOVED_TO_THE_PAGE: tuple[str, ...] = (
+    # Session times.
+    "WIKI_SESSION_IDLE_MINUTES",
+    "WIKI_SESSION_LIFETIME_HOURS",
+    # Attachments and indexing.
+    "WIKI_LARGEST_ATTACHMENT_MB",
+    "WIKI_LARGEST_UNPACKED_ATTACHMENT_MB",
+    "WIKI_INDEXING_DELAY_NOTICE_MINUTES",
+    "WIKI_MAX_WAITING_INDEXING_JOBS",
+    "WIKI_AI_CHUNK_SIZE",
+    "WIKI_AI_CHUNK_OVERLAP",
+    # The assistant and the usage limits.
+    "WIKI_CHAT_EXCHANGES_SENT",
+    "WIKI_SENTENCES_GIVEN",
+    "WIKI_PROMPT_MAX_TOKENS",
+    "WIKI_QUESTION_MAX_CHARS",
+    "WIKI_ANSWER_FIRST_TOKEN_WAIT_SECONDS",
+    "WIKI_ANSWER_BETWEEN_TOKENS_WAIT_SECONDS",
+    "WIKI_QUESTIONS_PER_MINUTE",
+    "WIKI_USER_DAILY_TOKENS",
+    "WIKI_HUB_DAILY_TOKENS",
+    # The mail server, its password's secret file included (course_work/services/mail_settings.py).
+    "WIKI_SMTP_HOST",
+    "WIKI_SMTP_PORT",
+    "WIKI_SMTP_USERNAME",
+    "WIKI_SMTP_PASSWORD",
+    "WIKI_SMTP_PASSWORD_FILE",
+    "WIKI_SMTP_TLS",
+    "WIKI_SMTP_TIMEOUT_SECONDS",
+    "WIKI_MAIL_FROM",
+)
+
+logger = logging.getLogger(__name__)
+
+
+def warn_of_moved_settings(environment: Mapping[str, str] = os.environ) -> None:
+    """Log a warning naming each value of `MOVED_TO_THE_PAGE` set in `environment`, never its value: it is ignored."""
+    for name in MOVED_TO_THE_PAGE:
+        if name in environment:
+            logger.warning(
+                "%s is set in the environment, and is ignored: it is now a wiki-wide setting, set on the "
+                "administration page. Remove it from the environment file.",
+                name,
+            )
 
 
 class SecretFileUnreadable(RuntimeError):
     """A secret file was named and is missing, cannot be read or is empty. Says the file, never what is in one."""
+
+
+class DataKeysUnusable(RuntimeError):
+    """The data keys are not given, or are malformed. Says where they were looked for, never what they hold."""
 
 
 class Settings(BaseSettings):
@@ -46,29 +100,14 @@ class Settings(BaseSettings):
     expirer_database_url: str = "postgresql+asyncpg://wiki_expirer:wiki_expirer@127.0.0.1:5432/course_work"
     owner_database_url: str = "postgresql+asyncpg://wiki_owner:wiki_owner@127.0.0.1:5432/course_work"
     superuser_database_url: str = "postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/course_work"
-    # The wiki's secret: the key authenticator secrets are encrypted with is derived from it. No default — the app
-    # refuses to start without a real one. (Named after the signed tokens of the prototype, which used it too.)
-    jwt_secret_key: str = Field(min_length=32)
-    # A session ends after this many minutes without a request, and this many hours after it was opened however used
-    # (docs/adr/0020).
-    session_idle_minutes: int = Field(default=30, gt=0)
-    session_lifetime_hours: int = Field(default=12, gt=0)
+    # The data keys (ADR-0026, course_work/data_keys.py), which authenticator secrets are encrypted with: one per
+    # line, a key number and 32 random bytes in base64. No default: the API and the worker do not start without them
+    # (`required_data_keys`); the commands that do not need them are given none.
+    data_keys: str | None = Field(default=None, repr=False)
     # Comma-separated list of allowed CORS origins. Defaults to local dev origins. A request that changes data is
     # taken only from these and from `public_url`: the wiki's own pages.
     cors_origins: str = "http://localhost:3000,http://localhost:8000"
 
-    # Email. The defaults are the mail catcher that `docker compose -f compose.development.yaml up`
-    # starts, which takes mail on port 1025 without credentials or TLS.
-    smtp_host: str = "127.0.0.1"
-    smtp_port: int = 1025
-    smtp_username: str | None = None
-    smtp_password: str | None = None
-    # "none" sends in the clear, "starttls" upgrades the connection after
-    # connecting (usually port 587), "tls" connects encrypted (usually port 465).
-    smtp_tls: Literal["none", "starttls", "tls"] = "none"
-    smtp_timeout_seconds: float = 10
-    # The address the wiki's emails come from.
-    mail_from: str = "Wiki <wiki@localhost>"
     # Where people reach the wiki in a browser: the frontend's address. Links in
     # emails are built on it.
     public_url: str = "http://localhost:3000"
@@ -76,40 +115,6 @@ class Settings(BaseSettings):
     # Where the bytes of attachments are kept on disk. A relative path is taken
     # from the project root.
     attachments_dir: str = "var/attachments"
-    # The largest attachment, in MB, whatever its attachment type.
-    largest_attachment_mb: int = Field(default=25, gt=0)
-    # The largest a Word, Excel or PowerPoint file may unpack to, in MB, by the
-    # sizes its archive declares for its members; it is not unpacked to find out.
-    largest_unpacked_attachment_mb: int = Field(default=100, gt=0)
-
-    # After how many minutes of a version's indexing being delayed, counted from its save, system
-    # administrators see a notice of it.
-    indexing_delay_notice_minutes: int = Field(default=15, gt=0)
-
-    # How many of the chat session's last exchanges the answering model receives with the question asked now.
-    chat_exchanges_sent: int = Field(default=3, ge=0)
-    # The most tokens the prompt sent to the answering model may be, estimated (SR-12): the oldest earlier exchanges,
-    # then the worst passages, are left out until it fits; nothing is refused. An Ollama model is given room for this
-    # and its answer. The default holds the system prompt and eight passages of the largest size the chunker makes
-    # (500 tokens of its tokenizer and the overlap, about 2,900 characters of English, some 1,700 tokens by the
-    # estimate each, 15,400 in all) with about 1,000 to spare, room for the question asked now.
-    prompt_max_tokens: int = Field(default=16_500, gt=0)
-    # The longest question, in characters; a longer one is refused before anything is searched (SR-12).
-    question_max_chars: int = Field(default=2000, gt=0)
-    # How many questions one person may post in 60 seconds, across hubs (SR-12).
-    questions_per_minute: int = Field(default=20, gt=0)
-    # How many tokens, in and out, one person and one hub may use a UTC day, summed from the question records
-    # (SR-12). Questions already running may pass them.
-    user_daily_tokens: int = Field(default=200_000, gt=0)
-    hub_daily_tokens: int = Field(default=2_000_000, gt=0)
-    # How many versions of one hub may wait to be indexed (SR-12): with that many waiting, a save, a restore, a new page
-    # or an upload that would write indexing work in the hub is refused until some are indexed. Saves at once may pass
-    # it by a few.
-    max_waiting_indexing_jobs: int = Field(default=100, gt=0)
-    # How long the answering model is waited for, in seconds: for its first token, and between one token and the
-    # next. Past either the question ends failed; the whole answer has no cap.
-    answer_first_token_wait_seconds: float = Field(default=120, gt=0)
-    answer_between_tokens_wait_seconds: float = Field(default=60, gt=0)
 
     # The settings for tests only (course_work/settings_for_tests.py): read only by the test build; a normal installation
     # with any of them set refuses to start.
@@ -121,21 +126,19 @@ class Settings(BaseSettings):
     # The configuration file that registers the providers and their models (see providers.example.toml). A
     # relative path is taken from the project root.
     providers_file: str = "providers.toml"
+    # The tokenizer passages are measured by; their size and overlap are a wiki-wide setting.
     ai_chunk_tokenizer: str = "sentence-transformers/all-MiniLM-L6-v2"
-    ai_chunk_size: int = 500
-    ai_chunk_overlap: int = 50
 
     # The secret files. A secret is read from its file when one is named, the whitespace around it left out, and from
     # the environment or the environment file otherwise, as in development. A file named and missing, unreadable or
-    # empty (but the mail server's password) stops whatever is starting. A relative path is taken from the working
+    # empty stops whatever is starting. A relative path is taken from the working
     # directory.
-    jwt_secret_key_file: Path | None = None
+    data_keys_file: Path | None = None
     database_url_file: Path | None = None
     worker_database_url_file: Path | None = None
     expirer_database_url_file: Path | None = None
     owner_database_url_file: Path | None = None
     superuser_database_url_file: Path | None = None
-    smtp_password_file: Path | None = None
 
     @model_validator(mode="before")
     @classmethod
@@ -157,8 +160,15 @@ class Settings(BaseSettings):
                 raise SecretFileUnreadable(
                     f"The secret file {file} named by WIKI_{name.upper()}_FILE is missing or cannot be read ({reason})."
                 ) from None
-            if not values[name] and name not in MAY_BE_EMPTY:
+            if not values[name]:
                 raise SecretFileUnreadable(f"The secret file {file} named by WIKI_{name.upper()}_FILE is empty.")
+        if values.get("data_keys"):
+            try:
+                DataKeys.parse(values["data_keys"])
+            except MalformedDataKeys as malformed:
+                file = values.get("data_keys_file")
+                source = f"the secret file {file} named by WIKI_DATA_KEYS_FILE" if file else "WIKI_DATA_KEYS"
+                raise DataKeysUnusable(f"The data keys in {source} are malformed: {malformed}.") from None
         return values
 
     @field_validator("public_url")
@@ -181,23 +191,18 @@ class Settings(BaseSettings):
         """The asyncpg URL of one database account: "api", "worker", "expirer", "owner" or "superuser"."""
         return asyncpg_url(self.database_url if account == "api" else getattr(self, f"{account}_database_url"))
 
-    def validate_runtime_security(self) -> None:
-        if len(self.jwt_secret_key) < 32:
-            raise RuntimeError(
-                "WIKI_JWT_SECRET_KEY must be at least 32 characters. "
-                "Generate one with: python -c \"import secrets; print(secrets.token_urlsafe(48))\""
+    def required_data_keys(self) -> DataKeys:
+        """The data keys, without which the API and the worker do not start.
+
+        Raises `DataKeysUnusable` when none are given, naming the settings that give them.
+        """
+        if not self.data_keys:
+            raise DataKeysUnusable(
+                "The wiki does not start without its data keys: neither WIKI_DATA_KEYS_FILE nor WIKI_DATA_KEYS "
+                "gives them. "
+                "`make secrets` writes a first data key into secrets/data_keys."
             )
-        weak_secrets = {
-            # The placeholder in .env.example: copying that file is not enough.
-            "replace-with-a-long-random-secret",
-            "change-me-before-deploying-use-env-secret",
-            "secret", "password", "changeme", "default",
-        }
-        if self.jwt_secret_key.lower() in weak_secrets:
-            raise RuntimeError(
-                "WIKI_JWT_SECRET_KEY is set to a known weak value. "
-                "Generate a strong random secret."
-            )
+        return DataKeys.parse(self.data_keys)
 
 
 def asyncpg_url(url: str) -> str:

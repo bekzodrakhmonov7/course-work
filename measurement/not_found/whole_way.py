@@ -1,15 +1,15 @@
 """Part two of the "not found" measurement: every question the whole way, with a real answering model.
 
 Run by hand, with the embedding and answering models it names, those of the
-development setup's Ollama (`measurement.word_search.PROVIDER`), and the
-closeness limit part one printed (leave it out to measure the answering model
-alone):
+development setup's Ollama (`measurement.word_search.PROVIDER`), the reranking
+and checking models of its TEI services, and the relevance limit part one
+(`relevance_limit`) printed (leave it out to measure the answering model alone):
 
-    uv run python -m measurement.not_found.whole_way 0.4237
+    uv run python -m measurement.not_found.whole_way 0.25
 
 For the cloud model the thesis reports beside the local one, name an Anthropic model and the file holding its key:
 
-    uv run python -m measurement.not_found.whole_way 0.4237 --anthropic claude-sonnet-5-5 --key-file secrets/anthropic.key --no-temperature
+    uv run python -m measurement.not_found.whole_way 0.25 --anthropic claude-sonnet-5-5 --key-file secrets/anthropic.key --no-temperature
 
 Another model of the local Ollama, fetched into it first, answers with `--ollama qwen3:8b`.
 
@@ -19,8 +19,8 @@ It calls the answering model once for every question the limit does not end.
 It loads the corpus of the word search measurement into the scratch database
 `whole_way_measurement` on the Postgres of WIKI_DATABASE_URL and asks
 every question as the first question of a chat session of its own, through the
-server's own steps (`stream_chat_response`): the closeness limit, then the
-answering model and its mark. How each question ended is read from its question
+server's own steps (`answer_question`): the relevance limit, then the
+answering model and the answer built from quotes. How each question ended is read from its question
 record. The scratch database is dropped at the end; the working database is
 never touched.
 """
@@ -49,7 +49,7 @@ from course_work.models import (
     QuestionRecord,
     User,
 )
-from course_work.routers.chat import stream_chat_response
+from course_work.services.rag.answering import answer_question
 from course_work.services.ai.factory import Use, build_client
 from course_work.services.ai.model_giver import ModelGiver
 from course_work.services.ai.providers import Model, Provider
@@ -62,16 +62,13 @@ SCRATCH_DATABASE = "whole_way_measurement"
 ANSWERING_MODEL = Model("qwen3:4b-instruct", "answering", default=True)
 
 
-def provider(limit: float | None, answering: str = ANSWERING_MODEL.name) -> Provider:
-    """The provider of both models, its embedding model given the closeness limit `limit` as providers.toml would, its
-    answering model the one named `answering` (the measurement's own when left out)."""
-    return replace(
-        PROVIDER,
-        models=(replace(EMBEDDING_MODEL, closeness_limit=limit), replace(ANSWERING_MODEL, name=answering)),
-    )
+def provider(answering: str = ANSWERING_MODEL.name) -> Provider:
+    """The provider of both models, its answering model the one named `answering` (the measurement's own when left
+    out)."""
+    return replace(PROVIDER, models=(EMBEDDING_MODEL, replace(ANSWERING_MODEL, name=answering)))
 
 
-def cloud_provider(model: str, key_file: Path, takes_no_temperature: bool = False) -> Provider:
+def cloud_provider(model: str, key_file: Path | None, takes_no_temperature: bool = False) -> Provider:
     """Anthropic with the answering model `model`, its key in `key_file`: the cloud model of the comparison. A model
     that refuses a temperature is declared so, as on its entry in providers.toml."""
     return Provider(
@@ -79,7 +76,7 @@ def cloud_provider(model: str, key_file: Path, takes_no_temperature: bool = Fals
         kind="anthropic",
         address=None,
         location="cloud",
-        key_file=key_file,
+        key=key_file and key_file.read_text(encoding="utf-8").strip(),
         models=(Model(model, "answering", takes_no_temperature=takes_no_temperature),),
     )
 
@@ -92,7 +89,7 @@ def _right(question: Question, record: QuestionRecord) -> bool:
 
 
 def _by_the_limit(record: QuestionRecord) -> bool:
-    """Whether the closeness limit ended the question: it ended "not found" and no model was asked."""
+    """Whether the relevance limit ended the question: it ended "not found" and no model was asked."""
     return record.end == QuestionEnd.not_found and record.model is None
 
 
@@ -105,7 +102,7 @@ def _end(record: QuestionRecord) -> str:
 def report(results: list[tuple[Question, QuestionRecord]], limit: float | None) -> str:
     """The share of right ends of each kind and who ended the "not found" ones, the reasons the model gave by kind,
     then every question that ended wrongly."""
-    lines = [f"Closeness limit: {'none, the answering model alone decides' if limit is None else limit}"]
+    lines = [f"Relevance limit: {'none, the answering model alone decides' if limit is None else limit}"]
     lines.append(f"{'kind':<12}{'right end':<12}{'not found by the limit':>22}{'by the model':>14}")
     for kind in KINDS:
         records = [(q, r) for q, r in results if q.kind == kind]
@@ -140,7 +137,10 @@ async def ask(index, model_giver: ModelGiver, sessions, hub: Hub, asker: User, q
         # The pages are not needed: whether an answer may go on asks only for the membership, the archive and the
         # embedding model.
         access = HubAccess(session, None, asker, model_giver)
-        async for _ in stream_chat_response(index, model_giver, session, access, chat_session, message, asked_at):
+        answered = answer_question(
+            session, chat_session, message, search_index=index, model_giver=model_giver, hub_access=access, asked_at=asked_at
+        )
+        async for _ in answered:
             pass
         return await session.scalar(
             select(QuestionRecord).where(QuestionRecord.asked_at == asked_at, QuestionRecord.question == question)
@@ -162,9 +162,11 @@ async def _measure(
     model, answering, limit: float | None, questions: list[Question], answering_name: str = ANSWERING_MODEL.name
 ) -> list[tuple[Question, QuestionRecord]]:
     """Ask `questions` over the corpus, each by the same member of its hub, in a scratch database dropped after, with
-    the embedding model `model` of the closeness limit `limit` and the answering model `answering`, registered as
-    `answering_name`."""
-    corpus = indexed_corpus(model, SCRATCH_DATABASE, provider=provider(limit, answering_name), answering=answering)
+    the embedding model `model`, the reranking model of the relevance limit `limit` and the answering model
+    `answering`, registered as `answering_name`."""
+    corpus = indexed_corpus(
+        model, SCRATCH_DATABASE, provider=provider(answering_name), answering=answering, relevance_limit=limit
+    )
     async with corpus as (index, model_giver, sessions, hub, _):
         asker = await a_member(sessions, hub)
         return [
@@ -176,7 +178,7 @@ def main(argv: list[str] | None = None) -> int:
     """Run the measurement in this terminal. Returns the process's exit status."""
     parser = argparse.ArgumentParser(prog="python -m measurement.not_found.whole_way")
     parser.add_argument(
-        "limit", nargs="?", type=float, help="the closeness limit part one printed; without it the model alone decides"
+        "limit", nargs="?", type=float, help="the relevance limit part one printed; without it the model alone decides"
     )
     parser.add_argument("--anthropic", metavar="MODEL", help="answer with this Anthropic model instead of the local one")
     parser.add_argument("--key-file", type=Path, help="the file holding the Anthropic key (with --anthropic)")
@@ -203,7 +205,7 @@ def main(argv: list[str] | None = None) -> int:
     else:
         name = arguments.ollama or ANSWERING_MODEL.name
         print(f"Answering model: {name} of {PROVIDER.name} at {PROVIDER.address}")
-        answering = build_client(provider(limit, name), name, Use.answering)
+        answering = build_client(provider(name), name, Use.answering)
     try:
         results = asyncio.run(_measure(model, answering, limit, load_questions(), name))
     except Unusable as unusable:

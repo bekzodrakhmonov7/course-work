@@ -25,7 +25,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from course_work.models import User
-from course_work.security import authenticator_secret_key
+from course_work.data_keys import DataKeys
 from course_work.services.mail import Mailer
 from course_work.services.two_step_sign_in import NoAuthenticator, TwoStepSignIn
 
@@ -34,7 +34,12 @@ class Refused(Exception):
 
 
 async def reset_authenticator(
-    sessions: async_sessionmaker[AsyncSession], email: str, *, mailer: Mailer, wiki_name: str
+    sessions: async_sessionmaker[AsyncSession],
+    email: str,
+    *,
+    mailer: Mailer,
+    wiki_name: str,
+    data_keys: DataKeys,
 ) -> str:
     """Reset the authenticator of the user with this email address; the address as the wiki stores it.
 
@@ -59,7 +64,7 @@ async def reset_authenticator(
             wiki_name=wiki_name,
             now=lambda: datetime.now(UTC),
             defer=defer,
-            secret_key=authenticator_secret_key(),
+            data_keys=data_keys,
         )
         try:
             await two_step_sign_in.reset(user, by=None)
@@ -75,11 +80,20 @@ async def _run(email: str) -> str:
     # Imported here so that importing this module does not build the application's engine.
     from course_work.config import get_settings
     from course_work.database import AsyncSessionLocal, engine
-    from course_work.deps import get_mailer
+    from course_work.services.mail import SmtpMailer
+    from course_work.services.mail_settings import mail_server
 
     try:
+        settings = get_settings()
+        data_keys = settings.required_data_keys()
+        async with AsyncSessionLocal() as session:
+            server = await mail_server(session, data_keys)
         return await reset_authenticator(
-            AsyncSessionLocal, email, mailer=get_mailer(), wiki_name=get_settings().app_name
+            AsyncSessionLocal,
+            email,
+            mailer=SmtpMailer(server),
+            wiki_name=settings.app_name,
+            data_keys=data_keys,
         )
     finally:
         await engine.dispose()

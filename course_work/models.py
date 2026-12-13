@@ -1,10 +1,11 @@
 import enum
 import uuid
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import DDL, JSON, BigInteger, Boolean, CheckConstraint, DateTime, Enum, ForeignKey, Index, Integer, ScalarSelect, String, Text, UniqueConstraint, Uuid, event, func, select, text
+from sqlalchemy import DDL, JSON, BigInteger, Boolean, CheckConstraint, DateTime, Enum, Float, ForeignKey, Index, Integer, ScalarSelect, Select, String, Text, UniqueConstraint, Uuid, event, func, null, select, text, true
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import Mapped, column_property, mapped_column, query_expression, relationship
@@ -43,6 +44,15 @@ class ModelPolicy(str, enum.Enum):
 class TwoStepSignInRequirement(str, enum.Enum):
     required = "required"
     optional = "optional"
+
+
+class MailTls(str, enum.Enum):
+    """How the wiki's connection to the mail server is encrypted: "none" sends in the clear, "starttls" upgrades the
+    connection after connecting (usually port 587), "tls" connects encrypted (usually port 465)."""
+
+    none = "none"
+    starttls = "starttls"
+    tls = "tls"
 
 
 # For how many days a browser is remembered until a system administrator sets another period.
@@ -131,6 +141,129 @@ class LinkLifetimes(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
     invitation_hours: Mapped[int] = mapped_column(Integer)
     reset_link_hours: Mapped[int] = mapped_column(Integer)
+
+
+class SessionTimes(Base):
+    """How long a session lasts without a request, in minutes, and at most, in hours, wiki-wide. One row at most, with
+    id 1; none means they were never set."""
+
+    __tablename__ = "session_times"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    idle_minutes: Mapped[int] = mapped_column(Integer)
+    lifetime_hours: Mapped[int] = mapped_column(Integer)
+
+
+class AttachmentSizeLimits(Base):
+    """The largest attachment and the largest an Office file may unpack to, in MB, wiki-wide. One row at most, with id
+    1; none means they were never set."""
+
+    __tablename__ = "attachment_limits"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    largest_attachment_mb: Mapped[int] = mapped_column(Integer)
+    largest_unpacked_attachment_mb: Mapped[int] = mapped_column(Integer)
+
+
+class IndexingSettings(Base):
+    """After how many minutes a delayed version is noticed, how many versions of a hub may wait, and the passage size
+    and overlap in tokens, wiki-wide. One row at most, with id 1; none means they were never set."""
+
+    __tablename__ = "indexing_settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    delay_notice_minutes: Mapped[int] = mapped_column(Integer)
+    most_waiting_versions: Mapped[int] = mapped_column(Integer)
+    passage_size_tokens: Mapped[int] = mapped_column(Integer)
+    passage_overlap_tokens: Mapped[int] = mapped_column(Integer)
+
+
+class AssistantSettings(Base):
+    """What the assistant is given and waits for, wiki-wide (`services.assistant_settings`). One row at most, with id
+    1; none means they were never set."""
+
+    __tablename__ = "assistant_settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    chat_exchanges_sent: Mapped[int] = mapped_column(Integer)
+    sentences_given: Mapped[int] = mapped_column(Integer)
+    prompt_max_tokens: Mapped[int] = mapped_column(Integer)
+    question_max_chars: Mapped[int] = mapped_column(Integer)
+    answer_first_token_wait_seconds: Mapped[int] = mapped_column(Integer)
+    answer_between_tokens_wait_seconds: Mapped[int] = mapped_column(Integer)
+
+
+class UsageLimits(Base):
+    """How much the assistant may be used, wiki-wide (`services.usage_limits`). One row at most, with id 1; none means
+    they were never set."""
+
+    __tablename__ = "usage_limits"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    questions_per_minute: Mapped[int] = mapped_column(Integer)
+    user_daily_tokens: Mapped[int] = mapped_column(Integer)
+    hub_daily_tokens: Mapped[int] = mapped_column(Integer)
+
+
+class LockoutSettings(Base):
+    """How many failed sign-ins in a row, inside how many minutes, close sign-in for an address, for how many minutes,
+    and how many unlock links one lockout allows, wiki-wide. One row at most, with id 1; none means they were never
+    set."""
+
+    __tablename__ = "lockout_settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    failed_sign_ins: Mapped[int] = mapped_column(Integer)
+    window_minutes: Mapped[int] = mapped_column(Integer)
+    lockout_minutes: Mapped[int] = mapped_column(Integer)
+    unlock_links_per_lockout: Mapped[int] = mapped_column(Integer)
+
+
+class PasswordRuleSettings(Base):
+    """The shortest and longest password that may be set, in characters, wiki-wide. One row at most, with id 1; none
+    means they were never set."""
+
+    __tablename__ = "password_rule_settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    shortest: Mapped[int] = mapped_column(Integer)
+    longest: Mapped[int] = mapped_column(Integer)
+
+
+class RequestLimit(Base):
+    """How many requests one network address may send a minute, wiki-wide. One row at most, with id 1; none means it
+    was never set."""
+
+    __tablename__ = "request_limit"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    per_minute: Mapped[int] = mapped_column(Integer)
+
+
+class LinkInterval(Base):
+    """The shortest time, in minutes, between two emailed links of a kind to one user, wiki-wide. One row at most,
+    with id 1; none means it was never set."""
+
+    __tablename__ = "link_interval"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    minutes: Mapped[int] = mapped_column(Integer)
+
+
+class MailSettings(Base):
+    """The mail server the wiki sends through, wiki-wide. One row at most, with id 1; none means it was never set. The
+    password is encrypted with the data keys, in base64."""
+
+    __tablename__ = "mail_settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    host: Mapped[str] = mapped_column(String(253))
+    port: Mapped[int] = mapped_column(Integer)
+    tls: Mapped[MailTls] = mapped_column(Enum(MailTls, native_enum=False, length=16))
+    username: Mapped[str | None] = mapped_column(String(254))
+    password: Mapped[str | None] = mapped_column(String(1000))
+    timeout_seconds: Mapped[int] = mapped_column(Integer)
+    sender: Mapped[str] = mapped_column(String(320))
 
 
 class FailedSignIns(Base):
@@ -226,10 +359,8 @@ class TwoStepSignInSettings(Base):
     __tablename__ = "two_step_sign_in_settings"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
-    # The two-step sign-in requirement, kept as text.
-    requirement: Mapped[TwoStepSignInRequirement] = mapped_column(
-        Enum(TwoStepSignInRequirement, native_enum=False, length=16)
-    )
+    # Whether two-step sign-in is required of every user: the requirement `required`, or `optional`.
+    required: Mapped[bool] = mapped_column(Boolean, server_default="false")
     # For how many days a browser is remembered; empty while remembering is switched off.
     remembered_browser_days: Mapped[int | None] = mapped_column(Integer, server_default=str(REMEMBERED_BROWSER_DAYS))
 
@@ -268,8 +399,52 @@ class Hub(TimestampMixin, Base):
     embedding_model: Mapped[str | None] = mapped_column(String(200))
 
 
+class RegisteredProvider(Base):
+    """A provider of the registry (FR-17, docs/adr/0027), in the order registered. Its kind and location never change;
+    its access key is kept encrypted with the data keys, bound to its name, in base64."""
+
+    __tablename__ = "providers"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(200), unique=True)
+    kind: Mapped[str] = mapped_column(String(40))
+    address: Mapped[str | None] = mapped_column(String(500))
+    location: Mapped[str] = mapped_column(String(20))
+    access_key_encrypted: Mapped[str | None] = mapped_column(Text)
+    switched_on: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    models: Mapped[list["RegisteredModel"]] = relationship(
+        order_by="RegisteredModel.id", cascade="all, delete-orphan", passive_deletes=True
+    )
+
+    __table_args__ = (CheckConstraint("location IN ('on_premises', 'cloud')", name="ck_providers_location"),)
+
+
+class RegisteredModel(Base):
+    """A model of a registered provider, in the order registered. One model of each purpose is the default at most."""
+
+    __tablename__ = "provider_models"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    provider_id: Mapped[int] = mapped_column(ForeignKey("providers.id", ondelete="CASCADE"))
+    name: Mapped[str] = mapped_column(String(200))
+    purpose: Mapped[str] = mapped_column(String(20))
+    # An embedding model's.
+    dimensions: Mapped[int | None] = mapped_column(Integer)
+    is_default: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    # The reranking model's relevance limit, the checking model's checking limit.
+    score_limit: Mapped[float | None] = mapped_column(Float)
+    takes_no_temperature: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    no_thinking: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+
+    __table_args__ = (
+        UniqueConstraint("provider_id", "name", "purpose", name="uq_provider_models_provider_name_purpose"),
+        Index("uq_provider_models_default_purpose", "purpose", unique=True, postgresql_where=text("is_default")),
+    )
+
+
 class SwitchedOffProvider(Base):
-    """A registered provider a system administrator switched off (FR-17). A provider with no row is switched on."""
+    """A provider switched off before the registry moved into the database: read only by the first-start import, which
+    carries it over to the provider's row (`RegisteredProvider.switched_on`)."""
 
     __tablename__ = "switched_off_providers"
 
@@ -444,26 +619,6 @@ class IndexingWork(Base):
 
 Index("ix_indexing_work_state_due_at", IndexingWork.state, IndexingWork.due_at)
 
-
-def newest_version_number(kind: type["PageVersion | AttachmentVersion"], owner_id: Any) -> ScalarSelect:
-    """The number of the newest version of a page (`kind` PageVersion) or an attachment (`kind` AttachmentVersion),
-    `owner_id` being its id, a column or a value: the last version not rejected, since a rejected one never becomes
-    current; None while it has none. Read in the same SELECT as whatever `owner_id` is a column of."""
-    if kind is PageVersion:
-        of_owner, its_work = kind.page_id == owner_id, IndexingWork.page_version_id
-    else:
-        of_owner, its_work = kind.attachment_id == owner_id, IndexingWork.attachment_version_id
-    rejected = select(its_work).where(IndexingWork.state == WorkState.rejected, its_work.is_not(None))
-    return (
-        select(func.max(kind.version_number))
-        .where(of_owner, kind.id.not_in(rejected))
-        .correlate_except(kind)
-        .scalar_subquery()
-    )
-
-
-# The number of the page's newest version (0 if it has none), read in the same SELECT as the page.
-Page.latest_version_number = column_property(func.coalesce(newest_version_number(PageVersion, Page.id), 0))
 
 # The number of the version answers come from (None while the page has none), read in the same SELECT as the page.
 Page.current_version_number = column_property(
@@ -669,6 +824,101 @@ class PageChunk(TimestampMixin, Base):
     words: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list)
 
 
+# ---------- what page versions and attachment versions share ----------
+
+
+@dataclass(frozen=True, eq=False)
+class VersionKind:
+    """A kind of version, of a page or of an attachment: where its rules, which the two kinds share, read their data
+    (docs/adr/0005, docs/adr/0013). Numbered per owner, the newest supersedes, it has been current once its owner's
+    pointer moved to it, and its passages and its indexing work are its own.
+
+    version         the model of its versions
+    owner           the model of what it is a version of, with the pointer `current_version_id`
+    owner_column    the column of a version that names its owner
+    work_column     the column of `IndexingWork` that names a version of it
+    source_type     the source type of its passages
+    passage_owner   the column of a passage that names its owner
+    attachment_id   the attachment a version is of; null for a page version
+    searchable      whether a version gives passages: true, or the content type `is_searchable` decides by
+    to_page         the joins, each a target and its condition, from a version to its `Page`
+    """
+
+    version: type[Base]
+    owner: type[Base]
+    owner_column: Any
+    work_column: Any
+    source_type: "ChunkSourceType"
+    passage_owner: Any
+    attachment_id: Any
+    searchable: Any
+    to_page: tuple[tuple[Any, Any], ...]
+
+
+PAGE = VersionKind(
+    version=PageVersion,
+    owner=Page,
+    owner_column=PageVersion.page_id,
+    work_column=IndexingWork.page_version_id,
+    source_type=ChunkSourceType.page,
+    passage_owner=PageChunk.page_id,
+    attachment_id=null(),
+    searchable=true(),
+    to_page=((Page, Page.id == PageVersion.page_id),),
+)
+ATTACHMENT = VersionKind(
+    version=AttachmentVersion,
+    owner=Attachment,
+    owner_column=AttachmentVersion.attachment_id,
+    work_column=IndexingWork.attachment_version_id,
+    source_type=ChunkSourceType.attachment,
+    passage_owner=PageChunk.attachment_id,
+    attachment_id=Attachment.id,
+    searchable=AttachmentVersion.content_type,
+    to_page=(
+        (Attachment, Attachment.id == AttachmentVersion.attachment_id),
+        (Page, Page.id == Attachment.page_id),
+    ),
+)
+VERSION_KINDS = (PAGE, ATTACHMENT)
+
+
+def kind_of(version_or_work: "PageVersion | AttachmentVersion | IndexingWork") -> VersionKind:
+    """The kind of a version, or of the version indexing work is for."""
+    if isinstance(version_or_work, IndexingWork):
+        return PAGE if version_or_work.page_version_id is not None else ATTACHMENT
+    return PAGE if isinstance(version_or_work, PageVersion) else ATTACHMENT
+
+
+def version_of(work: IndexingWork) -> Any:
+    """The id of the version, of a page or of an attachment, indexing work is for."""
+    return work.page_version_id or work.attachment_version_id
+
+
+def joined_to_page(query: Select, kind: VersionKind) -> Select:
+    """`query`, which selects from versions of `kind`, joined to their pages."""
+    for target, condition in kind.to_page:
+        query = query.join(target, condition)
+    return query
+
+
+def newest_version_number(kind: VersionKind, owner_id: Any) -> ScalarSelect:
+    """The number of the newest version of a page or an attachment, `kind` the kind of its versions and `owner_id`
+    its id, a column or a value: the last version not rejected, since a rejected one never becomes current; None while
+    it has none. Read in the same SELECT as whatever `owner_id` is a column of."""
+    rejected = select(kind.work_column).where(IndexingWork.state == WorkState.rejected, kind.work_column.is_not(None))
+    return (
+        select(func.max(kind.version.version_number))
+        .where(kind.owner_column == owner_id, kind.version.id.not_in(rejected))
+        .correlate_except(kind.version)
+        .scalar_subquery()
+    )
+
+
+# The number of the page's newest version (0 if it has none), read in the same SELECT as the page.
+Page.latest_version_number = column_property(func.coalesce(newest_version_number(PAGE, Page.id), 0))
+
+
 class ChatSession(TimestampMixin, Base):
     __tablename__ = "chat_sessions"
 
@@ -696,6 +946,11 @@ class ChatMessage(TimestampMixin, Base):
     role: Mapped[ChatMessageRole] = mapped_column(Enum(ChatMessageRole, name="chat_message_role"))
     content: Mapped[str] = mapped_column(Text)
     sources: Mapped[list[dict] | None] = mapped_column(JSON, nullable=True)
+    # An answer built from quotes, its parts in order (docs/adr/0023): `{"kind": "verified", "text", "quote_numbers",
+    # "quotes"}`, or `{"kind": "removed", "quotes"}` for a removed sentence, the quotes being those the part showed
+    # first, each a source holding its quote's verbatim text and number. None for a question, for the sentence of "not found" and for every answer stored before, which keeps
+    # `sources`.
+    parts: Mapped[list[dict] | None] = mapped_column(JSON, nullable=True)
     # Whether an answer names a passage of the hub; None for the sentence of "not found", for a question, and for
     # every answer stored before answers named their passages.
     grounded: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
@@ -722,8 +977,8 @@ class QuestionEnd(str, enum.Enum):
     """How a question ended."""
 
     answered = "answered"
-    # Answered, the answer whole, but naming an invented passage number (GLOSSARY "Invented passage number"); the
-    # asker sees it as answered. A stopped or failed answer ends so whatever numbers it holds.
+    # Answered, the answer whole, but naming an invented quote number (GLOSSARY "Invented quote number"); the asker
+    # sees it as answered. A stopped or failed answer ends so whatever numbers it holds.
     unsupported = "unsupported"
     # The hub's content does not answer it; the record keeps the reason.
     not_found = "not_found"
@@ -768,17 +1023,43 @@ class QuestionRecord(Base):
     # before it was kept.
     session_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True))
     question: Mapped[str] = mapped_column(Text)
-    # Each passage given to the answering model, best first, as `{"passage_id", "position", "page_version_id",
+    # Each passage given to the answering model (since answers are built from quotes, each whose sentences were given),
+    # best first, as `{"passage_id", "position", "page_version_id",
     # "attachment_version_id", "distance", "meaning_place", "word_place"}`; the passage's text is not copied. A record
     # made before the passage's id and position were kept has neither.
     found: Mapped[list] = mapped_column(JSON)
-    # The answer as far as it arrived: whole unless the question was stopped or failed.
+    # The answer as far as it arrived: whole unless the question was stopped or failed. For "not found", the sentence
+    # of "not found" the asker saw.
     answer: Mapped[str] = mapped_column(Text)
-    # The passages the answer named, as their places in `found` counted from 1; empty for "not found".
+    # What the answering model wrote of an answer that ended "not found" as it showed no quote (unanswered), its
+    # `answer` being the sentence of "not found"; None for every other end, whose `answer` is the model's own, and in a
+    # record made before it was kept.
+    model_answer: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # The quote numbers of the quotes the answer showed, in order; in a record made before answers were built from
+    # quotes, the passages the answer named, as their places in `found` counted from 1. Empty for "not found".
     named: Mapped[list] = mapped_column(JSON, default=list)
-    # The numbers in square brackets outside code in the answer that match no passage in `found`, in order and each
-    # once (GLOSSARY "Invented passage number"); empty for "not found".
+    # The numbers in square brackets outside code in the answer that match no sentence given, in order and each once
+    # (GLOSSARY "Invented quote number"); in a record made before, those matching no passage in `found`.
     invented: Mapped[list] = mapped_column(JSON, default=list)
+    # The quotes the answer showed, in order, each `{"number", "text", "version_id", "page_id", "attachment_id"}`: its
+    # quote number, its verbatim text and the page or attachment version it came from. None in a record made before
+    # answers were built from quotes.
+    quotes: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    # The sentences of the answer that were removed, in order, each `{"text", "quote_numbers", "reason",
+    # "probability"}`: its text without its quote numbers, the quotes it named, why it was removed ("number": the
+    # number rule; "checking": the checking model; "unchecked": the checking model could not be reached, so only its
+    # quotes were shown) and the checking model's entailment probability (None but for "checking"). None in a record
+    # made before sentences were removed.
+    removed: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    # The reranking model's scores of the sentences given, best first: of those it judged against the relevance limit
+    # when the question ended "not found" before the answering model (docs/adr/0022). None when no sentence was scored,
+    # and in a record made before the relevance limit.
+    reranking_scores: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    # The name of the reranking model that scored them; None as for the scores.
+    reranking_model: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    # The name of the checking model the answer's sentences were checked by; None when no answering model was asked,
+    # and in a record made before sentences were checked.
+    checking_model: Mapped[str | None] = mapped_column(String(255), nullable=True)
     # The name of the answering model; None when no model was asked.
     model: Mapped[str | None] = mapped_column(String(255))
     # Of the model asked, as its model label names them, and the version of the prompt's wording it was sent
@@ -801,6 +1082,37 @@ class QuestionRecord(Base):
     # Set exactly when the question ended "not found".
     reason: Mapped[NotFoundReason | None] = mapped_column(Enum(NotFoundReason, native_enum=False, length=16))
     # Until when it is kept: the period in force when it is made, counted from `asked_at`, and never changed.
+    kept_until: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    # Whether the answer was replayed from answer memory, without the answering or checking model; false in a record
+    # made before answers were remembered.
+    from_memory: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+
+
+class AnswerMemoryEntry(Base):
+    """An answer remembered (answer memory): the first question of a chat session that ended answered, kept to be
+    replayed to the same first question asked again while nothing it was keyed on changed.
+
+    The key is a digest of the question as a gap normalises it, the hub, the answering, reranking and checking models,
+    the prompt version and the passage versions given; the question itself and its asker are not kept. An entry is
+    removed with the question record it was made with, once `kept_until` has passed.
+    """
+
+    __tablename__ = "answer_memory"
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    hub_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("hubs.id", ondelete="CASCADE"), index=True)
+    # The answer as the chat session keeps it: its verified sentences joined, and its parts.
+    content: Mapped[str] = mapped_column(Text)
+    parts: Mapped[list] = mapped_column(JSON)
+    # What the question record keeps of it, copied into the record of each answer replayed: the answer as the answering
+    # model wrote it, the quote numbers of the quotes shown, the invented quote numbers, the quotes and the removed
+    # sentences, as `QuestionRecord` has them.
+    answer: Mapped[str] = mapped_column(Text)
+    named: Mapped[list] = mapped_column(JSON)
+    invented: Mapped[list] = mapped_column(JSON)
+    quotes: Mapped[list] = mapped_column(JSON)
+    removed: Mapped[list] = mapped_column(JSON)
+    # That of the question record it was made with.
     kept_until: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
 
 
@@ -858,6 +1170,15 @@ class SecurityEventType(str, enum.Enum):
 
     provider_switched_off = "provider_switched_off"
     provider_switched_on = "provider_switched_on"
+    # The registry changed on the administration page (docs/adr/0027).
+    provider_registered = "provider_registered"
+    provider_changed = "provider_changed"
+    provider_removed = "provider_removed"
+    model_added = "model_added"
+    model_removed = "model_removed"
+    # The installation's default answering or embedding model named, the relevance or checking limit set.
+    default_model_set = "default_model_set"
+    model_limit_set = "model_limit_set"
     # The answering model failed or did not answer in time.
     provider_error = "provider_error"
     # Signing in, lockouts and unlock links.
@@ -909,6 +1230,18 @@ class SecurityEventType(str, enum.Enum):
     restoring_period_set = "restoring_period_set"
     question_records_period_set = "question_records_period_set"
     link_lifetimes_set = "link_lifetimes_set"
+    session_times_set = "session_times_set"
+    attachment_limits_set = "attachment_limits_set"
+    indexing_settings_set = "indexing_settings_set"
+    assistant_set = "assistant_set"
+    usage_limits_set = "usage_limits_set"
+    lockout_set = "lockout_set"
+    password_rule_set = "password_rule_set"
+    request_limit_set = "request_limit_set"
+    link_interval_set = "link_interval_set"
+    # The mail server's settings, and a test mail sent through them.
+    mail_settings_set = "mail_settings_set"
+    test_mail_sent = "test_mail_sent"
     # A hub administrator reading the hub's question records.
     question_records_viewed = "question_records_viewed"
     # A hub administrator downloading the hub's question records.
@@ -921,6 +1254,10 @@ class SecurityEventType(str, enum.Enum):
     # A member taking an attachment's bytes as a download; an image shown in a page is not one.
     attachment_downloaded = "attachment_downloaded"
     limit_refused = "limit_refused"
+    # The data keys (ADR-0026), changed by the operator: a newer key seen when the api starts, and the stored data
+    # re-encrypted to the newest.
+    data_key_added = "data_key_added"
+    stored_data_re_encrypted = "stored_data_re_encrypted"
 
 
 class SecurityEventOutcome(str, enum.Enum):
@@ -971,6 +1308,8 @@ class SecurityEvent(Base):
     actor_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), index=True)
     # The email address as given, for an event of someone without an account; null when `actor_id` is set.
     actor_email: Mapped[str | None] = mapped_column(String(320))
+    # The operator of the installation acted, on the server rather than as a user: neither of the two above is set.
+    by_operator: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
     object_type: Mapped[SecurityEventObject | None] = mapped_column(
         Enum(SecurityEventObject, native_enum=False, length=32)
     )

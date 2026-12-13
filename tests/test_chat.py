@@ -1,29 +1,15 @@
-import json
 import re
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from uuid import UUID
 
-from course_work.models import ChatMessage, ChatMessageRole, ChatSession
+from course_work.models import ChatSession
 from course_work.services.rag.ai_retrieval import datamarked
-from tests.api import add_first_system_administrator, add_user, auth_header, login, run_the_worker
-from tests.hubs import add_member, create_hub, remove_member
-
-
-async def starter_hub_id(client: AsyncClient, token: str) -> str:
-    """The hub the first registered user is a member of from the start."""
-    return (await client.get("/hubs", headers=auth_header(token))).json()[0]["id"]
-
-
-async def start_session(client: AsyncClient, token: str, hub_id: str, title: str | None = None) -> str:
-    response = await client.post(
-        "/chat/sessions", headers=auth_header(token), json={"hub_id": hub_id, "title": title}
-    )
-    assert response.status_code == 201, response.text
-    return response.json()["id"]
+from tests.api import add_first_system_administrator, add_user, auth_header, login
+from tests.chat import NAMING_EVERY_PASSAGE, add_indexed_page, ask, sources_of, sse_events, start_session
+from tests.hubs import add_member, create_hub, remove_member, starter_hub_id
 
 
 # ---------- Chat session CRUD tests ----------
@@ -124,30 +110,6 @@ async def test_chat_session_unauthorized(client: AsyncClient):
 # ---------- Chat message + SSE streaming tests ----------
 
 
-async def add_indexed_page(client: AsyncClient, token: str, title: str, text: str) -> tuple[str, str]:
-    """Create a hub with one page; the page is in the search index when this returns."""
-    hub_id = (await create_hub(client, token, f"{title} hub"))["id"]
-    page_resp = await client.post(
-        f"/hubs/{hub_id}/pages", headers=auth_header(token), json={"title": title, "content": text}
-    )
-    assert page_resp.status_code == 201, page_resp.text
-    await run_the_worker(client)
-    return hub_id, page_resp.json()["id"]
-
-
-def sse_events(body: str) -> list[dict]:
-    return [json.loads(line[len("data: "):]) for line in body.splitlines() if line.startswith("data: ")]
-
-
-# What a fake answering model writes to name every passage it is given: the sources show what was found.
-NAMING_EVERY_PASSAGE = ["Answer [1][2][3][4][5][6][7][8]"]
-
-
-def sources_of(events: list[dict]) -> list[dict]:
-    """The sources of an answer's `sources` event."""
-    return next(e["sources"] for e in events if e["type"] == "sources")
-
-
 async def test_send_message_streams_response(client: AsyncClient):
     await add_first_system_administrator(client, "chat7@test.com")
     token = await login(client, "chat7@test.com")
@@ -166,9 +128,9 @@ async def test_send_message_streams_response(client: AsyncClient):
     assert resp.headers["content-type"] == "text/event-stream; charset=utf-8"
 
     events = sse_events(resp.text)
-    assert [e["type"] for e in events] == ["token", "token", "token", "sources", "done"]
-    assert "".join(e["content"] for e in events if e["type"] == "token") == "Hello world [1]"
-    # The source is the page's passage, found in the real index and titled from the page.
+    assert [e["type"] for e in events] == ["sentence", "done"]
+    assert (events[0]["content"], events[0]["quote_numbers"]) == ("Hello world", [1])
+    # The quote is the page's passage's sentence, found in the real index and titled from the page.
     (source,) = sources_of(events)
     assert (source["content"], source["title"]) == ("Test context", "Handbook")
     assert (source["page_id"], source["hub_id"], source["source_type"]) == (page_id, hub_id, "page")
@@ -217,15 +179,6 @@ async def test_send_message_never_draws_on_hubs_the_user_cannot_read(client: Asy
     assert await sources_for(await start_session(client, other_token, hub_id)) == ["secret text"]
 
 
-async def ask(client: AsyncClient, token: str, session_id: str, question: str):
-    """Ask in a session, whose answering model answers "Answer"; return the response."""
-    return await client.post(
-        f"/chat/sessions/{session_id}/messages",
-        headers={**auth_header(token), "Accept": "text/event-stream"},
-        json={"content": question},
-    )
-
-
 @pytest.mark.parametrize("hub_role", ["viewer", "editor", "admin"])
 async def test_a_member_of_any_hub_role_starts_a_session_and_gets_an_answer(client: AsyncClient, hub_role: str):
     await add_first_system_administrator(client, "chat-roles-owner@test.com")
@@ -241,9 +194,9 @@ async def test_a_member_of_any_hub_role_starts_a_session_and_gets_an_answer(clie
 
     assert resp.status_code == 200, resp.text
     events = sse_events(resp.text)
-    assert [e["type"] for e in events] == ["token", "sources", "done"]
+    assert [e["type"] for e in events] == ["sentence", "done"]
     assert [s["content"] for s in sources_of(events)] == ["handbook text"]
-    assert events[0]["content"] == "Answer [1]"
+    assert events[0]["content"] == "Answer"
 
 
 async def test_a_chat_session_follows_its_owners_membership_of_the_hub(client: AsyncClient):
@@ -267,7 +220,7 @@ async def test_a_chat_session_follows_its_owners_membership_of_the_hub(client: A
         assert resp.status_code == 200, resp.text
         return [(m["role"], m["content"]) for m in resp.json()["messages"]]
 
-    before = [("user", "handbook text"), ("assistant", "Answer")]
+    before = [("user", "handbook text"), ("assistant", "Answer.")]
     assert await listed() == [session_id]
     assert await messages() == before
 
@@ -283,7 +236,7 @@ async def test_a_chat_session_follows_its_owners_membership_of_the_hub(client: A
     assert await listed() == [session_id]
     assert await messages() == before
     assert (await ask(client, token, session_id, "back again")).status_code == 200
-    assert await messages() == before + [("user", "back again"), ("assistant", "Answer")]
+    assert await messages() == before + [("user", "back again"), ("assistant", "Answer.")]
 
 
 async def test_the_database_refuses_a_chat_session_without_a_hub(client: AsyncClient, sessions):
@@ -312,15 +265,15 @@ async def test_an_answer_in_a_hub_of_more_than_eight_passages_comes_from_the_eig
 
     assert len(best_first) == 8 and best_first[0] == "note 7"
     events = sse_events(resp.text)
-    assert [e["type"] for e in events] == ["token", "sources", "done"]
+    assert [e["type"] for e in events] == ["sentence", "done"]
     assert [s["content"] for s in sources_of(events)] == best_first
     # The system message first, then the question.
     prompt, asked = client.providers.local.answering.received
     assert asked == question
-    numbered = re.findall(r'<source id="(\d+)">\n(.*?)\n</source>', prompt, flags=re.DOTALL)
+    numbered = re.findall(r'<sentence id="(\d+)">\n(.*?)\n</sentence>', prompt, flags=re.DOTALL)
     assert numbered == [(str(i), datamarked(text)) for i, text in enumerate(best_first, 1)]
     kept = (await client.get(f"/chat/sessions/{session_id}", headers=auth_header(token))).json()["messages"]
-    assert [s["content"] for s in kept[-1]["sources"]] == best_first
+    assert [s["content"] for part in kept[-1]["parts"] for s in part["quotes"]] == best_first
 
 
 async def test_a_failing_embedding_model_ends_the_question_with_an_error_and_keeps_no_answer(client: AsyncClient):

@@ -1,7 +1,9 @@
 "use client";
 
 import { useEffect } from "react";
+import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { Icon } from "@/components/ui/icon";
 import { useActiveHub, WikiTopbar } from "@/components/shell";
 import { AI_NOTICE_NOT_ACKNOWLEDGED, isApiError } from "@/lib/api";
 import { isArchived } from "@/lib/permissions";
@@ -42,6 +44,8 @@ export function ChatScreen() {
     if (chat.error === HUB_WITHOUT_EMBEDDING_MODEL) void refreshHub();
   }, [chat.error, refreshHub]);
 
+  const archived = isArchived(hub);
+
   return (
     <>
       <WikiTopbar
@@ -49,6 +53,19 @@ export function ChatScreen() {
           { label: hub.name, href: `/hubs/${hubId}` },
           { label: "Chat" },
         ]}
+        // The chat with no session in its address is the new one. Offered from a chat session only, and only in a
+        // hub that takes questions.
+        actions={
+          chat.sessionId && !archived && !hub.without_embedding_model ? (
+            <Link
+              href={`/hubs/${hubId}/chat`}
+              className="inline-flex h-7 items-center gap-1.5 rounded-md border border-line-strong bg-surface px-2.5 text-sm font-medium text-fg transition-colors hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+            >
+              <Icon name="add" className="text-[16px]" />
+              New chat
+            </Link>
+          ) : undefined
+        }
       />
       <div className="flex-1 min-h-0">
         <ChatPanel
@@ -58,7 +75,8 @@ export function ChatScreen() {
           error={chat.error}
           errorLocation={chat.errorLocation}
           onSend={chat.send}
-          archived={isArchived(hub)}
+          hubName={hub.name}
+          archived={archived}
           withoutEmbeddingModel={hub.without_embedding_model}
           aiNotice={aiNotice}
           questionMaxChars={questionMaxChars}

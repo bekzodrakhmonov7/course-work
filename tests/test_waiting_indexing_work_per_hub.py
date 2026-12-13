@@ -1,28 +1,27 @@
-"""A hub has at most `max_waiting_indexing_jobs` versions waiting to be indexed (SR-12, spec "Limits that say why and
+"""A hub has at most `most_waiting_versions` versions waiting to be indexed (SR-12, spec "Limits that say why and
 until when").
 
 With that many waiting, a save of a page's text, a restore, a new page and an upload of a searchable type in the hub are
 refused before anything of them is stored, with no time to try again, and each is one `limit_refused` security event.
-What writes no indexing work is not refused, and once the worker has indexed some, saving works again. The limit is
-set to 2 here: the hub's first page and its first save fill it.
+What writes no indexing work is not refused, and once the worker has indexed some, saving works again. The limit is a
+wiki-wide setting, set to 2 here, as each test begins: the hub's first page and its first save fill it.
 """
 
-import pytest
-from pydantic import ValidationError
+from contextlib import asynccontextmanager
+
 from sqlalchemy import func, select
 
-from course_work.config import Settings, get_settings
 from course_work.models import AttachmentVersion, IndexingWork, Page, PageVersion
-from tests.api import WikiClient, run_the_worker, security_events, token_of, wiki_client
-from tests.hubs import create_hub
-from tests.test_content_scan import _a_page_with_a_held_second_version, _approve
-from tests.test_held_versions_through_deleting_and_archiving import _delete_and_restore
-from tests.test_index_status import _archive_and_bring_back
-from tests.test_index_status import _hub as _hub_with_an_editor
-from tests.test_indexing_work import _create, _hub, _save
+from tests.api import WikiClient, run_the_worker, security_events, token_of
+from tests.api import wiki_client as any_wiki_client
+from tests.attachments import PNG
+from tests.content_scan import a_page_with_a_held_second_version, approve
+from tests.hubs import archive_and_bring_back, create_hub, hub_with_editor
+from tests.indexing import create_notes, empty_hub, save_notes
+from tests.pages import delete_and_restore
+from tests.wiki_wide_settings import setting_set
 
 PDF = b"%PDF-1.4\n|"
-PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
 REFUSAL = {
     "detail": "This hub has 2 versions waiting to be indexed, and may have at most 2. Try again once some have been indexed.",
     "code": "indexing_queue",
@@ -32,16 +31,19 @@ REFUSAL = {
 }
 
 
-@pytest.fixture(autouse=True)
-def _at_most_two(monkeypatch):
-    monkeypatch.setattr(get_settings(), "max_waiting_indexing_jobs", 2)
+@asynccontextmanager
+async def wiki_client(sessions):
+    """The wiki, a hub in it allowed at most 2 versions waiting."""
+    async with any_wiki_client(sessions) as client:
+        await setting_set(client, "/admin/indexing-settings", most_waiting_versions=2)
+        yield client
 
 
 async def _full_hub(client: WikiClient) -> tuple[dict, str, str]:
     """The headers of a hub administrator, a hub of theirs with 2 versions of its one page waiting, and the page."""
-    headers, hub_id = await _hub(client)
-    page_id = await _create(client, headers, hub_id, "oolong")
-    await _save(client, headers, hub_id, page_id, "sencha")
+    headers, hub_id = await empty_hub(client)
+    page_id = await create_notes(client, headers, hub_id, "oolong")
+    await save_notes(client, headers, hub_id, page_id, "sencha")
     return headers, hub_id, page_id
 
 
@@ -114,8 +116,8 @@ async def test_once_the_worker_has_indexed_the_waiting_versions_saving_works_aga
 
         await run_the_worker(client)
 
-        await _save(client, headers, hub_id, page_id, "keemun")
-        await _save(client, headers, hub_id, page_id, "assam")
+        await save_notes(client, headers, hub_id, page_id, "keemun")
+        await save_notes(client, headers, hub_id, page_id, "assam")
         uploaded = await client.post(
             f"/hubs/{hub_id}/pages/{page_id}/attachments", headers=headers, files={"file": ("report.pdf", PDF + b"x")}
         )
@@ -125,7 +127,7 @@ async def test_once_the_worker_has_indexed_the_waiting_versions_saving_works_aga
 
 async def test_the_versions_of_attachments_count_and_a_new_version_of_a_searchable_file_is_refused(sessions):
     async with wiki_client(sessions) as client:
-        hub = await _hub_with_an_editor(client)
+        hub = await hub_with_editor(client)
         page_id = await hub.create("oolong")
         await hub.upload(page_id, "report.pdf", PDF + b"oolong")
 
@@ -139,8 +141,8 @@ async def test_the_versions_of_attachments_count_and_a_new_version_of_a_searchab
 
 async def test_a_held_version_and_a_rebuild_do_not_count(sessions):
     async with wiki_client(sessions) as client:
-        hub = await _hub_with_an_editor(client)
-        await _a_page_with_a_held_second_version(client, hub)
+        hub = await hub_with_editor(client)
+        await a_page_with_a_held_second_version(client, hub)
         reindexed = await client.post("/admin/reindex", headers=hub.admin)
         assert reindexed.status_code == 202, reindexed.text
 
@@ -156,8 +158,8 @@ async def test_a_held_version_and_a_rebuild_do_not_count(sessions):
 
 async def test_approving_a_held_version_and_bringing_a_page_or_the_hub_back_are_not_refused_in_a_full_hub(sessions):
     async with wiki_client(sessions) as client:
-        hub = await _hub_with_an_editor(client)
-        _, held = await _a_page_with_a_held_second_version(client, hub)
+        hub = await hub_with_editor(client)
+        _, held = await a_page_with_a_held_second_version(client, hub)
         page_id = await hub.create("darjeeling")
         await run_the_worker(client)
         await hub.create("assam")
@@ -165,21 +167,9 @@ async def test_approving_a_held_version_and_bringing_a_page_or_the_hub_back_are_
         refused = await client.patch(f"/hubs/{hub.id}/pages/{page_id}", headers=hub.editor, json={"content": "puer"})
         assert refused.status_code == 429, refused.text
 
-        approved = await _approve(hub, held["id"])
+        approved = await approve(hub, held["id"])
         assert approved.status_code == 204, approved.text
-        await _delete_and_restore(hub, page_id)
-        await _archive_and_bring_back(hub)
+        await delete_and_restore(hub, page_id)
+        await archive_and_bring_back(hub)
 
         assert len(await security_events(client, type="limit_refused")) == 1
-
-
-def test_a_hub_may_have_100_versions_waiting_when_the_setting_is_unset():
-    assert Settings(_env_file=None).max_waiting_indexing_jobs == 100
-
-
-@pytest.mark.parametrize("value", ["0", "-1", "1.5", "many", ""])
-def test_the_wiki_refuses_to_start_when_the_waiting_limit_is_not_a_whole_number_above_zero(monkeypatch, value):
-    monkeypatch.setenv("WIKI_MAX_WAITING_INDEXING_JOBS", value)
-
-    with pytest.raises(ValidationError, match="max_waiting_indexing_jobs"):
-        Settings(_env_file=None)

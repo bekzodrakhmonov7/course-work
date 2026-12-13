@@ -1,9 +1,10 @@
 import "@/test/dialog-polyfills";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { ApiError, type AttachmentPublic, type AttachmentVersionPublic, type HubRole } from "@/lib/api";
+import { ApiError, type AttachmentPublic, type AttachmentVersionPublic, type HubRole, type IndexStatusPublic } from "@/lib/api";
 import { fakeHub, fakeMembership, fakePage, type FakeApi } from "@/lib/api/fake";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
+import { hubAccessRequired } from "@/test/refusals";
 import { WikiProviders } from "@/components/shell";
 import HubLayout from "../../layout";
 import PageLayout from "./layout";
@@ -42,11 +43,24 @@ function attachment(overrides: Partial<AttachmentPublic>): AttachmentPublic {
     is_searchable: true,
     version_count: 1,
     current_version_number: 1,
+    index_status: null,
     ...overrides,
   };
 }
 
-/** report.pdf in three versions, the third current, and one picture in one version. */
+/** The index status the server serves editors and hub administrators of an attachment of a type that gives no passages. */
+const notSearchable = (versionId: string, savedAt: string): IndexStatusPublic => ({
+  state: "not_searchable",
+  version_id: versionId,
+  saved_at: savedAt,
+  reason: null,
+  delayed: false,
+  next_attempt_at: null,
+  fragments: [],
+  note: null,
+});
+
+/** report.pdf in three versions, the third current, and one picture in one version, not searchable. */
 const REPORT = attachment({
   id: "att-report",
   filename: "report.pdf",
@@ -63,11 +77,12 @@ const PICTURE = attachment({
   is_image: true,
   is_searchable: false,
   created_at: "2026-10-30T09:00:00Z",
+  index_status: notSearchable("apv1", "2026-10-30T09:00:00Z"),
 });
 const REPORT_VERSIONS: AttachmentVersionPublic[] = [
-  { id: "av3", version_number: 3, file_size: 2048, uploaded_by_name: "Ada Editor", created_at: "2026-11-03T09:00:00Z", is_current: true },
-  { id: "av2", version_number: 2, file_size: 1536, uploaded_by_name: "Bo Admin", created_at: "2026-11-02T09:00:00Z", is_current: false },
-  { id: "av1", version_number: 1, file_size: 1024, uploaded_by_name: null, created_at: "2026-11-01T09:00:00Z", is_current: false },
+  { id: "av3", version_number: 3, file_size: 2048, uploaded_by_name: "Ada Editor", created_at: "2026-11-03T09:00:00Z", is_current: true, index_status: null },
+  { id: "av2", version_number: 2, file_size: 1536, uploaded_by_name: "Bo Admin", created_at: "2026-11-02T09:00:00Z", is_current: false, index_status: null },
+  { id: "av1", version_number: 1, file_size: 1024, uploaded_by_name: null, created_at: "2026-11-01T09:00:00Z", is_current: false, index_status: null },
 ];
 
 /**
@@ -261,7 +276,9 @@ describe("the page's list of attachments", () => {
 
   it("downloads an uploaded RTF and marks it \"not searchable\"", async () => {
     const { api, hub, page } = seedThePage("editor", { attachments: [] });
-    await api.attachments.upload(hub.id, page.id, new File(["{\\rtf1\\ansi Oolong.}"], "letter.rtf"));
+    const uploaded = await api.attachments.upload(hub.id, page.id, new File(["{\\rtf1\\ansi Oolong.}"], "letter.rtf"));
+    // As the server serves it: of a type that gives no passages.
+    uploaded.index_status = notSearchable(api.state.attachmentVersions[uploaded.id][0].id, uploaded.created_at);
     renderSeeded(api);
     const saved = savedFiles();
 
@@ -441,6 +458,7 @@ describe("deleting an attachment from the page", () => {
     const { api, hub } = renderThePage("editor", { content: SHOWING_BOTH });
     const dialog = await askToDelete("report.pdf");
     api.state.hubs.find((h) => h.id === hub.id)!.archived_at = "2026-11-19T09:00:00Z";
+    api.refuse("attachments.remove", new ApiError("Hub is read-only", 403));
 
     fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
 
@@ -451,8 +469,11 @@ describe("deleting an attachment from the page", () => {
   });
 });
 
-/** Takes the signed-in member out of the hub, as a hub administrator elsewhere would. */
+/** Takes the signed-in member out of the hub, as a hub administrator elsewhere would: the server refuses them from then on. */
 function removeMe(api: FakeApi, hubId: string) {
   const me = api.state.currentUser!.id;
   api.state.members = api.state.members.filter((m) => !(m.hub_id === hubId && m.user_id === me));
+  for (const method of ["attachments.versions", "attachments.download", "attachments.downloadVersion"] as const) {
+    api.refuse(method, hubAccessRequired());
+  }
 }

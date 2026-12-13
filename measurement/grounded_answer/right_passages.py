@@ -1,15 +1,15 @@
 """Part one of the grounded answer measurement: do the answers name the right passages.
 
 Run by hand, with the embedding and answering models of the "not found" measurement, BGE-M3 and qwen3:4b-instruct
-on the development setup's Ollama (`measurement.not_found.whole_way`), and the closeness limit of that embedding
-model's entry in providers.toml (leave it out to have the answering model answer every question):
+on the development setup's Ollama (`measurement.not_found.whole_way`), and the relevance limit of the reranking
+model, as set on the providers page (leave it out to have the answering model answer every question):
 
-    uv run python -m measurement.grounded_answer.right_passages 0.4237
+    uv run python -m measurement.grounded_answer.right_passages 0.25
 
 It calls the answering model once for each of the 30 questions with an answer of the word search measurement. It
 loads that measurement's corpus into the scratch database `grounded_answer_measurement` on the Postgres of
 WIKI_DATABASE_URL and asks every question as the first question of a chat session of its own, through the server's
-own steps (`stream_chat_response`). The answer and the passages it named are read from the question record. It
+own steps (`answer_question`). The answer and the passages it named are read from the question record. It
 prints the share of answers naming at least one passage, the share naming the passage that holds the question's
 expected `text`, and the share that ended "not found"; then every answer, sentence by sentence, beside the text of the
 passages each sentence names, for reading by hand. The scratch database is dropped at the end; the working database
@@ -28,7 +28,7 @@ from uuid import UUID
 from course_work.models import Hub, QuestionEnd, QuestionRecord, User
 from course_work.services.ai.factory import Use, build_client
 from course_work.services.ai.model_giver import ModelGiver
-from course_work.services.rag.ai_retrieval import passage_numbers
+from course_work.services.rag.ai_retrieval import quote_numbers
 from measurement.not_found import whole_way
 from measurement.word_search import (
     PROVIDER,
@@ -97,7 +97,7 @@ def report(results: list[Asked], limit: float | None) -> str:
         return f"{label:<24}{count:>3}/{len(results)} {round(100 * count / len(results)):3d}%"
 
     lines = [
-        f"Closeness limit: {'none, the answering model answers every question' if limit is None else limit}",
+        f"Relevance limit: {'none, the answering model answers every question' if limit is None else limit}",
         share("Name a passage", sum(bool(a.record.named) for a in results)),
         share("Name the right passage", sum(a.holding in a.record.named for a in results)),
         share('Ended "not found"', sum(a.record.end == QuestionEnd.not_found for a in results)),
@@ -107,15 +107,18 @@ def report(results: list[Asked], limit: float | None) -> str:
         lines += ["", f"{a.question.question} (the answer is in {where})", f"  {_end(a.record)}"]
         for sentence in _sentences(a.record.answer):
             lines.append(f"  {sentence}")
-            named = passage_numbers(sentence, len(a.given)).named
+            named = sorted(quote_numbers(sentence, len(a.given)).named)
             lines += [f"      [{n}] {' '.join(a.given[n - 1].split())}" for n in named]
     return "\n".join(lines)
 
 
 async def _measure(model, answering, limit: float | None, questions: list[Question]) -> list[Asked]:
     """Ask `questions` over the corpus, each by the same member of its hub, in a scratch database dropped after, with
-    the embedding model `model` of the closeness limit `limit` and the answering model `answering`."""
-    corpus = indexed_corpus(model, SCRATCH_DATABASE, provider=whole_way.provider(limit), answering=answering)
+    the embedding model `model`, the reranking model of the relevance limit `limit` and the answering model
+    `answering`."""
+    corpus = indexed_corpus(
+        model, SCRATCH_DATABASE, provider=whole_way.provider(), answering=answering, relevance_limit=limit
+    )
     async with corpus as (index, model_giver, sessions, hub, pages):
         asker = await whole_way.a_member(sessions, hub)
         expected = await expected_passages(sessions, pages, questions)
@@ -130,12 +133,12 @@ def run(argv: list[str] | None, prog: str, measure, report) -> int:
     `report(results, limit)` says what came out. Returns the process's exit status."""
     parser = argparse.ArgumentParser(prog=prog)
     parser.add_argument(
-        "limit", nargs="?", type=float, help="the closeness limit of the embedding model; without it none applies"
+        "limit", nargs="?", type=float, help="the relevance limit of the reranking model; without it none applies"
     )
     limit = parser.parse_args(argv).limit
     model = embedding_model()
     print(f"Answering model: {whole_way.ANSWERING_MODEL.name} of {PROVIDER.name} at {PROVIDER.address}")
-    answering = build_client(whole_way.provider(limit), whole_way.ANSWERING_MODEL.name, Use.answering)
+    answering = build_client(whole_way.provider(), whole_way.ANSWERING_MODEL.name, Use.answering)
     try:
         results = asyncio.run(measure(model, answering, limit))
     except Unusable as unusable:

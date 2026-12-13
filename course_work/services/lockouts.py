@@ -4,33 +4,54 @@ The failures are counted by the address typed, whether or not a user stands
 behind it, so that a lockout tells nobody who has an account (ADR-0009).
 """
 
-import logging
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import Any
-from uuid import UUID
 
 from sqlalchemy import case, delete, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from course_work import security_events
-from course_work.models import FailedSignIns, UnlockLink, User
+from course_work.models import FailedSignIns, LockoutSettings, UnlockLink, User
 from course_work.security_events import EventType, ObjectType, Outcome, SignInFailure
-from course_work.security import hash_link_token, new_link_token
-from course_work.services.mail import Mailer, MailError, link_email
+from course_work.services.email_links import (
+    LinkNotValid,
+    active_user_to_email,
+    redeem,
+    send_or_log,
+    sent_recently,
+    store_link,
+)
+from course_work.services.mail import Mailer, link_email
+from course_work.services.wiki_wide_settings import WikiWideSetting
 
-logger = logging.getLogger(__name__)
-
-# This many failed sign-ins in a row, the first no longer ago than the window, start a lockout.
+# Until a system administrator sets others: this many failed sign-ins in a row, the first no longer ago than the
+# window, start a lockout of this length.
 FAILED_SIGN_INS_FOR_A_LOCKOUT = 5
-FAILED_SIGN_IN_WINDOW = timedelta(minutes=15)
-LOCKOUT_LENGTH = timedelta(minutes=15)
-
-# A user is emailed at most one unlock link in this time, and at most this many in one lockout:
-# whoever presses the button for somebody's address can neither void each link nor fill the inbox.
-UNLOCK_LINK_INTERVAL = timedelta(minutes=1)
+FAILED_SIGN_IN_WINDOW_MINUTES = 15
+LOCKOUT_MINUTES = 15
+# A user is emailed at most this many unlock links in one lockout, and not more often than the link interval (an
+# email link): whoever presses the button for somebody's address can neither void each link nor fill the inbox.
 UNLOCK_LINKS_PER_LOCKOUT = 3
+# The bounds of what a system administrator sets. The count is never so high that a lockout is as good as off.
+FAILED_SIGN_INS_AT_LEAST = 3
+FAILED_SIGN_INS_AT_MOST = 20
+MINUTES_AT_LEAST = 1
+MINUTES_AT_MOST = 1440
+UNLOCK_LINKS_AT_LEAST = 1
+UNLOCK_LINKS_AT_MOST = 10
+
+LOCKOUT = WikiWideSetting(
+    LockoutSettings,
+    {
+        "failed_sign_ins": FAILED_SIGN_INS_FOR_A_LOCKOUT,
+        "window_minutes": FAILED_SIGN_IN_WINDOW_MINUTES,
+        "lockout_minutes": LOCKOUT_MINUTES,
+        "unlock_links_per_lockout": UNLOCK_LINKS_PER_LOCKOUT,
+    },
+    EventType.lockout_set,
+)
 
 # The page of the frontend an unlock link opens.
 UNLOCK_PATH = "/unlock"
@@ -40,22 +61,17 @@ _LONGEST_ADDRESS = FailedSignIns.email.type.length
 
 
 class LockedOut(Exception):
-    """Sign-in is closed for the address. The sentence is for the person and names the lockout's length."""
+    """Sign-in is closed for the address. The sentence is for the person and names the lockout's length in force."""
 
-    def __init__(self) -> None:
+    def __init__(self, minutes: int) -> None:
         super().__init__(
-            f"Too many sign-in attempts. Please try again in {LOCKOUT_LENGTH // timedelta(minutes=1)} minutes, "
+            f"Too many sign-in attempts. Please try again in {minutes} minutes, "
             "or get an email with a link to sign in sooner."
         )
 
 
-class UnlockLinkNotValid(Exception):
-    """The link cannot be used. One refusal for every reason, so the answer does not say which. `user_id` is the user
-    it was emailed to, when it names one, for its security event."""
-
-    def __init__(self, user_id: UUID | None = None) -> None:
-        super().__init__("This link is no longer valid.")
-        self.user_id = user_id
+class UnlockLinkNotValid(LinkNotValid):
+    message = "This link is no longer valid."
 
 
 class Lockouts:
@@ -84,6 +100,10 @@ class Lockouts:
         # Runs a call once the request has been answered.
         self._defer = defer
 
+    async def locked_out(self) -> LockedOut:
+        """The refusal of a sign-in during a lockout, naming the lockout length in force."""
+        return LockedOut((await LOCKOUT.get(self._session))["lockout_minutes"])
+
     async def is_locked_out(self, *, email: str) -> bool:
         """Whether sign-in is closed for the address now.
 
@@ -102,7 +122,8 @@ class Lockouts:
     async def record_failed_sign_in(
         self, *, email: str, user: User | None, reason: SignInFailure, in_session: bool = False
     ) -> None:
-        """Count a failed sign-in for the address; the fifth in a row inside the window starts a lockout.
+        """Count a failed sign-in for the address; the one in a row that reaches the count in force, inside the
+        window in force, starts a lockout.
 
         During a lockout nothing changes: attempts do not extend it. Records
         that no longer matter, of any address, are removed on the way. The
@@ -115,9 +136,11 @@ class Lockouts:
             # It is nobody's address, and there is nowhere to keep it.
             await self._session.commit()
             return
+        lockout = await LOCKOUT.get(self._session)
+        count, window = lockout["failed_sign_ins"], timedelta(minutes=lockout["window_minutes"])
         await self._session.execute(
             delete(FailedSignIns).where(
-                FailedSignIns.first_failed_at <= now - FAILED_SIGN_IN_WINDOW,
+                FailedSignIns.first_failed_at <= now - window,
                 or_(FailedSignIns.locked_until.is_(None), FailedSignIns.locked_until <= now),
             )
         )
@@ -131,7 +154,7 @@ class Lockouts:
                 index_elements=[FailedSignIns.email],
                 set_={
                     "failures": failures,
-                    "locked_until": case((failures >= FAILED_SIGN_INS_FOR_A_LOCKOUT, now + LOCKOUT_LENGTH)),
+                    "locked_until": case((failures >= count, now + timedelta(minutes=lockout["lockout_minutes"]))),
                 },
                 where=FailedSignIns.locked_until.is_(None),
             )
@@ -145,7 +168,7 @@ class Lockouts:
                 actor_email=given,
                 target=user and (ObjectType.user, user.id),
                 outcome=Outcome.refused,
-                details={"failed_sign_ins": FAILED_SIGN_INS_FOR_A_LOCKOUT, "locked_until": started_lockout_until},
+                details={"failed_sign_ins": count, "locked_until": started_lockout_until},
             )
         await self._session.commit()
 
@@ -200,17 +223,7 @@ class Lockouts:
         Raises `UnlockLinkNotValid` unless the token is that of the user's
         current link, the lockout it belongs to has not ended, and the user is active.
         """
-        # The row is locked so that the same link used twice at once is used once.
-        link = await self._session.scalar(
-            select(UnlockLink).where(UnlockLink.token_hash == hash_link_token(token)).with_for_update()
-        )
-        if link is None:
-            raise UnlockLinkNotValid()
-        if link.expires_at <= self._now():
-            raise UnlockLinkNotValid(link.user_id)
-        user = await self._session.get(User, link.user_id)
-        if user is None or not user.is_active:
-            raise UnlockLinkNotValid(link.user_id)
+        _, user = await redeem(self._session, UnlockLink, token, self._now(), UnlockLinkNotValid)
         await self.end_lockout_of(user)
         await security_events.record(self._session, EventType.unlock_link_used, actor=user, target=(ObjectType.user, user.id))
         await self._session.commit()
@@ -219,8 +232,8 @@ class Lockouts:
         """Email the active user with this address an unlock link, if the address is locked out now.
 
         The link works until the lockout would have ended, and voids the one
-        sent before. A user emailed a link less than a minute ago is not
-        emailed another, nor is one who was emailed three in this lockout.
+        sent before. A user emailed a link within the link interval is not
+        emailed another, nor is one emailed as many as one lockout allows.
 
         Nothing tells the caller whether an email went out. All of it happens
         after the request has been answered, so the answer takes as long for
@@ -236,33 +249,25 @@ class Lockouts:
             )
             if locked_until is None or locked_until <= now:
                 return
-            # The row is locked so that requests arriving at once send one email.
-            user = await self._session.scalar(select(User).where(User.email == email).with_for_update())
-            if user is None or not user.is_active:
+            user = await active_user_to_email(self._session, email)
+            if user is None:
                 return
             last = await self._session.get(UnlockLink, user.id)
-            emails_in_lockout = 1
-            if last is not None:
-                if last.sent_at > now - UNLOCK_LINK_INTERVAL:
-                    # They were emailed a link a moment ago, and it stays the one that works.
-                    return
-                # A link that ends when this lockout does was sent in this lockout.
-                if last.expires_at == locked_until:
-                    emails_in_lockout = last.emails_in_lockout + 1
-            if emails_in_lockout > UNLOCK_LINKS_PER_LOCKOUT:
+            if await sent_recently(self._session, last, now):
                 return
-            token = new_link_token()
-            current_link = {
-                "token_hash": hash_link_token(token),
-                "expires_at": locked_until,
-                "sent_at": now,
-                "emails_in_lockout": emails_in_lockout,
-            }
-            # A user has one unlock link at a time: a new email replaces it.
-            await self._session.execute(
-                insert(UnlockLink)
-                .values(user_id=user.id, **current_link)
-                .on_conflict_do_update(index_elements=[UnlockLink.user_id], set_=current_link)
+            # A link that ends when this lockout does was sent in this lockout.
+            emails_in_lockout = 1
+            if last is not None and last.expires_at == locked_until:
+                emails_in_lockout = last.emails_in_lockout + 1
+            if emails_in_lockout > (await LOCKOUT.get(self._session))["unlock_links_per_lockout"]:
+                return
+            token = await store_link(
+                self._session,
+                UnlockLink,
+                user.id,
+                expires_at=locked_until,
+                sent_at=now,
+                emails_in_lockout=emails_in_lockout,
             )
             await security_events.record(
                 self._session, EventType.unlock_link_sent, actor=user, target=(ObjectType.user, user.id)
@@ -290,9 +295,4 @@ class Lockouts:
             token=token,
             expires_at=locked_until,
         )
-        try:
-            await self._mailer.send(message)
-        except MailError:
-            # The person was already answered, and the answer never says whether
-            # an email went out. They can ask again.
-            logger.exception("An unlock email could not be sent")
+        await send_or_log(self._mailer, message, "An unlock email")

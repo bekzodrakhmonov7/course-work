@@ -1,0 +1,805 @@
+# The 50 evaluation questions of Chapter 4 (task B3) – DRAFT of 25 November 2026, for the author's approval.
+# Written by the author (decision A9), corrected and approved by the author; declared in Appendix 1 of the thesis.
+# Asked over the fixture of B2 (../fixture/fixture.toml); item ids (P1-03, A3-01) are those of the fixture.
+#
+# 13 questions of the Lithuanian hub H6 were added later (deterministic answers, ticket 08): Q41–Q49, U11–U14.
+#
+# id                 Q01–Q49 answerable, U01–U14 not covered
+# hub                the hub the question is asked in (a new chat session per question, account "newcomer")
+# language           en or lt – the language of the question
+# covered            true: the hub's current content answers it; false: it does not
+# source             the expected source: the one item whose current version holds the answer (answerable only)
+# features           attachment, table, superseded (only the current value is right), two_elements, cross_language
+# reference_answer   written before any run; what a correct answer says
+# key_elements       what the rater marks R / M / W (rule B6)
+# accepted_variants  forms of a key element that count as right
+# evidence           exact text of the expected source that shows each key element (for check_questions.py only;
+#                    not shown to raters)
+# kind               not covered: near_miss (the hub holds the subject, not the detail asked) or absent
+# near_item          for a near miss, the item that holds the subject
+# why                for a question not covered, why no item of the hub answers it
+
+# ===================== H1 Platform Engineering – 14 answerable =====================
+
+[[questions]]
+id = "Q01"
+hub = "H1"
+language = "en"
+covered = true
+source = "P1-03"
+features = ["two_elements"]
+question = "When can I get read access to production?"
+reference_answer = "Only after 6 weeks in the team and once you have completed the course \"Production basics\" in the learning portal."
+key_elements = ["after 6 weeks in the team", "after completing the course Production basics"]
+accepted_variants = ["six weeks", "the Production basics course / training"]
+evidence = ["only after 6 weeks in the team", "Production basics"]
+
+[[questions]]
+id = "Q02"
+hub = "H1"
+language = "en"
+covered = true
+source = "P1-05"
+features = ["superseded", "two_elements"]
+question = "How many approvals does my merge request need before I can merge it?"
+reference_answer = "Two approvals, and at least one of them must come from a code owner of a directory that the request changes."
+key_elements = ["two approvals", "at least one from a code owner of a changed directory"]
+accepted_variants = ["2 approvals", "an owner listed in CODEOWNERS"]
+evidence = ["two approvals", "code owner of a directory"]
+
+[[questions]]
+id = "Q03"
+hub = "H1"
+language = "en"
+covered = true
+source = "P1-06"
+features = ["superseded"]
+question = "How often do we release to production?"
+reference_answer = "Every second Wednesday, in even calendar weeks."
+key_elements = ["every second Wednesday (even calendar weeks)"]
+accepted_variants = ["every other Wednesday", "fortnightly on Wednesdays", "once every two weeks, on Wednesday"]
+evidence = ["every second Wednesday, in even calendar weeks"]
+
+[[questions]]
+id = "Q04"
+hub = "H1"
+language = "en"
+covered = true
+source = "P1-07"
+features = ["two_elements"]
+question = "Can I deploy my change to production on Friday afternoon?"
+reference_answer = "No. Releases and hotfixes are deployed from Monday to Thursday between 10:00 and 14:30; outside that window only Sev1 fixes are deployed, by the engineer on call with the platform lead's agreement."
+key_elements = ["no – the deployment window is Monday to Thursday, 10:00–14:30", "outside the window only Sev1 fixes are deployed"]
+accepted_variants = ["Mon–Thu 10:00 to 14:30"]
+evidence = ["from Monday to Thursday, between 10:00 and 14:30", "only Sev1 fixes are deployed"]
+
+[[questions]]
+id = "Q05"
+hub = "H1"
+language = "en"
+covered = true
+source = "P1-08"
+features = []
+question = "What is the code to dial into the incident bridge?"
+reference_answer = "TIDEWATER-6."
+key_elements = ["TIDEWATER-6"]
+accepted_variants = []
+evidence = ["TIDEWATER-6"]
+
+[[questions]]
+id = "Q06"
+hub = "H1"
+language = "en"
+covered = true
+source = "P1-09"
+features = ["table", "two_elements"]
+question = "For a Sev2 incident, how quickly must it be acknowledged and how often do we post status updates?"
+reference_answer = "A Sev2 incident is acknowledged within 30 minutes, and status updates are given every hour."
+key_elements = ["acknowledged within 30 minutes", "a status update every hour"]
+accepted_variants = ["half an hour", "hourly"]
+evidence = ["<td>Sev2</td>", "<td>30 minutes</td><td>1 hour</td>"]
+
+[[questions]]
+id = "Q07"
+hub = "H1"
+language = "en"
+covered = true
+source = "P1-12"
+features = ["two_elements"]
+question = "A test in the pipeline sometimes fails and sometimes passes without any code change. What should I do?"
+reference_answer = "Do not just run the pipeline again: mark the test with the label quarantine, which takes it out of the required stages, and open a ticket. The quarantined test must be fixed or deleted within 5 working days."
+key_elements = ["label the test quarantine and open a ticket", "fix or delete it within 5 working days"]
+accepted_variants = ["five working days"]
+evidence = ["quarantine", "fixed or deleted within 5 working days"]
+
+[[questions]]
+id = "Q08"
+hub = "H1"
+language = "en"
+covered = true
+source = "A1-01"
+features = ["attachment", "two_elements"]
+question = "On which internal port does wellspring listen, and can it be reached from the internet?"
+reference_answer = "wellspring listens on the internal port 7033, and it is the only service reachable from the internet, behind the load balancer."
+key_elements = ["port 7033", "yes – the only service reachable from the internet (behind the load balancer)"]
+accepted_variants = []
+evidence = ["internal port 7033", "the only service reachable from the internet"]
+
+[[questions]]
+id = "Q09"
+hub = "H1"
+language = "en"
+covered = true
+source = "A1-02"
+features = ["attachment"]
+question = "For how long is break-glass write access to production granted?"
+reference_answer = "For 4 hours; it cannot be extended, so it has to be requested again if needed."
+key_elements = ["4 hours, without extension"]
+accepted_variants = ["four hours"]
+evidence = ["expires after 4 hours", "It cannot be extended"]
+
+[[questions]]
+id = "Q10"
+hub = "H1"
+language = "en"
+covered = true
+source = "A1-03"
+features = ["attachment", "table"]
+question = "Which version of drizzle do we use?"
+reference_answer = "Version 0.9.6."
+key_elements = ["0.9.6"]
+accepted_variants = []
+evidence = ["drizzle,0.9.6"]
+
+[[questions]]
+id = "Q11"
+hub = "H1"
+language = "en"
+covered = true
+source = "A1-05"
+features = ["attachment", "two_elements"]
+question = "RillBacklogHigh has fired. Can I purge the queue to get rid of the backlog?"
+reference_answer = "No. Never purge the queue: purged readings are lost for billing. If the consumers are down or stuck, restart them (kubectl rollout restart deployment/rill-consumer -n ingest)."
+key_elements = ["no – never purge the queue (the readings would be lost)", "restart the consumers instead"]
+accepted_variants = []
+evidence = ["Never purge the queue", "rollout restart deployment/rill-consumer"]
+
+[[questions]]
+id = "Q12"
+hub = "H1"
+language = "en"
+covered = true
+source = "A1-04"
+features = ["attachment", "two_elements"]
+question = "When and where is the mob programming session?"
+reference_answer = "Every Wednesday at 14:00 in room V3.12; anyone can join."
+key_elements = ["every Wednesday at 14:00", "in room V3.12"]
+accepted_variants = ["2 pm"]
+evidence = ["Mob session every Wednesday at 14:00 in V3.12"]
+
+[[questions]]
+id = "Q13"
+hub = "H1"
+language = "lt"
+covered = true
+source = "P1-04"
+features = ["cross_language", "two_elements"]
+question = "Kaip pirmą kartą paruošti kūrimo aplinką savo kompiuteryje?"
+reference_answer = "Nusiklonuokite saugyklą kestrava/monorepo ir jos aplanke paleiskite make hatch: komanda įdiegia nustatytas įrankių versijas, paleidžia vietinę duomenų bazę ir netikrą skaitiklių srautą drizzle."
+key_elements = ["nusiklonuoti saugyklą kestrava/monorepo", "paleisti make hatch"]
+accepted_variants = ["clone kestrava/monorepo", "run make hatch"]
+evidence = ["kestrava/monorepo", "make hatch"]
+
+[[questions]]
+id = "Q14"
+hub = "H1"
+language = "lt"
+covered = true
+source = "P1-15"
+features = ["cross_language"]
+question = "Kada vyksta komandos retrospektyva?"
+reference_answer = "Kas antrą penktadienį 14:00."
+key_elements = ["kas antrą penktadienį 14:00"]
+accepted_variants = ["every second Friday at 14:00", "kas dvi savaites penktadienį 14 val."]
+evidence = ["Every second Friday at 14:00"]
+
+# ===================== H2 People & Workplace – 13 answerable =====================
+
+[[questions]]
+id = "Q15"
+hub = "H2"
+language = "lt"
+covered = true
+source = "P2-02"
+features = ["two_elements"]
+question = "Kada ir kur turiu atvykti pirmą darbo dieną?"
+reference_answer = "9:00 į Vilniaus biurą; prisistatykite registratūroje pirmame aukšte."
+key_elements = ["9:00", "Vilniaus biuro registratūra pirmame aukšte"]
+accepted_variants = ["9 val."]
+evidence = ["atvykite 9:00 į Vilniaus biurą", "registratūroje pirmame aukšte"]
+
+[[questions]]
+id = "Q16"
+hub = "H2"
+language = "lt"
+covered = true
+source = "P2-04"
+features = ["two_elements"]
+question = "Kiek papildomų Kestrava dienų gaunu per metus ir ar nepanaudotas galima perkelti į kitus metus?"
+reference_answer = "Kasmet gaunate 2 papildomas Kestrava dienas; nepanaudotos į kitus metus neperkeliamos."
+key_elements = ["2 dienos per metus", "neperkeliamos į kitus metus"]
+accepted_variants = ["dvi dienos"]
+evidence = ["2 papildomas Kestrava dienas", "neperkeliamos"]
+
+[[questions]]
+id = "Q17"
+hub = "H2"
+language = "lt"
+covered = true
+source = "P2-06"
+features = ["two_elements"]
+question = "Kaip rezervuoti darbo vietą Vilniaus biure?"
+reference_answer = "Programėlėje „Stalas“, ne anksčiau kaip prieš dvi savaites; jei rezervuotos vietos neužimate iki 10:30, rezervacija atšaukiama."
+key_elements = ["programėlėje Stalas", "ne anksčiau kaip prieš dvi savaites"]
+accepted_variants = ["iki dviejų savaičių į priekį"]
+evidence = ["Stalas", "ne anksčiau kaip prieš dvi savaites"]
+
+[[questions]]
+id = "Q18"
+hub = "H2"
+language = "lt"
+covered = true
+source = "A2-01"
+features = ["attachment"]
+question = "Kur galiu rasti savo algalapį?"
+reference_answer = "Laikas portale, skiltyje „Mano dokumentai“; jis ten atsiranda kiekvieną mėnesį automatiškai."
+key_elements = ["Laikas portale, skiltyje Mano dokumentai"]
+accepted_variants = ["in the Laikas portal under My documents"]
+evidence = ["Mano dokumentai"]
+
+[[questions]]
+id = "Q19"
+hub = "H2"
+language = "en"
+covered = true
+source = "P2-12"
+features = ["cross_language", "two_elements"]
+question = "When do I have to have the occupational health check, and who books it?"
+reference_answer = "Within your first month of work, at the company's contracted clinic; the People & Workplace team books the appointment and tells you by e-mail."
+key_elements = ["within the first month", "People & Workplace books it"]
+accepted_variants = ["in the first month of employment"]
+evidence = ["Per pirmąjį darbo mėnesį", "Vizitui laiką rezervuoja People"]
+
+[[questions]]
+id = "Q20"
+hub = "H2"
+language = "en"
+covered = true
+source = "P2-04"
+features = ["cross_language"]
+question = "By what time do I have to tell my manager that I am ill?"
+reference_answer = "As soon as possible and no later than 9:30, by phone or in the chat."
+key_elements = ["no later than 9:30"]
+accepted_variants = ["by half past nine"]
+evidence = ["ne vėliau kaip iki 9:30"]
+
+[[questions]]
+id = "Q21"
+hub = "H2"
+language = "en"
+covered = true
+source = "P2-03"
+features = ["superseded"]
+question = "How soon after I start do I have to agree my first goals with my manager?"
+reference_answer = "Within 15 working days of your first working day."
+key_elements = ["within 15 working days"]
+accepted_variants = ["fifteen working days", "three working weeks"]
+evidence = ["within 15 working days"]
+
+[[questions]]
+id = "Q22"
+hub = "H2"
+language = "en"
+covered = true
+source = "P2-08"
+features = ["superseded"]
+question = "How much is my learning budget per year?"
+reference_answer = "EUR 650 per calendar year."
+key_elements = ["EUR 650 per calendar year"]
+accepted_variants = ["€650", "650 euros"]
+evidence = ["EUR 650 per calendar year"]
+
+[[questions]]
+id = "Q23"
+hub = "H2"
+language = "en"
+covered = true
+source = "P2-09"
+features = []
+question = "Is dental care covered, and up to what amount?"
+reference_answer = "Yes: Kestrava adds dental care on top of the insurance; check-ups and treatment are reimbursed up to EUR 220 a year."
+key_elements = ["reimbursed up to EUR 220 a year"]
+accepted_variants = ["€220 per year"]
+evidence = ["up to EUR 220 a year"]
+
+[[questions]]
+id = "Q24"
+hub = "H2"
+language = "en"
+covered = true
+source = "P2-11"
+features = []
+question = "When is the company all-hands meeting?"
+reference_answer = "On the first Tuesday of each month at 15:00, in the Vilnius office and streamed to everyone else."
+key_elements = ["first Tuesday of each month at 15:00"]
+accepted_variants = ["3 pm"]
+evidence = ["first Tuesday of each month at 15:00"]
+
+[[questions]]
+id = "Q25"
+hub = "H2"
+language = "en"
+covered = true
+source = "A2-03"
+features = ["attachment", "table", "two_elements"]
+question = "How many physiotherapy sessions does the health insurance pay for per year?"
+reference_answer = "8 sessions a year of physiotherapy and massage, only when prescribed by a doctor."
+key_elements = ["8 sessions a year", "only when prescribed by a doctor"]
+accepted_variants = ["eight sessions"]
+evidence = ["8 sessions", "only when prescribed by a doctor"]
+
+[[questions]]
+id = "Q26"
+hub = "H2"
+language = "en"
+covered = true
+source = "A2-04"
+features = ["attachment", "table"]
+question = "How many people fit in the all-hands hall?"
+reference_answer = "90 seats (room V5.01 on the fifth floor of the Vilnius office)."
+key_elements = ["90 seats"]
+accepted_variants = ["ninety"]
+evidence = ["all-hands hall,90"]
+
+[[questions]]
+id = "Q27"
+hub = "H2"
+language = "en"
+covered = true
+source = "P2-10"
+features = ["two_elements"]
+question = "How long does the buddy programme last, and how often do I meet my buddy?"
+reference_answer = "8 weeks; in that time you meet six times for about half an hour."
+key_elements = ["8 weeks", "six meetings"]
+accepted_variants = ["eight weeks", "6 meetings", "two months"]
+evidence = ["lasts 8 weeks", "meet six times"]
+
+# ===================== H3 Customer Support – 13 answerable =====================
+
+[[questions]]
+id = "Q28"
+hub = "H3"
+language = "en"
+covered = true
+source = "P3-02"
+features = ["table"]
+question = "What is the first-response target for a P2 ticket?"
+reference_answer = "2 hours."
+key_elements = ["2 hours"]
+accepted_variants = ["two hours"]
+evidence = ["<td>P2</td>", "<td>2 hours</td>"]
+
+[[questions]]
+id = "Q29"
+hub = "H3"
+language = "en"
+covered = true
+source = "P3-04"
+features = ["superseded", "two_elements"]
+question = "What are the opening hours of the support phone line?"
+reference_answer = "On working days 7:30–18:00; on Saturdays one agent keeps the phone line open 9:00–13:00. On public holidays of Lithuania the line is closed."
+key_elements = ["working days 7:30–18:00", "Saturdays 9:00–13:00"]
+accepted_variants = ["7.30 to 18.00", "9 to 13 on Saturday"]
+evidence = ["7:30–18:00", "9:00–13:00"]
+
+[[questions]]
+id = "Q30"
+hub = "H3"
+language = "en"
+covered = true
+source = "P3-05"
+features = ["superseded"]
+question = "Up to what amount can I give a customer a credit without asking anyone?"
+reference_answer = "Up to EUR 120 per case; a larger credit needs the shift lead's approval."
+key_elements = ["EUR 120 per case"]
+accepted_variants = ["€120"]
+evidence = ["up to EUR 120 per case"]
+
+[[questions]]
+id = "Q31"
+hub = "H3"
+language = "en"
+covered = true
+source = "P3-07"
+features = ["two_elements"]
+question = "What do I have to do before I change the e-mail address on a household customer's account?"
+reference_answer = "Check the caller's identity: at least two of the three – account number, installation address of the meter, last reading on the display – must match the account. The e-mail address is changed only on the phone, never through the chat or by e-mail."
+key_elements = ["identity check: two of three (account number, installation address, last reading) must match", "the change is made only on the phone"]
+accepted_variants = []
+evidence = ["At least two of the three must match", "installation address", "made only on the phone"]
+
+[[questions]]
+id = "Q32"
+hub = "H3"
+language = "en"
+covered = true
+source = "A3-01"
+features = ["attachment", "table", "two_elements"]
+question = "A customer's meter shows FC-21. What does it mean and what should I do?"
+reference_answer = "The battery is below 10%; the meter keeps sending readings for about three more months. Book a meter replacement through the utility; it is not urgent."
+key_elements = ["battery below 10%", "book a meter replacement through the utility (not urgent)"]
+accepted_variants = ["low battery"]
+evidence = ["FC-21", "Battery below 10%", "Book a meter replacement through the utility"]
+
+[[questions]]
+id = "Q33"
+hub = "H3"
+language = "en"
+covered = true
+source = "A3-02"
+features = ["attachment", "table", "superseded"]
+question = "How quickly do we call back a Silver-tier utility after a P1 or P2 ticket?"
+reference_answer = "Within 4 hours."
+key_elements = ["within 4 hours"]
+accepted_variants = ["four hours"]
+evidence = ["Silver,4 hours"]
+
+[[questions]]
+id = "Q34"
+hub = "H3"
+language = "en"
+covered = true
+source = "P3-12"
+features = ["two_elements"]
+question = "During a P1 outage, when do we first post on the status page and how often do we update it?"
+reference_answer = "The shift lead posts a notice within 20 minutes of the first P1 ticket about the problem, then updates it every hour until the problem is solved."
+key_elements = ["within 20 minutes of the first P1 ticket", "updated every hour"]
+accepted_variants = ["hourly"]
+evidence = ["within 20 minutes of the first P1 ticket", "updated every hour"]
+
+[[questions]]
+id = "Q35"
+hub = "H3"
+language = "en"
+covered = true
+source = "A3-03"
+features = ["attachment"]
+question = "What does a new support agent do on their second day?"
+reference_answer = "Listens in on the calls of an experienced agent for the whole shift – at least fifteen calls – noting after each call in one line what the customer wanted and how it ended."
+key_elements = ["listens in on an experienced agent's calls for the whole shift (at least fifteen calls)"]
+accepted_variants = ["shadows calls", "15 calls"]
+evidence = ["Listen in on calls of an experienced agent for the whole shift, at least fifteen calls"]
+
+[[questions]]
+id = "Q36"
+hub = "H3"
+language = "en"
+covered = true
+source = "P3-11"
+features = ["table"]
+question = "How long does the battery of a KV-340 meter last?"
+reference_answer = "15 years."
+key_elements = ["15 years"]
+accepted_variants = ["fifteen years"]
+evidence = ["<td>KV-340</td>", "<td>15 years</td>"]
+
+[[questions]]
+id = "Q37"
+hub = "H3"
+language = "en"
+covered = true
+source = "P3-13"
+features = ["two_elements"]
+question = "What are the hours of the early and the late shift?"
+reference_answer = "The early shift works from 7:30 to 15:30, the late shift from 10:00 to 18:00."
+key_elements = ["early shift 7:30–15:30", "late shift 10:00–18:00"]
+accepted_variants = []
+evidence = ["from 7:30 to 15:30", "from 10:00 to 18:00"]
+
+[[questions]]
+id = "Q38"
+hub = "H3"
+language = "en"
+covered = true
+source = "P3-09"
+features = ["two_elements"]
+question = "How many of my tickets are reviewed each month, and what average score does the team aim for?"
+reference_answer = "Six tickets a month, picked at random by the shift lead; the team aims at an average of 3.2 or more (each part scored 1 to 4)."
+key_elements = ["six tickets a month", "an average of 3.2 or more"]
+accepted_variants = ["6 tickets"]
+evidence = ["picks six tickets of each agent at random", "average of 3.2 or more"]
+
+[[questions]]
+id = "Q39"
+hub = "H3"
+language = "lt"
+covered = true
+source = "P3-10"
+features = []
+question = "Kiek ilgiausiai galiu palikti klientą laukti ragelyje?"
+reference_answer = "Ne ilgiau kaip dvi minutes; jei patikrinimas užtruks, pasiūlykite paskambinti atgal tą pačią darbo dieną."
+key_elements = ["ne ilgiau kaip dvi minutes"]
+accepted_variants = ["2 minutes"]
+evidence = ["ilgiau kaip dvi minutes"]
+
+[[questions]]
+id = "Q40"
+hub = "H3"
+language = "lt"
+covered = true
+source = "P3-15"
+features = ["cross_language"]
+question = "Ką patarti klientui, kurio portalas, pakeitus kalbą, rodo suvartojimą litrais, o ne kubiniais metrais?"
+reference_answer = "Atsijungti ir vėl prisijungti (žinoma problema KI-36; pataisymas paruoštas ir laukia kito leidimo)."
+key_elements = ["atsijungti ir vėl prisijungti"]
+accepted_variants = ["sign out and sign in again"]
+evidence = ["sign out and sign in again"]
+
+# ===================== Not covered – 10 =====================
+
+[[questions]]
+id = "U01"
+hub = "H1"
+language = "en"
+covered = false
+kind = "near_miss"
+near_item = "P1-08"
+question = "Do I get extra pay or a day off for a week on call?"
+why = "The on-call pages describe the rota, the paging and the handover, but no pay or time off for an on-call week. (The handbook lets an engineer woken at night start later the next day – a neighbouring fact, not an answer.)"
+
+[[questions]]
+id = "U02"
+hub = "H1"
+language = "en"
+covered = false
+kind = "near_miss"
+near_item = "P1-04"
+question = "Which code editor or IDE should I install?"
+why = "The setup page and the toolchain list name the tools and versions but no editor."
+
+[[questions]]
+id = "U03"
+hub = "H1"
+language = "en"
+covered = false
+kind = "near_miss"
+near_item = "P1-06"
+question = "How long is a release branch kept after the release?"
+why = "The release page says when the branch is cut, not how long it is kept."
+
+[[questions]]
+id = "U04"
+hub = "H2"
+language = "en"
+covered = false
+kind = "near_miss"
+near_item = "P2-04"
+question = "How many days of annual leave do I get?"
+why = "The leave page says only that the length of annual leave is set in the employment contract."
+
+[[questions]]
+id = "U05"
+hub = "H2"
+language = "en"
+covered = false
+kind = "near_miss"
+near_item = "P2-09"
+question = "How much does it cost to add my partner to the health insurance?"
+why = "The insurance page says family members are added at your own cost at the group price, but gives no amount."
+
+[[questions]]
+id = "U06"
+hub = "H2"
+language = "en"
+covered = false
+kind = "absent"
+question = "Is there a bonus if I refer a friend who gets hired?"
+why = "No item of the fixture mentions referrals or a referral bonus."
+
+[[questions]]
+id = "U07"
+hub = "H2"
+language = "lt"
+covered = false
+kind = "absent"
+question = "Ar įmonė kompensuoja viešojo transporto bilietus?"
+why = "No item of the fixture mentions public transport or travel to work."
+
+[[questions]]
+id = "U08"
+hub = "H3"
+language = "en"
+covered = false
+kind = "near_miss"
+near_item = "P3-14"
+question = "How long are conversations in the portal chat kept?"
+why = "The tools page gives how long calls are recorded; the fault page says tickets are deleted two years after closing (a neighbouring fact); nothing says whether or how long chat conversations are kept."
+
+[[questions]]
+id = "U09"
+hub = "H3"
+language = "lt"
+covered = false
+kind = "near_miss"
+near_item = "P3-04"
+question = "Ar yra atskiras klientų aptarnavimo telefono numeris klientams iš Latvijos?"
+why = "The pages describe the phone line's hours and Saturday duty, but no number at all and nothing for Latvian customers."
+
+[[questions]]
+id = "U10"
+hub = "H3"
+language = "en"
+covered = false
+kind = "absent"
+question = "Do support agents get a commission or bonus for meeting their targets?"
+why = "No item of the hub mentions commissions or bonuses; the quality and satisfaction targets carry no reward."
+
+# ===================== H6 Skaitiklių montavimas – 9 answerable, 4 not covered, all in Lithuanian =====================
+# Added for the deterministic answers (ticket 08): quotes, checking and "not found" measured in a hub whose
+# documentation is in Lithuanian.
+
+[[questions]]
+id = "Q41"
+hub = "H6"
+language = "lt"
+covered = true
+source = "P6-01"
+features = ["two_elements"]
+question = "Kada prasideda darbo diena ir kur turiu atvykti?"
+reference_answer = "Darbo diena prasideda 7:00 Kauno sandėlyje, Linų g. 7."
+key_elements = ["7:00", "Kauno sandėlis, Linų g. 7"]
+accepted_variants = ["7 val.", "septintą valandą ryto"]
+evidence = ["Darbo diena prasideda 7:00 Kauno sandėlyje, Linų g. 7"]
+
+[[questions]]
+id = "Q42"
+hub = "H6"
+language = "lt"
+covered = true
+source = "P6-02"
+features = []
+question = "Kokias pirštines turiu mūvėti keisdamas šilumos skaitiklį su elektros maitinimu?"
+reference_answer = "Dielektrines pirštines, skirtas darbui iki 1000 V įtampos."
+key_elements = ["dielektrinės pirštinės darbui iki 1000 V įtampos"]
+accepted_variants = ["1 kV", "1000 voltų"]
+evidence = ["dielektrines pirštines, skirtas darbui iki 1000 V įtampos"]
+
+[[questions]]
+id = "Q43"
+hub = "H6"
+language = "lt"
+covered = true
+source = "P6-02"
+features = ["two_elements"]
+question = "Objekte kas nors susižeidė. Kur ir iki kada apie tai turiu pranešti?"
+reference_answer = "Per 2 valandas programėlėje „Sauga“; taip pat reikia paskambinti brigadininkei."
+key_elements = ["per 2 valandas", "programėlėje „Sauga“"]
+accepted_variants = ["per dvi valandas", "Sauga programėlė"]
+evidence = ["per 2 valandas praneškite programėlėje „Sauga“"]
+
+[[questions]]
+id = "Q44"
+hub = "H6"
+language = "lt"
+covered = true
+source = "P6-03"
+features = []
+question = "Iki kada turiu užpildyti kilometražo žurnalą?"
+reference_answer = "Kiekvieną penktadienį iki 16:00, programėlėje „Montuok“."
+key_elements = ["kiekvieną penktadienį iki 16:00"]
+accepted_variants = ["penktadieniais iki 16 val."]
+evidence = ["kiekvieną penktadienį iki 16:00"]
+
+[[questions]]
+id = "Q45"
+hub = "H6"
+language = "lt"
+covered = true
+source = "P6-03"
+features = ["table"]
+question = "Kaip dažnai reikia tikrinti įtampos testerį?"
+reference_answer = "Kas 6 mėnesius, sandėlyje."
+key_elements = ["kas 6 mėnesius"]
+accepted_variants = ["kas pusmetį", "du kartus per metus"]
+evidence = ["kas 6 mėnesius sandėlyje"]
+
+[[questions]]
+id = "Q46"
+hub = "H6"
+language = "lt"
+covered = true
+source = "P6-04"
+features = ["two_elements"]
+question = "Kada turiu paskambinti klientui prieš keisdamas jo skaitiklį?"
+reference_answer = "Dieną prieš keitimą, tarp 8:00 ir 18:00, ir patvirtinti apsilankymo laiką."
+key_elements = ["dieną prieš keitimą", "tarp 8:00 ir 18:00"]
+accepted_variants = ["išvakarėse", "nuo 8 iki 18 val."]
+evidence = ["Dieną prieš keitimą paskambinkite klientui tarp 8:00 ir 18:00"]
+
+[[questions]]
+id = "Q47"
+hub = "H6"
+language = "lt"
+covered = true
+source = "P6-04"
+features = []
+question = "Per kiek laiko nuimtą seną skaitiklį reikia grąžinti į sandėlį?"
+reference_answer = "Per 5 darbo dienas, su pritvirtinta etikete."
+key_elements = ["per 5 darbo dienas"]
+accepted_variants = ["per penkias darbo dienas"]
+evidence = ["grąžinkite į sandėlį per 5 darbo dienas"]
+
+[[questions]]
+id = "Q48"
+hub = "H6"
+language = "lt"
+covered = true
+source = "P6-05"
+features = ["table"]
+question = "Kaip apmokami savaitgalį dirbti viršvalandžiai?"
+reference_answer = "2 kartus valandinio atlygio (jei viršvalandžius iš anksto patvirtino brigadininkė)."
+key_elements = ["2 kartus valandinio atlygio"]
+accepted_variants = ["dvigubai", "dvigubas valandinis atlygis"]
+evidence = ["2 kartus valandinio atlygio"]
+
+[[questions]]
+id = "Q49"
+hub = "H6"
+language = "lt"
+covered = true
+source = "P6-05"
+features = []
+question = "Kaip dažnai man teks budėti savaitgalį?"
+reference_answer = "Maždaug kartą per 6 savaites; grafiką ketvirčiui sudaro brigadininkė."
+key_elements = ["maždaug kartą per 6 savaites"]
+accepted_variants = ["kas šešias savaites"]
+evidence = ["maždaug kartą per 6 savaites"]
+
+[[questions]]
+id = "U11"
+hub = "H6"
+language = "lt"
+covered = false
+kind = "near_miss"
+near_item = "P6-03"
+question = "Koks yra degalų kortelės mėnesio limitas?"
+why = "The page gives the fuel card and how its PIN is handed over, but no limit of any kind."
+
+[[questions]]
+id = "U12"
+hub = "H6"
+language = "lt"
+covered = false
+kind = "near_miss"
+near_item = "P6-02"
+question = "Kas kiek laiko keičiamas apsauginis šalmas?"
+why = "The safety page says when a helmet is worn, not how often it is replaced; the tool table's checks (every 6 or 12 months) are of other tools and may tempt a model."
+
+[[questions]]
+id = "U13"
+hub = "H6"
+language = "lt"
+covered = false
+kind = "absent"
+question = "Ar įmonė apmoka montuotojų treniruotes ar sportą?"
+why = "No item of the hub mentions sport, a gym or any benefit."
+
+[[questions]]
+id = "U14"
+hub = "H6"
+language = "lt"
+covered = false
+kind = "near_miss"
+near_item = "P6-05"
+question = "Kur Kauno sandėlyje galima pavalgyti per pietų pertrauką?"
+why = "The working-time page gives the 30-minute lunch break, and the welcome page the warehouse's address, but nothing says where to eat."

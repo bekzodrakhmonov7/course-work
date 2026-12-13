@@ -1,6 +1,6 @@
 """A system administrator switches a cloud provider off and on (FR-17, docs/adr/0014).
 
-Whether a provider is switched off is kept in the database; no row means switched on. A model is permitted in a hub
+Whether a provider is switched off is kept in its row of the registry, in the database. A model is permitted in a hub
 only while its provider is switched on, and the module that gives a model reads that at every call. Switching a
 provider off gives the hubs that answer by it the installation's default answering model; a hub indexed by it keeps
 its embedding model and is without it while the provider is off. Switching it on changes no hub. The fake registry of tests/providers.toml has an on-premises
@@ -9,19 +9,29 @@ provider "local" and a cloud provider "cloud", whose fakes record every text the
 
 
 import pytest
-from sqlalchemy import delete
+from sqlalchemy import update
 
-from course_work.models import Hub, ModelPolicy, SwitchedOffProvider
+from course_work.models import Hub, ModelPolicy, RegisteredProvider
 from course_work.services.ai.factory import Use
 from course_work.services.ai.model_giver import ModelRefused
 from course_work.services.search_index import EMBEDDING_BATCH, SCAN_BATCH
+from tests.answers import ask_in_hub
 from tests.api import run_the_worker, time_passes, token_of
 from tests.fakes import FakeProviders
-from tests.hubs import create_hub
-from tests.test_a_hub_without_its_embedding_model import UNAVAILABLE, _refusals, _switch, _tea
-from tests.test_a_hubs_model_policy import _change, _models, _records
-from tests.test_every_model_is_asked_of_one_module import ask
-from tests.test_index_status import Hub as HubOverHttp, _hub
+from tests.hubs import HubOverHttp, create_hub, hub_with_editor
+from tests.models import (
+    CLOUD_ANSWERING,
+    CLOUD_EMBEDDING,
+    LOCAL_ANSWERING,
+    LOCAL_EMBEDDING,
+    UNAVAILABLE,
+    change_models,
+    model_change_records,
+    models_of,
+    refusals_of_a_viewer,
+    switch_cloud_provider,
+    tea_indexed_by_the_cloud,
+)
 
 # ---------- the module ----------
 
@@ -50,35 +60,30 @@ async def test_the_module_refuses_a_model_of_a_switched_off_provider_from_the_ne
     assert (await providers.model_giver.model(hub.id, use)).provider == "cloud"
 
     async with sessions() as session:
-        session.add(SwitchedOffProvider(provider="cloud"))
+        await session.execute(update(RegisteredProvider).where(RegisteredProvider.name == "cloud").values(switched_on=False))
         await session.commit()
 
     with pytest.raises(ModelRefused, match="switched off"):
         await providers.model_giver.model(hub.id, use)
 
     async with sessions() as session:
-        await session.execute(delete(SwitchedOffProvider))
+        await session.execute(update(RegisteredProvider).values(switched_on=True))
         await session.commit()
     assert (await providers.model_giver.model(hub.id, use)).provider == "cloud"
 
 
 # ---------- the system administrator's routes, over HTTP ----------
 
-LOCAL_ANSWERING = {"provider": "local", "name": "local-answering"}
-CLOUD_ANSWERING = {"provider": "cloud", "name": "cloud-answering"}
-LOCAL_EMBEDDING = {"provider": "local", "name": "fake-embedding"}
-CLOUD_EMBEDDING = {"provider": "cloud", "name": "cloud-embedding"}
-
 
 async def _hubs_of_the_cloud(client) -> tuple[HubOverHttp, HubOverHttp]:
     """"Tea" answers by the cloud, and so scans by it, and is indexed by it, a page of it indexed; "Coffee" answers by
     the cloud and is indexed on-premises."""
-    tea = await _hub(client, policy="any_configured_provider", embedding_model=CLOUD_EMBEDDING)
+    tea = await hub_with_editor(client, policy="any_configured_provider", embedding_model=CLOUD_EMBEDDING)
     token = token_of(tea.admin)
     created = await create_hub(client, token, "Coffee", policy="any_configured_provider")
     coffee = HubOverHttp(client, created["id"], tea.admin, tea.editor, tea.viewer)
     for hub in (tea, coffee):
-        changed = await _change(hub, answering_model=CLOUD_ANSWERING)
+        changed = await change_models(hub, answering_model=CLOUD_ANSWERING)
         assert changed.status_code == 200, changed.text
     tea.page_id = await tea.create("Oolong is steeped at 90 degrees")
     await run_the_worker(client)
@@ -91,7 +96,19 @@ async def _providers(client, headers) -> dict[str, dict]:
     return {provider["name"]: provider for provider in listed.json()}
 
 
-async def test_the_list_of_providers_shows_their_models_whether_switched_on_and_hubs_in_counts_only(client):
+def _model(name, purpose, *, dimensions=None, default=False, limit=None) -> dict:
+    return {
+        "name": name,
+        "purpose": purpose,
+        "dimensions": dimensions,
+        "default": default,
+        "limit": limit,
+        "takes_no_temperature": False,
+        "no_thinking": False,
+    }
+
+
+async def test_the_list_of_providers_shows_the_registry_whether_switched_on_and_hubs_in_counts_only(client):
     tea, _ = await _hubs_of_the_cloud(client)
 
     listed = await client.get("/admin/providers", headers=tea.admin)
@@ -100,27 +117,51 @@ async def test_the_list_of_providers_shows_their_models_whether_switched_on_and_
     assert listed.json() == [
         {
             "name": "local",
+            "kind": "ollama",
+            "address": "http://127.0.0.1:11434",
             "location": "on_premises",
+            "access_key_set": False,
             "models": [
-                {"name": "local-answering", "purpose": "answering"},
-                {"name": "fake-embedding", "purpose": "embedding"},
+                _model("local-answering", "answering", default=True),
+                _model("fake-embedding", "embedding", dimensions=16, default=True),
             ],
             "switched_on": True,
             # "Starter Hub"; "Starter Hub", "Coffee".
             "hubs": {"answering": 1, "embedding": 2},
         },
+        # The installation's reranking and checking models, which no hub chooses.
+        {
+            "name": "reranking",
+            "kind": "tei",
+            "address": "http://127.0.0.1:8081",
+            "location": "on_premises",
+            "access_key_set": False,
+            "models": [_model("fake-reranking", "reranking", default=True, limit=0.5)],
+            "switched_on": True,
+            "hubs": {"answering": 0, "embedding": 0},
+        },
+        {
+            "name": "checking",
+            "kind": "tei",
+            "address": "http://127.0.0.1:8082",
+            "location": "on_premises",
+            "access_key_set": False,
+            "models": [_model("fake-checking", "verification", default=True, limit=0.5)],
+            "switched_on": True,
+            "hubs": {"answering": 0, "embedding": 0},
+        },
         {
             "name": "cloud",
+            "kind": "openai",
+            "address": "https://cloud.example.test/v1",
             "location": "cloud",
-            "models": [
-                {"name": "cloud-answering", "purpose": "answering"},
-                {"name": "cloud-embedding", "purpose": "embedding"},
-            ],
+            "access_key_set": False,
+            "models": [_model("cloud-answering", "answering"), _model("cloud-embedding", "embedding", dimensions=16)],
             "switched_on": True,
             "hubs": {"answering": 2, "embedding": 1},
         },
     ]
-    for hidden in ("Tea", "Coffee", "Starter Hub", "Oolong", "key", "127.0.0.1", "example.test"):
+    for hidden in ("Tea", "Coffee", "Starter Hub", "Oolong"):
         assert hidden not in listed.text
 
 
@@ -162,7 +203,7 @@ async def test_switching_a_cloud_provider_off_gives_its_answering_hubs_the_defau
     assert shown.json() == {"answering": 2, "embedding": 1}
     assert switched.status_code == 200, switched.text
     assert (switched.json()["switched_on"], switched.json()["hubs"]) == (False, {"answering": 0, "embedding": 1})
-    after = {hub.id: _in_use((await _models(hub)).json()) for hub in (tea, coffee)}
+    after = {hub.id: _in_use((await models_of(hub)).json()) for hub in (tea, coffee)}
     assert after == {
         tea.id: {"answering": LOCAL_ANSWERING, "embedding": CLOUD_EMBEDDING},
         coffee.id: {"answering": LOCAL_ANSWERING, "embedding": LOCAL_EMBEDDING},
@@ -186,8 +227,8 @@ async def test_a_hub_administrator_cannot_choose_a_model_of_a_switched_off_provi
     tea, _ = await _hubs_of_the_cloud(client)
     await client.post("/admin/providers/cloud/switch-off", headers=tea.admin)
 
-    read = await _models(tea)
-    refused = await _change(tea, answering_model=CLOUD_ANSWERING)
+    read = await models_of(tea)
+    refused = await change_models(tea, answering_model=CLOUD_ANSWERING)
 
     assert {(m["provider"], m["name"]) for m in read.json()["models"]} == {("local", "local-answering")}
     assert (refused.status_code, refused.json()["detail"]) == (
@@ -199,14 +240,14 @@ async def test_a_hub_administrator_cannot_choose_a_model_of_a_switched_off_provi
 
     assert switched.status_code == 200, switched.text
     assert switched.json()["switched_on"] is True
-    assert (await _models(tea)).json() == {
+    assert (await models_of(tea)).json() == {
         **read.json(),
         "models": [
             *read.json()["models"],
             {**CLOUD_ANSWERING, "purpose": "answering", "location": "cloud"},
         ],
     }
-    chosen = await _change(tea, answering_model=CLOUD_ANSWERING)
+    chosen = await change_models(tea, answering_model=CLOUD_ANSWERING)
     assert (chosen.status_code, chosen.json()["answering_model"]) == (
         200,
         {**CLOUD_ANSWERING, "installation_default": False},
@@ -255,10 +296,10 @@ async def test_switching_off_gives_each_hub_that_answered_by_it_the_default_with
     client,
 ):
     tea, coffee = await _hubs_of_the_cloud(client)
-    before = len(await _records(client))
+    before = len(await model_change_records(client))
 
     await client.post("/admin/providers/cloud/switch-off", headers=tea.admin)
-    switched_off = (await _records(client))[before:]
+    switched_off = (await model_change_records(client))[before:]
     await client.post("/admin/providers/cloud/switch-off", headers=tea.admin)
     await client.post("/admin/providers/cloud/switch-on", headers=tea.admin)
 
@@ -275,9 +316,9 @@ async def test_switching_off_gives_each_hub_that_answered_by_it_the_default_with
         ),
         key=lambda record: record["hub_id"],
     )
-    assert len(await _records(client)) == before + 2
+    assert len(await model_change_records(client)) == before + 2
     for hub in (tea, coffee):
-        assert _in_use((await _models(hub)).json())["answering"] == LOCAL_ANSWERING
+        assert _in_use((await models_of(hub)).json())["answering"] == LOCAL_ANSWERING
 
 
 # ---------- work already begun ----------
@@ -292,14 +333,14 @@ def _large_file(texts: list[str]) -> bytes:
 async def test_switching_off_while_a_large_attachment_is_indexed_sends_no_further_batch_and_the_hub_recovers_unaided(
     client, batches
 ):
-    hub = await _tea(client)
+    hub = await tea_indexed_by_the_cloud(client)
     embedding = client.providers.cloud.embedding
     texts = [f"Darjeeling note {i}" for i in range(EMBEDDING_BATCH * (batches - 1) + EMBEDDING_BATCH // 2)]
     uploaded = await hub.upload(hub.page_id, "notes.pdf", _large_file(texts))
     before = len(embedding.received)
 
     async def switching_off():
-        await _switch(hub, "off")
+        await switch_cloud_provider(hub, "off")
         await hub.save(hub.page_id, "Sencha is steeped at 70 degrees")
 
     embedding.while_embedding = switching_off
@@ -310,25 +351,25 @@ async def test_switching_off_while_a_large_attachment_is_indexed_sends_no_furthe
     # The batch in flight when the provider was switched off, and nothing after it.
     in_flight = ["%PDF-1.4", *texts][:EMBEDDING_BATCH]
     assert embedding.received[before:] == in_flight
-    assert await _refusals(hub) == ((403, UNAVAILABLE), (403, UNAVAILABLE))
+    assert await refusals_of_a_viewer(hub) == ((403, UNAVAILABLE), (403, UNAVAILABLE))
     assert await hub.attachment_states(hub.page_id, uploaded["id"], hub.editor) == [(1, "queued")]
     assert (await hub.page(hub.page_id, hub.viewer))["content"] == "Oolong is steeped at 90 degrees"
 
-    await _switch(hub, "on")
+    await switch_cloud_provider(hub, "on")
     await time_passes(client, hours=2)
     await run_the_worker(client)
-    events = await ask(client, hub, texts[-1])
+    events = await ask_in_hub(client, hub, texts[-1])
 
     assert {"Sencha is steeped at 70 degrees", *texts} <= set(embedding.received[before + len(in_flight) :])
-    assert [e["type"] for e in events] == ["token", "sources", "done"]
+    assert [e["type"] for e in events] == ["sentence", "done"]
     assert texts[-1] in "\n".join(client.providers.local.answering.received)
 
 
 async def test_switching_off_while_a_large_attachment_is_scanned_sends_no_further_batch_and_it_is_scanned_locally(
     client,
 ):
-    hub = await _hub(client, policy="any_configured_provider")
-    assert (await _change(hub, answering_model=CLOUD_ANSWERING)).status_code == 200
+    hub = await hub_with_editor(client, policy="any_configured_provider")
+    assert (await change_models(hub, answering_model=CLOUD_ANSWERING)).status_code == 200
     page_id = await hub.create("Assam is steeped at 95 degrees")
     await run_the_worker(client)
     scan = client.providers.cloud.scan
@@ -337,7 +378,7 @@ async def test_switching_off_while_a_large_attachment_is_scanned_sends_no_furthe
     before = len(scan.asked)
 
     async def switching_off():
-        await _switch(hub, "off")
+        await switch_cloud_provider(hub, "off")
 
     scan.while_asked = switching_off
     for _ in range(5):
