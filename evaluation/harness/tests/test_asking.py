@@ -1,6 +1,7 @@
 """Asking the questions of a question file and keeping every answer, against an invented installation."""
 
 import argparse
+import io
 import json
 import re
 import sys
@@ -834,6 +835,20 @@ question = "{WHO_APPROVES}"
 """
 
 
+class InterruptedAs(io.StringIO):
+    """What the command says, the run interrupted as it says `text` for the `nth` time."""
+
+    def __init__(self, text, nth):
+        super().__init__()
+        self.text, self.left = text, nth
+
+    def write(self, said):
+        self.left -= self.text in said
+        if self.text in said and self.left == 0:
+            raise KeyboardInterrupt
+        return super().write(said)
+
+
 class AskCommand:
     """The `ask` command of the harness against an invented installation: the load's folder, the fixture and the
     container commands are written under `tmp_path`, where its run folder is made too."""
@@ -870,10 +885,12 @@ class AskCommand:
         return f'"{sys.executable}" "{script}"'
 
     def installed(self, before=None) -> Installation:
-        """An installation; one that keeps the question records and chat sessions of `before`."""
+        """An installation; one that keeps the question records and chat sessions of `before`, and answers the next
+        askings with what `before` did not come to."""
         installation = Installation(Clock(), statements=self.psql.statements)
         if before is not None:
             installation.records, installation.sessions_made = before.records, before.sessions_made
+            installation.answer_with = before.answer_with
         return installation
 
     def run(self, *options) -> int:
@@ -889,6 +906,12 @@ class AskCommand:
 
     def ask(self, *options) -> int:
         return self.run(*self.given, "--questions-per-minute", "60000", *options)
+
+    def ask_interrupted_as_it_says(self, text, nth=1) -> None:
+        """Asks, the run interrupted as the command says `text` for the `nth` time."""
+        with self.monkeypatch.context() as patched, pytest.raises(KeyboardInterrupt):
+            patched.setattr(sys, "stdout", InterruptedAs(text, nth))
+            self.ask()
 
     def resume(self) -> int:
         """Goes on with the run, in an installation that kept what it recorded."""
@@ -997,6 +1020,26 @@ def test_naming_a_question_that_names_no_chat_session_asks_it_alone(command):
     command.ask("--ids", "C04")
 
     assert command.installation.asked == [("session-1", WHO_APPROVES)]
+
+
+def test_two_questions_of_one_id_that_name_no_chat_session_are_each_a_chat_session_of_one_question(command):
+    twice = "".join(f'[[questions]]\nid = "X01"\nhub = "H1"\nquestion = "{text}"\n\n' for text in ("First?", "Second?"))
+    command.questions.write_text(twice, encoding="utf-8")
+
+    assert command.ask() == 0
+
+    assert command.installation.asked == [("session-1", "First?"), ("session-2", "Second?")]
+
+
+@pytest.mark.parametrize("named", ['""', "7"])
+def test_a_question_whose_chat_session_is_named_by_no_text_is_refused_before_anything_is_asked(command, capsys, named):
+    unnamed = f'[[questions]]\nid = "C01"\nhub = "H1"\nsession = {named}\nplace = 1\nquestion = "Why?"\n'
+    command.questions.write_text(unnamed, encoding="utf-8")
+
+    assert command.ask() == 1
+
+    assert re.search("C01.*chat session.*no name", capsys.readouterr().err)
+    assert command.installation.asked == []
 
 
 def chat_session_of(*questions: str) -> str:
@@ -1296,6 +1339,116 @@ def test_a_chat_session_whose_later_questions_were_left_out_is_wholly_kept_and_n
         ("C04", "answered"),
     ]
     assert command.summary()["left_out"] == [{"id": "C03", "repetition": 1, "session": "releases", "failed": "C02"}]
+
+
+def test_a_chat_session_interrupted_while_asked_again_after_a_failure_has_one_more_attempt_when_resumed(command):
+    command.installation.answer_with[WHICH_DAY] = ["broken", KeyboardInterrupt, "broken", "broken"]
+    with pytest.raises(KeyboardInterrupt):
+        command.ask()
+
+    assert command.resume() == 0
+
+    # Asked whole once more, as an interruption is no failure; the question failing again, the one after it is left
+    # out and the chat session is asked no further time.
+    assert command.installation.asked == [
+        ("session-3", HOW_OFTEN),
+        ("session-3", WHICH_DAY),
+        ("session-4", WHO_APPROVES),
+    ]
+    assert [(line["id"], line["outcome"]) for line in command.lines()] == [
+        ("C01", "answered"),
+        ("C02", "error"),
+        ("C03", "left_out"),
+        ("C04", "answered"),
+    ]
+    assert [(line["id"], line["session_id"], line["asked_again"]) for line in command.lines("asked_again.jsonl")] == [
+        ("C01", "session-1", "failed"),
+        ("C02", "session-1", "failed"),
+        ("C01", "session-2", "interrupted"),
+    ]
+    assert command.summary()["left_out"] == [{"id": "C03", "repetition": 1, "session": "releases", "failed": "C02"}]
+
+
+def test_a_chat_session_whose_last_question_failed_as_the_run_was_interrupted_is_asked_again_once_when_resumed(command):
+    command.installation.answer_with[WHO_DECIDES] = ["broken"]
+    # Interrupted once the failed answer was kept, before its chat session was asked again.
+    command.ask_interrupted_as_it_says("C03 #1: error")
+    assert [(line["id"], line["outcome"]) for line in command.lines()] == [
+        ("C01", "answered"),
+        ("C02", "answered"),
+        ("C03", "error"),
+    ]
+    assert command.lines("asked_again.jsonl") == []
+
+    assert command.resume() == 0
+
+    assert command.installation.asked == [
+        ("session-2", HOW_OFTEN),
+        ("session-2", WHICH_DAY),
+        ("session-2", WHO_DECIDES),
+        ("session-3", WHO_APPROVES),
+    ]
+    assert [(line["id"], line["session_id"], line["end"]) for line in command.lines()] == [
+        ("C01", "session-2", "answered"),
+        ("C02", "session-2", "answered"),
+        ("C03", "session-2", "answered"),
+        ("C04", "session-3", "answered"),
+    ]
+    assert [(line["id"], line["session_id"], line["asked_again"]) for line in command.lines("asked_again.jsonl")] == [
+        ("C01", "session-1", "failed"),
+        ("C02", "session-1", "failed"),
+        ("C03", "session-1", "failed"),
+    ]
+    # Answer memory was emptied before the repetition of each run, so before the second attempt too.
+    assert command.installation.statements() == ["DELETE FROM answer_memory"] * 2
+
+
+def test_a_chat_session_whose_question_failed_as_the_run_was_interrupted_and_fails_again_when_resumed_is_left_out(
+    command,
+):
+    command.installation.answer_with[WHICH_DAY] = ["broken", "broken", "broken"]
+    command.ask_interrupted_as_it_says("C02 #1: error")
+
+    assert command.resume() == 0
+
+    # The attempt before the interruption was its first: it is asked again once, not twice.
+    assert command.installation.asked == [
+        ("session-2", HOW_OFTEN),
+        ("session-2", WHICH_DAY),
+        ("session-3", WHO_APPROVES),
+    ]
+    assert [(line["id"], line["outcome"]) for line in command.lines()] == [
+        ("C01", "answered"),
+        ("C02", "error"),
+        ("C03", "left_out"),
+        ("C04", "answered"),
+    ]
+    assert [(line["id"], line["session_id"], line["asked_again"]) for line in command.lines("asked_again.jsonl")] == [
+        ("C01", "session-1", "failed"),
+        ("C02", "session-1", "failed"),
+    ]
+
+
+def test_a_chat_session_that_failed_again_as_the_run_was_interrupted_is_left_out_and_not_asked_when_resumed(command):
+    command.installation.answer_with[WHICH_DAY] = ["broken", "broken", "broken"]
+    # Interrupted once the second attempt's failed answer was kept, before the question after it was kept as left out.
+    command.ask_interrupted_as_it_says("C02 #1: error", nth=2)
+    assert [(line["id"], line["outcome"]) for line in command.lines()] == [("C01", "answered"), ("C02", "error")]
+
+    assert command.resume() == 0
+
+    assert command.installation.asked == [("session-3", WHO_APPROVES)]
+    assert [(line["id"], line.get("session_id"), line["outcome"]) for line in command.lines()] == [
+        ("C01", "session-2", "answered"),
+        ("C02", "session-2", "error"),
+        ("C03", None, "left_out"),
+        ("C04", "session-3", "answered"),
+    ]
+    assert command.summary()["left_out"] == [{"id": "C03", "repetition": 1, "session": "releases", "failed": "C02"}]
+    assert [(line["id"], line["session_id"], line["asked_again"]) for line in command.lines("asked_again.jsonl")] == [
+        ("C01", "session-1", "failed"),
+        ("C02", "session-1", "failed"),
+    ]
 
 
 def test_passages_and_sentences_given_read_each_answer_of_a_chat_session_of_several_questions_as_they_read_any_answer(
