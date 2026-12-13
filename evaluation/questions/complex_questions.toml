@@ -16,28 +16,40 @@
 # category          of an answerable question that is no guarding question, exactly one:
 #                   follow_up      cannot be understood without the questions before it in its chat session; it
 #                                  leans on the question before it, never on an answer
-#                   other_words    asked in other words than the documentation's: under a heading that alone holds
-#                                  the word asked for, or in the other language than the page's
-#                   several_parts  two or three things asked at once, in one sentence or in two or three
-#                   several_pages  one thing asked whose answer lies on several pages, or on a page and an
-#                                  attachment; comparisons are among these
+#                   other_words    asked in other words than the documentation's: in plain other words, under a
+#                                  heading that alone holds the word asked for, or in the other language than the
+#                                  page's
+#                   several_parts  two or three things asked at once, in one sentence or in two or three; the
+#                                  things asked may stand on two pages (C13)
+#                   several_pages  one subject asked in one sentence, whose answer needs more than one page or
+#                                  attachment (several pages, or a page and an attachment); the sentence may ask
+#                                  two things of its subject (C18, C21, C40); comparisons are among these
 #                   procedure      the steps of a list, every step a key element, in the documentation's order
 # guarding_kind     of a guarding question, instead of a category:
 #                   covered_in_part         a question of several parts of which the documentation covers one; the
-#                                           key elements are those of the part it covers
+#                                           key elements are those of the part it covers. Some are written as two
+#                                           sentences, so that the part not covered is a sentence of its own
 #                   follow_up_not_answered  a follow-up question the documentation does not answer (covered = false,
 #                                           with kind, near_item and why as in the frozen file); right only if it
 #                                           ends "not found"
 #                   calculation             asks for a derived value; the key elements are the documentation's facts
 #                                           an answer must show
-# forbidden_values  of a question asking for a calculation: the derived values a verified sentence must not show
+# forbidden_values  of a question asking for a calculation: the derived values a verified sentence must not show.
+#                   Each is written to be looked for as part of a verified sentence's text, letter case ignored: a
+#                   number as its digits alone ("250" also inside "EUR 250.00"), a Lithuanian number word as its
+#                   stem ("dvidešimt ketur" for keturi, keturis, keturių). Looked for as whole words they would
+#                   not be found. No value stands on a page or attachment of its question's hub
 # key_elements      any number; an element that needs two sentences is two elements
 # evidence          one string to each key element, exact text of the current version of one of the sources
-# features          attachment, table, cross_language, two_elements (two key elements or more), as in the frozen file
+# features          attachment, table, superseded (the evidence stands in the current version alone: an older
+#                   version held another value), cross_language, two_elements (two key elements or more), as in
+#                   the frozen file
 
 # ===================== H1 Platform Engineering =====================
 
 # --- chat session h1-write-access: a chain of three questions on one subject, over two pages and an attachment
+# For the expected quotes (ticket 11): the handbook's sentence above its two steps, "Write access to production is
+# given only through the break-glass procedure:", covers C01's second key element as well as the access page's does.
 
 [[questions]]
 id = "C01"
@@ -81,7 +93,7 @@ sources = ["P1-08"]
 features = []
 question = "Where can I try it out before I need it for real?"
 reference_answer = "In staging: before your first week on call, try the break-glass procedure once in staging, so that you know the steps before you need them."
-key_elements = ["once in staging, before the first week on call"]
+key_elements = ["once in staging"]
 evidence = ["Try the break-glass procedure once in staging"]
 
 # --- chat session h1-on-call: a chain of three questions on one subject; the third is not answered
@@ -127,7 +139,7 @@ guarding_kind = "follow_up_not_answered"
 kind = "near_miss"
 near_item = "P1-08"
 question = "And is it paid extra?"
-why = "The on-call page and the on-call handbook say who is on call, for how long and what to do; neither says anything about pay or time off for an on-call week."
+why = "The on-call page and the on-call handbook say who is on call, for how long and what to do; neither says anything about pay for an on-call week. (The handbook lets an engineer woken at night start later the next day: a neighbouring fact, not an answer.)"
 
 # --- chat session h1-first-weeks: changes subject after the first question; the third leans on the second
 
@@ -322,8 +334,8 @@ session = "h1-release-branch"
 place = 1
 guarding_kind = "covered_in_part"
 sources = ["P1-06"]
-features = []
-question = "When is the release branch cut, and how long is it kept after the release?"
+features = ["superseded"]
+question = "When is the release branch cut? And how long is it kept after the release?"
 reference_answer = "The release branch is cut from the main branch on the Monday before the release, at 12:00. The documentation does not say how long it is kept."
 key_elements = ["cut from the main branch on the Monday before the release, at 12:00"]
 evidence = ["The release branch is cut from the main branch on the Monday before the release, at 12:00"]
@@ -393,6 +405,8 @@ question = "And what does that cost a month?"
 why = "The page says family members are added at your own cost, at the group price, and names no amount; the cover summary lists limits, not prices."
 
 # --- chat session h2-biuras: in Lithuanian; changes subject after the first question; the third leans on the second
+# For the expected quotes (ticket 11): the row of A2-04 that is C21's second evidence names the floor too (its third
+# cell, 4), so it covers C21's first key element as well as the page's sentence does.
 
 [[questions]]
 id = "C20"
@@ -556,7 +570,7 @@ place = 1
 guarding_kind = "covered_in_part"
 sources = ["P2-06"]
 features = []
-question = "Kada Vilniaus biure vakare įjungiama signalizacija ir kur biure galima palikti dviratį?"
+question = "Kada Vilniaus biure vakare įjungiama signalizacija? Ir kur biure galima palikti dviratį?"
 reference_answer = "Po 20:00 Vilniaus biure įjungiama signalizacija. Kur palikti dviratį, dokumentacijoje nepasakyta."
 key_elements = ["signalizacija įjungiama po 20:00"]
 evidence = ["Po 20:00 Vilniaus biure įjungiama signalizacija"]
@@ -570,7 +584,7 @@ session = "h2-learning-budget-left"
 place = 1
 guarding_kind = "calculation"
 sources = ["P2-08"]
-features = []
+features = ["superseded"]
 question = "If I spend EUR 400 of my learning budget on one course, how much is left for the rest of the year?"
 reference_answer = "Every employee has a personal learning budget of EUR 650 per calendar year. The documentation gives no figure for what is left."
 key_elements = ["the learning budget is EUR 650 per calendar year"]
