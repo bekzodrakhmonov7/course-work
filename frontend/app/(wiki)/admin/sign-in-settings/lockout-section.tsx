@@ -1,6 +1,6 @@
 "use client";
 
-import { Loaded } from "@/components/ui/loaded";
+import { LoadedSettings } from "@/components/settings-sections";
 import { useResource } from "@/components/ui/use-resource";
 import { WholeNumberSettingsForm } from "@/components/whole-number-settings-form";
 import { howMany } from "@/lib/deleted-pages";
@@ -13,25 +13,30 @@ export function LockoutSection() {
   const lockoutRes = useResource((api) => api.lockout.get(), [], { fallback: "Failed to load the lockout" });
 
   return (
-    <Loaded resource={lockoutRes}>
+    <LoadedSettings resource={lockoutRes}>
       {(lockout) => (
         <WholeNumberSettingsForm
           fields={[
-            { name: "failed_sign_ins", label: "Failed sign-ins in a row that start a lockout", hint: "From 3 to 20." },
-            { name: "window_minutes", label: "Minutes they are counted in" },
-            { name: "lockout_minutes", label: "Minutes a lockout lasts" },
-            { name: "unlock_links_per_lockout", label: "Unlock links one lockout allows" },
+            {
+              name: "failed_sign_ins",
+              label: "Failed sign-ins in a row that start a lockout",
+              unit: "sign-ins",
+              bounds: "3 to 20",
+            },
+            { name: "window_minutes", label: "Counted within", unit: "minutes" },
+            { name: "lockout_minutes", label: "A lockout lasts", unit: "minutes" },
+            { name: "unlock_links_per_lockout", label: "Unlock links per lockout", unit: "links" },
           ]}
           values={lockout}
           save={(api, values) => api.lockout.set(values)}
-          savedSentence={(l) =>
-            `From now on ${howMany(l.failed_sign_ins, "failed sign-in")} in ${howMany(l.window_minutes, "minute")} ` +
+          sentence={(l) =>
+            `${howMany(l.failed_sign_ins, "failed sign-in")} in ${howMany(l.window_minutes, "minute")} ` +
             `close sign-in for ${howMany(l.lockout_minutes, "minute")}, ` +
             `with up to ${howMany(l.unlock_links_per_lockout, "unlock link")}.`
           }
           fallback="Failed to save the lockout"
         />
       )}
-    </Loaded>
+    </LoadedSettings>
   );
 }

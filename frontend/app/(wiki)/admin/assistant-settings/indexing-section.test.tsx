@@ -15,10 +15,10 @@ afterEach(() => {
 });
 
 const LABELS = [
-  "Minutes before a delayed version is noticed",
+  "A delayed version is noticed after",
   "Versions a hub may have waiting",
-  "Tokens of a passage",
-  "Tokens of the overlap",
+  "Passage size",
+  "Passage overlap",
 ];
 const input = async (label: string) => (await screen.findByLabelText(label)) as HTMLInputElement;
 const save = () => fireEvent.click(screen.getByRole("button", { name: "Save" }));
@@ -40,9 +40,11 @@ describe("IndexingSection", () => {
     ["30", "20", "300", "0"].forEach((value, n) => fireEvent.change(inputs[n], { target: { value } }));
     save();
 
-    expect(
-      await screen.findByText("Saved. A version indexed from now on is cut into passages of 300 tokens, overlapping by 0.")
-    ).toBeTruthy();
+    expect(await screen.findByText("Saved.")).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe(
+      "Saved. A version delayed for 30 minutes is noticed, and a hub may have 20 versions waiting. A version indexed " +
+        "from now on is cut into passages of 300 tokens, overlapping by 0."
+    );
     expect(api.state.indexingSettings).toEqual({
       delay_notice_minutes: 30,
       most_waiting_versions: 20,
@@ -57,11 +59,11 @@ describe("IndexingSection", () => {
     api.refuse("indexingSettings.set", new ApiError(sentence, 422));
     renderWithApi(<IndexingSection />, api);
 
-    fireEvent.change(await input("Tokens of the overlap"), { target: { value: "500" } });
+    fireEvent.change(await input("Passage overlap"), { target: { value: "500" } });
     save();
 
     expect(await screen.findByText(sentence)).toBeTruthy();
-    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.queryByText("Saved.")).toBeNull();
     expect(api.state.indexingSettings).toEqual(DEFAULTS);
   });
 });

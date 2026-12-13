@@ -14,8 +14,8 @@ afterEach(() => {
   localStorage.clear();
 });
 
-const LARGEST = "Largest attachment, in MB";
-const UNPACKED = "Largest an Office file may unpack to, in MB";
+const LARGEST = "Largest attachment";
+const UNPACKED = "Largest an Office file may unpack to";
 const input = async (label: string) => (await screen.findByLabelText(label)) as HTMLInputElement;
 const save = () => fireEvent.click(screen.getByRole("button", { name: "Save" }));
 const systemAdministrator = () => fakeUser({ email: "root@example.com", role: "admin" });
@@ -32,9 +32,10 @@ describe("AttachmentLimitsSection", () => {
     fireEvent.change(unpacked, { target: { value: "50" } });
     save();
 
-    expect(
-      await screen.findByText("A file uploaded from now on may have 10 MB, and an Office file may unpack to 50 MB.")
-    ).toBeTruthy();
+    expect(await screen.findByText("Saved.")).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe(
+      "Saved. A file uploaded from now on may have 10 MB, and an Office file may unpack to 50 MB."
+    );
     expect(api.state.attachmentLimits).toEqual({ largest_attachment_mb: 10, largest_unpacked_attachment_mb: 50 });
   });
 
@@ -48,7 +49,7 @@ describe("AttachmentLimitsSection", () => {
     save();
 
     expect(await screen.findByText(sentence)).toBeTruthy();
-    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.queryByText("Saved.")).toBeNull();
     expect(api.state.attachmentLimits).toEqual({ largest_attachment_mb: 25, largest_unpacked_attachment_mb: 100 });
   });
 });

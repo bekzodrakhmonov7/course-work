@@ -23,14 +23,17 @@ describe("UsageLimitsSection", () => {
     const { api } = signedInFakeApi({ currentUser: systemAdministrator() });
     renderWithApi(<UsageLimitsSection />, api);
 
-    expect((await field("Questions a person may ask a minute")).value).toBe("20");
-    expect((await field("Tokens a person may use a day")).value).toBe("200000");
-    expect((await field("Tokens a hub may use a day")).value).toBe("2000000");
+    expect((await field("Questions a person may ask")).value).toBe("20");
+    expect((await field("Tokens a person may use")).value).toBe("200000");
+    expect((await field("Tokens a hub may use")).value).toBe("2000000");
 
-    fireEvent.change(await field("Tokens a hub may use a day"), { target: { value: "500000" } });
+    fireEvent.change(await field("Tokens a hub may use"), { target: { value: "500000" } });
     save();
 
-    expect(await screen.findByText("Saved. It holds from the next question.")).toBeTruthy();
+    expect(await screen.findByText("Saved.")).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe(
+      "Saved. A person may ask 20 questions a minute and use 200000 tokens a day; a hub may use 500000 tokens a day."
+    );
     expect(api.state.usageLimits).toEqual({
       questions_per_minute: 20,
       user_daily_tokens: 200000,
@@ -44,11 +47,11 @@ describe("UsageLimitsSection", () => {
     api.refuse("usageLimits.set", new ApiError(sentence, 422));
     renderWithApi(<UsageLimitsSection />, api);
 
-    fireEvent.change(await field("Questions a person may ask a minute"), { target: { value: "0" } });
+    fireEvent.change(await field("Questions a person may ask"), { target: { value: "0" } });
     save();
 
     expect(await screen.findByText(sentence)).toBeTruthy();
-    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.queryByText("Saved.")).toBeNull();
     expect(api.state.usageLimits.questions_per_minute).toBe(20);
   });
 });

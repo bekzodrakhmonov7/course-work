@@ -1,40 +1,42 @@
 "use client";
 
-import { Loaded } from "@/components/ui/loaded";
+import { LoadedSettings } from "@/components/settings-sections";
 import { useResource } from "@/components/ui/use-resource";
 import { WholeNumberSettingsForm, type WholeNumberField } from "@/components/whole-number-settings-form";
+import { howMany } from "@/lib/deleted-pages";
 import type { AssistantSettings } from "@/lib/api";
 
 const FIELDS: WholeNumberField<keyof AssistantSettings>[] = [
   {
     name: "chat_exchanges_sent",
     label: "Exchanges sent with a question",
-    hint: "The last questions of the chat session, each with its answer, that the model receives; 0 for none.",
+    description: "The last questions of the chat session, each with its answer; 0 for none.",
+    unit: "exchanges",
   },
   {
     name: "sentences_given",
     label: "Sentences given",
-    hint: "The best sentences of the passages found, which the answer quotes.",
+    description: "The best sentences of the passages found, which the answer quotes.",
+    unit: "sentences",
   },
   {
     name: "prompt_max_tokens",
     label: "Prompt token budget",
-    hint: "Over it, the oldest exchanges, then the worst sentences, are left out. Nothing is refused.",
+    description: "Over it the oldest exchanges, then the worst sentences, are left out.",
+    unit: "tokens",
   },
-  {
-    name: "question_max_chars",
-    label: "Longest question allowed, in characters",
-    hint: "A longer question is refused; the question box counts against it.",
-  },
+  { name: "question_max_chars", label: "Longest question", unit: "characters" },
   {
     name: "answer_first_token_wait_seconds",
-    label: "Wait for the first token, in seconds",
-    hint: "Past it, the question ends failed.",
+    label: "Wait for the first token",
+    description: "Past it the question ends failed.",
+    unit: "seconds",
   },
   {
     name: "answer_between_tokens_wait_seconds",
-    label: "Wait between tokens, in seconds",
-    hint: "Past it, the question ends failed. The whole answer has no cap.",
+    label: "Wait between tokens",
+    description: "Past it the question ends failed; the whole answer has no limit.",
+    unit: "seconds",
   },
 ];
 
@@ -48,16 +50,23 @@ export function AssistantSection() {
   });
 
   return (
-    <Loaded resource={settingsRes}>
+    <LoadedSettings resource={settingsRes}>
       {(settings) => (
         <WholeNumberSettingsForm
           values={settings}
           fields={FIELDS}
           save={(api, values) => api.assistant.set(values)}
-          savedSentence={() => "Saved. It holds from the next question."}
+          sentence={(a) =>
+            `With a question of up to ${a.question_max_chars} characters the answering model is given ` +
+            `${howMany(a.sentences_given, "sentence")} and ` +
+            `${a.chat_exchanges_sent === 0 ? "no earlier exchange" : `the last ${howMany(a.chat_exchanges_sent, "exchange")}`}, ` +
+            `within ${a.prompt_max_tokens} tokens. Its first token is waited for ` +
+            `${howMany(a.answer_first_token_wait_seconds, "second")}, each one after ` +
+            `${howMany(a.answer_between_tokens_wait_seconds, "second")}.`
+          }
           fallback="Failed to save the assistant's settings"
         />
       )}
-    </Loaded>
+    </LoadedSettings>
   );
 }

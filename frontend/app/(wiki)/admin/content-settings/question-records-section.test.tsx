@@ -14,7 +14,7 @@ afterEach(() => {
   localStorage.clear();
 });
 
-const KEPT = "Days a question record is kept";
+const KEPT = "A question record is kept for";
 const kept = async () => (await screen.findByLabelText(KEPT)) as HTMLInputElement;
 const save = () => fireEvent.click(screen.getByRole("button", { name: "Save" }));
 const systemAdministrator = () => fakeUser({ email: "root@example.com", role: "admin" });
@@ -29,7 +29,10 @@ describe("QuestionRecordsSection", () => {
     fireEvent.change(input, { target: { value: "730" } });
     save();
 
-    expect(await screen.findByText("The record of a question asked from now on is kept for 730 days.")).toBeTruthy();
+    expect(await screen.findByText("Saved.")).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe(
+      "Saved. The record of a question asked from now on is kept for 730 days."
+    );
     expect(api.state.questionRecordsKeptDays).toBe(730);
   });
 
@@ -43,7 +46,7 @@ describe("QuestionRecordsSection", () => {
     save();
 
     expect(await screen.findByText(sentence)).toBeTruthy();
-    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.queryByText("Saved.")).toBeNull();
     expect(api.state.questionRecordsKeptDays).toBe(365);
   });
 });

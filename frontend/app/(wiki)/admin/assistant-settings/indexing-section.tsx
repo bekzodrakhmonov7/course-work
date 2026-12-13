@@ -1,30 +1,30 @@
 "use client";
 
-import { Loaded } from "@/components/ui/loaded";
+import { LoadedSettings } from "@/components/settings-sections";
 import { useResource } from "@/components/ui/use-resource";
 import { WholeNumberSettingsForm, type WholeNumberField } from "@/components/whole-number-settings-form";
+import { howMany } from "@/lib/deleted-pages";
 import type { IndexingSettings } from "@/lib/api";
 
 const FIELDS: WholeNumberField<keyof IndexingSettings>[] = [
   {
     name: "delay_notice_minutes",
-    label: "Minutes before a delayed version is noticed",
-    hint: "Counted from its save; the indexing overview then gives every system administrator a notice.",
+    label: "A delayed version is noticed after",
+    description: "Counted from its save; every system administrator then gets a notice.",
+    unit: "minutes",
   },
   {
     name: "most_waiting_versions",
     label: "Versions a hub may have waiting",
-    hint: "With that many waiting to be indexed, an edit that would add more to the hub is refused.",
+    description: "At that many, an edit that would add more is refused.",
+    unit: "versions",
   },
-  {
-    name: "passage_size_tokens",
-    label: "Tokens of a passage",
-    hint: "For versions indexed after a change; passages already made stay, and nothing is rebuilt.",
-  },
+  { name: "passage_size_tokens", label: "Passage size", unit: "tokens" },
   {
     name: "passage_overlap_tokens",
-    label: "Tokens of the overlap",
-    hint: "How much of a passage the next one begins with; smaller than a passage.",
+    label: "Passage overlap",
+    description: "What the next passage begins with; smaller than a passage.",
+    unit: "tokens",
   },
 ];
 
@@ -39,19 +39,20 @@ export function IndexingSection() {
   });
 
   return (
-    <Loaded resource={settingsRes}>
+    <LoadedSettings resource={settingsRes}>
       {(settings) => (
         <WholeNumberSettingsForm
           fields={FIELDS}
           values={settings}
           save={(api, values) => api.indexingSettings.set(values)}
-          savedSentence={(s) =>
-            `Saved. A version indexed from now on is cut into passages of ${s.passage_size_tokens} tokens, ` +
-            `overlapping by ${s.passage_overlap_tokens}.`
+          sentence={(s) =>
+            `A version delayed for ${howMany(s.delay_notice_minutes, "minute")} is noticed, and a hub may have ` +
+            `${howMany(s.most_waiting_versions, "version")} waiting. A version indexed from now on is cut into ` +
+            `passages of ${s.passage_size_tokens} tokens, overlapping by ${s.passage_overlap_tokens}.`
           }
           fallback="Failed to save the indexing settings"
         />
       )}
-    </Loaded>
+    </LoadedSettings>
   );
 }

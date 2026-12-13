@@ -12,30 +12,25 @@ import { UsageLimitsSection } from "./usage-limits-section";
  */
 export default function AssistantSettingsPage() {
   return (
-    <AdminScreenFrame
-      segment="assistant-settings"
-      intro="What the assistant gives the answering model, how much it may be used, and how content is indexed for it. Each section is saved on its own."
-    >
+    <AdminScreenFrame segment="assistant-settings">
       <SettingsSections
         sections={[
           {
             id: "assistant",
             title: "Assistant",
-            intro:
-              "What the assistant gives the answering model with a question, the longest question it takes, and how long it waits for an answer.",
+            intro: "A change applies from the next question.",
             content: <AssistantSection />,
           },
           {
             id: "usage-limits",
             title: "Usage limits",
-            intro:
-              "How many questions a person may ask a minute, and how many tokens a person and a hub may use a day.",
+            intro: "Tokens are counted in and out; a day starts at 00:00 UTC.",
             content: <UsageLimitsSection />,
           },
           {
             id: "indexing-settings",
             title: "Indexing settings",
-            intro: "How indexing is tuned to the server, and the size of the passages text is cut into.",
+            intro: "Passages already made stay, and nothing is rebuilt.",
             content: <IndexingSection />,
           },
         ]}

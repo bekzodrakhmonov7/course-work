@@ -12,32 +12,22 @@ import { QuestionRecordsSection } from "./question-records-section";
  */
 export default function ContentSettingsPage() {
   return (
-    <AdminScreenFrame
-      segment="content-settings"
-      intro="How long deleted pages and question records are kept, and how large an attachment may be. Each section is saved on its own."
-    >
+    <AdminScreenFrame segment="content-settings">
       <SettingsSections
         sections={[
           {
             id: "period-of-restoring",
             title: "Period of restoring",
-            intro: "For how many days a deleted page can be restored before it is gone for good.",
+            intro: "After it a deleted page is gone for good.",
             content: <PeriodOfRestoringSection />,
           },
           {
             id: "question-records",
             title: "Question records",
-            intro:
-              "For how many days the wiki keeps the record of a question, whatever the asker does with their chat session.",
+            intro: "A record is kept whatever its asker does with the chat session.",
             content: <QuestionRecordsSection />,
           },
-          {
-            id: "attachment-limits",
-            title: "Attachment limits",
-            intro:
-              "The largest file an editor may upload, and the largest a Word, Excel or PowerPoint file may unpack to.",
-            content: <AttachmentLimitsSection />,
-          },
+          { id: "attachment-limits", title: "Attachment limits", content: <AttachmentLimitsSection /> },
         ]}
       />
     </AdminScreenFrame>

@@ -14,44 +14,32 @@ import { TwoStepSignInSection } from "./two-step-sign-in-section";
  */
 export default function SignInSettingsPage() {
   return (
-    <AdminScreenFrame
-      segment="sign-in-settings"
-      intro="How people sign in and how long they stay signed in, and what holds back failed sign-ins and floods of requests. Each section is saved on its own."
-    >
+    <AdminScreenFrame segment="sign-in-settings">
       <SettingsSections
         sections={[
-          {
-            id: "two-step-sign-in",
-            title: "Two-step sign-in",
-            intro: "Signing in with the password and then a code from the user's authenticator.",
-            content: <TwoStepSignInSection />,
-          },
+          { id: "two-step-sign-in", title: "Two-step sign-in", content: <TwoStepSignInSection /> },
           {
             id: "password-rule",
             title: "Password rule",
-            intro:
-              "How long a password may be. The rest of the rule stays: no unsafe password, no word of one's name or address.",
+            intro: "Unsafe passwords and words from one's name or address stay refused.",
             content: <PasswordRuleSection />,
           },
           {
             id: "sessions",
             title: "Sessions",
-            intro:
-              "How long a signed-in browser stays signed in: it is signed out after some time unused, and some time after sign-in however used.",
+            intro: "A change applies to open sessions too, at their next request.",
             content: <SessionsSection />,
           },
           {
             id: "lockout",
             title: "Lockout",
-            intro:
-              "When failed sign-ins close sign-in for an address, and for how long. A lockout already started keeps its end.",
+            intro: "A lockout already started keeps its end.",
             content: <LockoutSection />,
           },
           {
             id: "request-limit",
             title: "Request limit",
-            intro:
-              "How many requests one network address may send a minute; past it the wiki refuses until the minute is over.",
+            intro: "Past the limit the wiki refuses requests until the minute is over.",
             content: <RequestLimitSection />,
           },
         ]}

@@ -1,22 +1,14 @@
 "use client";
 
-import { Loaded } from "@/components/ui/loaded";
+import { LoadedSettings } from "@/components/settings-sections";
 import { useResource } from "@/components/ui/use-resource";
 import { WholeNumberSettingsForm, type WholeNumberField } from "@/components/whole-number-settings-form";
 import { howMany } from "@/lib/deleted-pages";
 import type { SessionTimes } from "@/lib/api";
 
 const FIELDS: WholeNumberField<keyof SessionTimes>[] = [
-  {
-    name: "idle_minutes",
-    label: "Minutes a session lasts unused",
-    hint: "A browser without a request for this long is signed out.",
-  },
-  {
-    name: "lifetime_hours",
-    label: "Hours a session lasts at most",
-    hint: "Counted from sign-in, however the session is used. 7 days at most.",
-  },
+  { name: "idle_minutes", label: "Signed out when unused for", unit: "minutes" },
+  { name: "lifetime_hours", label: "Signed out at the latest after", unit: "hours", bounds: "7 days at most" },
 ];
 
 /**
@@ -30,19 +22,19 @@ export function SessionsSection() {
   });
 
   return (
-    <Loaded resource={timesRes}>
+    <LoadedSettings resource={timesRes}>
       {(times) => (
         <WholeNumberSettingsForm
           fields={FIELDS}
           values={times}
           save={(api, values) => api.sessionTimes.set(values)}
-          savedSentence={(t) =>
-            `Every session, those open included, now ends after ${howMany(t.idle_minutes, "minute")} unused or ` +
+          sentence={(t) =>
+            `Every session ends after ${howMany(t.idle_minutes, "minute")} unused or ` +
             `${howMany(t.lifetime_hours, "hour")} after sign-in.`
           }
           fallback="Failed to save the session times"
         />
       )}
-    </Loaded>
+    </LoadedSettings>
   );
 }

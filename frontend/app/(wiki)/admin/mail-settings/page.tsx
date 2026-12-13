@@ -12,30 +12,25 @@ import { MailSection } from "./mail-section";
  */
 export default function MailSettingsPage() {
   return (
-    <AdminScreenFrame
-      segment="mail-settings"
-      intro="The mail server the wiki sends its mail through, and how long the links it emails work. Each section is saved on its own."
-    >
+    <AdminScreenFrame segment="mail-settings">
       <SettingsSections
         sections={[
           {
             id: "mail",
             title: "Mail server",
-            intro:
-              "The mail server invitations, reset links and unlock links are sent through. Without one nobody can be invited.",
+            intro: "Without it no invitation, reset link or unlock link can be sent.",
             content: <MailSection />,
           },
           {
             id: "link-lifetimes",
             title: "Link lifetimes",
-            intro:
-              "For how many hours a link the wiki emails works: the link of an invitation and the link that resets a forgotten password.",
+            intro: "A link sent before a change keeps its expiry.",
             content: <LinkLifetimesSection />,
           },
           {
             id: "link-interval",
             title: "Link interval",
-            intro: "How long the wiki waits before it emails a user another reset link or another unlock link.",
+            intro: "Applies to reset links and unlock links.",
             content: <LinkIntervalSection />,
           },
         ]}

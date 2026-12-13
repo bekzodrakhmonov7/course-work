@@ -14,8 +14,8 @@ afterEach(() => {
   localStorage.clear();
 });
 
-const SHORTEST = "Shortest password, in characters";
-const LONGEST = "Longest password, in characters";
+const SHORTEST = "Shortest password";
+const LONGEST = "Longest password";
 const input = async (label: string) => (await screen.findByLabelText(label)) as HTMLInputElement;
 const save = () => fireEvent.click(screen.getByRole("button", { name: "Save" }));
 const systemAdministrator = () => fakeUser({ email: "root@example.com", role: "admin" });
@@ -29,9 +29,10 @@ describe("PasswordRuleSection", () => {
     fireEvent.change(await input(SHORTEST), { target: { value: "16" } });
     save();
 
-    expect(
-      await screen.findByText("A password set from now on is 16 to 128 characters long. One set before still signs in.")
-    ).toBeTruthy();
+    expect(await screen.findByText("Saved.")).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe(
+      "Saved. A password set from now on is 16 to 128 characters long. One set before still signs in."
+    );
     expect(api.state.passwordRule).toEqual({ shortest: 16, longest: 128 });
   });
 
@@ -45,6 +46,7 @@ describe("PasswordRuleSection", () => {
     save();
 
     expect(await screen.findByText(sentence)).toBeTruthy();
+    expect(screen.queryByText("Saved.")).toBeNull();
     expect(api.state.passwordRule).toEqual({ shortest: 12, longest: 128 });
   });
 });

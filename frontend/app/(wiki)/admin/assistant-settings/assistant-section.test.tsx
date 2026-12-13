@@ -26,17 +26,25 @@ describe("AssistantSection", () => {
     expect((await field("Exchanges sent with a question")).value).toBe("3");
     expect((await field("Sentences given")).value).toBe("10");
     expect((await field("Prompt token budget")).value).toBe("16500");
-    expect((await field("Longest question allowed, in characters")).value).toBe("2000");
-    expect((await field("Wait for the first token, in seconds")).value).toBe("120");
-    expect((await field("Wait between tokens, in seconds")).value).toBe("60");
+    expect((await field("Longest question")).value).toBe("2000");
+    expect((await field("Wait for the first token")).value).toBe("120");
+    expect((await field("Wait between tokens")).value).toBe("60");
+    expect(screen.getByRole("status").textContent).toBe(
+      "In effect: With a question of up to 2000 characters the answering model is given 10 sentences and the last " +
+        "3 exchanges, within 16500 tokens. Its first token is waited for 120 seconds, each one after 60 seconds."
+    );
 
-    fireEvent.change(await field("Exchanges sent with a question"), { target: { value: "5" } });
-    fireEvent.change(await field("Longest question allowed, in characters"), { target: { value: "500" } });
+    fireEvent.change(await field("Exchanges sent with a question"), { target: { value: "0" } });
+    fireEvent.change(await field("Longest question"), { target: { value: "500" } });
     save();
 
-    expect(await screen.findByText("Saved. It holds from the next question.")).toBeTruthy();
+    expect(await screen.findByText("Saved.")).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe(
+      "Saved. With a question of up to 500 characters the answering model is given 10 sentences and no earlier " +
+        "exchange, within 16500 tokens. Its first token is waited for 120 seconds, each one after 60 seconds."
+    );
     expect(api.state.assistant).toEqual({
-      chat_exchanges_sent: 5,
+      chat_exchanges_sent: 0,
       sentences_given: 10,
       prompt_max_tokens: 16500,
       question_max_chars: 500,
@@ -55,7 +63,7 @@ describe("AssistantSection", () => {
     save();
 
     expect(await screen.findByText(sentence)).toBeTruthy();
-    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.queryByText("Saved.")).toBeNull();
     expect(api.state.assistant.sentences_given).toBe(10);
   });
 });

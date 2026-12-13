@@ -1,26 +1,25 @@
 "use client";
 
-import { Loaded } from "@/components/ui/loaded";
+import { LoadedSettings } from "@/components/settings-sections";
 import { useResource } from "@/components/ui/use-resource";
 import { WholeNumberSettingsForm, type WholeNumberField } from "@/components/whole-number-settings-form";
+import { howMany } from "@/lib/deleted-pages";
 import type { UsageLimits } from "@/lib/api";
 
 const FIELDS: WholeNumberField<keyof UsageLimits>[] = [
   {
     name: "questions_per_minute",
-    label: "Questions a person may ask a minute",
-    hint: "Across hubs. The next question past it is refused until the minute is over.",
+    label: "Questions a person may ask",
+    description: "Counted across hubs.",
+    unit: "a minute",
   },
   {
     name: "user_daily_tokens",
-    label: "Tokens a person may use a day",
-    hint: "In and out, from 00:00 UTC. Questions already running may pass it.",
+    label: "Tokens a person may use",
+    description: "Questions already running may pass it.",
+    unit: "a day",
   },
-  {
-    name: "hub_daily_tokens",
-    label: "Tokens a hub may use a day",
-    hint: "In and out, from 00:00 UTC, by everyone asking in the hub.",
-  },
+  { name: "hub_daily_tokens", label: "Tokens a hub may use", unit: "a day" },
 ];
 
 /**
@@ -33,16 +32,19 @@ export function UsageLimitsSection() {
   });
 
   return (
-    <Loaded resource={limitsRes}>
+    <LoadedSettings resource={limitsRes}>
       {(limits) => (
         <WholeNumberSettingsForm
           values={limits}
           fields={FIELDS}
           save={(api, values) => api.usageLimits.set(values)}
-          savedSentence={() => "Saved. It holds from the next question."}
+          sentence={(l) =>
+            `A person may ask ${howMany(l.questions_per_minute, "question")} a minute and use ` +
+            `${l.user_daily_tokens} tokens a day; a hub may use ${l.hub_daily_tokens} tokens a day.`
+          }
           fallback="Failed to save the usage limits"
         />
       )}
-    </Loaded>
+    </LoadedSettings>
   );
 }

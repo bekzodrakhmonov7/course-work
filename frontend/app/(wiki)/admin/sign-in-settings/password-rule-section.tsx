@@ -1,6 +1,6 @@
 "use client";
 
-import { Loaded } from "@/components/ui/loaded";
+import { LoadedSettings } from "@/components/settings-sections";
 import { useResource } from "@/components/ui/use-resource";
 import { WholeNumberSettingsForm } from "@/components/whole-number-settings-form";
 
@@ -12,21 +12,21 @@ export function PasswordRuleSection() {
   const ruleRes = useResource((api) => api.passwordRule.get(), [], { fallback: "Failed to load the password rule" });
 
   return (
-    <Loaded resource={ruleRes}>
+    <LoadedSettings resource={ruleRes}>
       {(rule) => (
         <WholeNumberSettingsForm
           fields={[
-            { name: "shortest", label: "Shortest password, in characters", hint: "From 8 to 64." },
-            { name: "longest", label: "Longest password, in characters", hint: "From 64 to 1024." },
+            { name: "shortest", label: "Shortest password", unit: "characters", bounds: "8 to 64" },
+            { name: "longest", label: "Longest password", unit: "characters", bounds: "64 to 1024" },
           ]}
           values={rule}
           save={(api, values) => api.passwordRule.set(values)}
-          savedSentence={(r) =>
+          sentence={(r) =>
             `A password set from now on is ${r.shortest} to ${r.longest} characters long. One set before still signs in.`
           }
           fallback="Failed to save the password rule"
         />
       )}
-    </Loaded>
+    </LoadedSettings>
   );
 }

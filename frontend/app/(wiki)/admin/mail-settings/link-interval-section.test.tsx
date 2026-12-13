@@ -14,7 +14,7 @@ afterEach(() => {
   localStorage.clear();
 });
 
-const MINUTES = "Minutes between two emailed links";
+const MINUTES = "Wait between two emailed links";
 const input = async () => (await screen.findByLabelText(MINUTES)) as HTMLInputElement;
 const save = () => fireEvent.click(screen.getByRole("button", { name: "Save" }));
 const systemAdministrator = () => fakeUser({ email: "root@example.com", role: "admin" });
@@ -28,9 +28,10 @@ describe("LinkIntervalSection", () => {
     fireEvent.change(await input(), { target: { value: "10" } });
     save();
 
-    expect(
-      await screen.findByText("From now on a user is emailed at most one reset link and one unlock link in 10 minutes.")
-    ).toBeTruthy();
+    expect(await screen.findByText("Saved.")).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe(
+      "Saved. A user is emailed another reset or unlock link after 10 minutes at the earliest."
+    );
     expect(api.state.linkInterval).toEqual({ minutes: 10 });
   });
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { Loaded } from "@/components/ui/loaded";
+import { LoadedSettings } from "@/components/settings-sections";
 import { useResource } from "@/components/ui/use-resource";
 import { WholeNumberSettingsForm } from "@/components/whole-number-settings-form";
 import { howMany } from "@/lib/deleted-pages";
@@ -15,18 +15,18 @@ export function LinkIntervalSection() {
   });
 
   return (
-    <Loaded resource={intervalRes}>
+    <LoadedSettings resource={intervalRes}>
       {(interval) => (
         <WholeNumberSettingsForm
-          fields={[{ name: "minutes", label: "Minutes between two emailed links", hint: "From 1 to 60." }]}
+          fields={[{ name: "minutes", label: "Wait between two emailed links", unit: "minutes", bounds: "1 to 60" }]}
           values={interval}
           save={(api, values) => api.linkInterval.set(values)}
-          savedSentence={(i) =>
-            `From now on a user is emailed at most one reset link and one unlock link in ${howMany(i.minutes, "minute")}.`
+          sentence={(i) =>
+            `A user is emailed another reset or unlock link after ${howMany(i.minutes, "minute")} at the earliest.`
           }
           fallback="Failed to save the link interval"
         />
       )}
-    </Loaded>
+    </LoadedSettings>
   );
 }

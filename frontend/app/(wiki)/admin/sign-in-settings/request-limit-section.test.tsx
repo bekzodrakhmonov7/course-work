@@ -14,7 +14,7 @@ afterEach(() => {
   localStorage.clear();
 });
 
-const PER_MINUTE = "Requests one network address may send a minute";
+const PER_MINUTE = "Requests per network address";
 const input = async () => (await screen.findByLabelText(PER_MINUTE)) as HTMLInputElement;
 const save = () => fireEvent.click(screen.getByRole("button", { name: "Save" }));
 const systemAdministrator = () => fakeUser({ email: "root@example.com", role: "admin" });
@@ -28,7 +28,8 @@ describe("RequestLimitSection", () => {
     fireEvent.change(await input(), { target: { value: "300" } });
     save();
 
-    expect(await screen.findByText("From the next request, one address may send 300 requests a minute.")).toBeTruthy();
+    expect(await screen.findByText("Saved.")).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe("Saved. One network address may send 300 requests a minute.");
     expect(api.state.requestLimit).toEqual({ per_minute: 300 });
   });
 

@@ -15,9 +15,9 @@ afterEach(() => {
 });
 
 const COUNT = "Failed sign-ins in a row that start a lockout";
-const WINDOW = "Minutes they are counted in";
-const LENGTH = "Minutes a lockout lasts";
-const LINKS = "Unlock links one lockout allows";
+const WINDOW = "Counted within";
+const LENGTH = "A lockout lasts";
+const LINKS = "Unlock links per lockout";
 const input = async (label: string) => (await screen.findByLabelText(label)) as HTMLInputElement;
 const save = () => fireEvent.click(screen.getByRole("button", { name: "Save" }));
 const systemAdministrator = () => fakeUser({ email: "root@example.com", role: "admin" });
@@ -34,17 +34,29 @@ describe("LockoutSection", () => {
     fireEvent.change(await input(LENGTH), { target: { value: "30" } });
     save();
 
-    expect(
-      await screen.findByText(
-        "From now on 3 failed sign-ins in 15 minutes close sign-in for 30 minutes, with up to 3 unlock links."
-      )
-    ).toBeTruthy();
+    expect(await screen.findByText("Saved.")).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe(
+      "Saved. 3 failed sign-ins in 15 minutes close sign-in for 30 minutes, with up to 3 unlock links."
+    );
     expect(api.state.lockout).toEqual({
       failed_sign_ins: 3,
       window_minutes: 15,
       lockout_minutes: 30,
       unlock_links_per_lockout: 3,
     });
+  });
+
+  it("says each number's unit after its box, and its bounds where they are stated", async () => {
+    const { api } = signedInFakeApi({ currentUser: systemAdministrator() });
+    renderWithApi(<LockoutSection />, api);
+
+    const about = (field: HTMLInputElement) =>
+      field
+        .getAttribute("aria-describedby")!
+        .split(" ")
+        .map((id) => document.getElementById(id)!.textContent);
+    expect(about(await input(COUNT))).toEqual(["sign-ins", "3 to 20"]);
+    expect(about(await input(WINDOW))).toEqual(["minutes"]);
   });
 
   it("shows the server's sentence when it refuses a value, and changes nothing", async () => {
@@ -57,7 +69,7 @@ describe("LockoutSection", () => {
     save();
 
     expect(await screen.findByText(sentence)).toBeTruthy();
-    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.queryByText("Saved.")).toBeNull();
     expect(api.state.lockout.failed_sign_ins).toBe(5);
   });
 });

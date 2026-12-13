@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, screen } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { fakeUser } from "@/lib/api/fake";
 import { ApiError } from "@/lib/api/errors";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
@@ -17,35 +17,67 @@ afterEach(() => {
 const systemAdministrator = (has_authenticator: boolean) =>
   fakeUser({ email: "root@example.com", role: "admin", has_authenticator });
 
-const requirement = async () =>
-  (await screen.findByLabelText("Two-step sign-in requirement")) as HTMLSelectElement;
+/** The radio button of a requirement, "Optional" or "Required", in the group named for the requirement. */
+const requirement = async (name: string) =>
+  within(await screen.findByRole("radiogroup", { name: "Two-step sign-in requirement" })).getByRole<HTMLInputElement>(
+    "radio",
+    { name }
+  );
 const save = () => fireEvent.click(screen.getByRole("button", { name: "Save" }));
+/** What the card's footer says, the only `role="status"` of the section shown alone. */
+const footer = () => screen.getByRole("status").textContent;
 
 describe("TwoStepSignInSection", () => {
   it("shows the requirement as it is", async () => {
     const { api } = signedInFakeApi({ currentUser: systemAdministrator(true), requirement: "required" });
     renderWithApi(<TwoStepSignInSection />, api);
 
-    expect((await requirement()).value).toBe("required");
+    expect((await requirement("Required")).checked).toBe(true);
+    expect((await requirement("Optional")).checked).toBe(false);
+    expect(footer()).toBe(
+      "In effect: Two-step sign-in is required of every user. A browser is remembered for 7 days."
+    );
   });
 
   it("changes the requirement to required and back to optional", async () => {
     const { api } = signedInFakeApi({ currentUser: systemAdministrator(true) });
     renderWithApi(<TwoStepSignInSection />, api);
 
-    const select = await requirement();
-    expect(select.value).toBe("optional");
-    fireEvent.change(select, { target: { value: "required" } });
+    expect((await requirement("Optional")).checked).toBe(true);
+    fireEvent.click(await requirement("Required"));
+    expect(footer()).toBe(
+      "After saving: Two-step sign-in is required of every user. A browser is remembered for 7 days."
+    );
     save();
 
-    expect(await screen.findByText("Two-step sign-in is now required of every user.")).toBeTruthy();
+    await waitFor(() =>
+      expect(footer()).toBe("Saved. Two-step sign-in is required of every user. A browser is remembered for 7 days.")
+    );
     expect(api.state.requirement).toBe("required");
 
-    fireEvent.change(select, { target: { value: "optional" } });
+    fireEvent.click(await requirement("Optional"));
     save();
 
-    expect(await screen.findByText("Two-step sign-in is now optional.")).toBeTruthy();
+    await waitFor(() => expect(footer()).toBe("Saved. Two-step sign-in is optional. A browser is remembered for 7 days."));
     expect(api.state.requirement).toBe("optional");
+  });
+
+  it("puts back the settings in force on Discard", async () => {
+    const { api } = signedInFakeApi({ currentUser: systemAdministrator(true) });
+    renderWithApi(<TwoStepSignInSection />, api);
+
+    fireEvent.click(await requirement("Required"));
+    fireEvent.click(screen.getByRole("switch", { name: "Let users have a browser remembered" }));
+    expect(footer()).toBe(
+      "After saving: Two-step sign-in is required of every user. Browsers are not remembered: a code is asked at every sign-in."
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+
+    expect((await requirement("Optional")).checked).toBe(true);
+    expect(footer()).toBe("In effect: Two-step sign-in is optional. A browser is remembered for 7 days.");
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    expect(api.state.requirement).toBe("optional");
+    expect(api.state.rememberedBrowserDays).toBe(7);
   });
 
   it("shows the refusal to a system administrator without an authenticator, and changes nothing", async () => {
@@ -58,7 +90,7 @@ describe("TwoStepSignInSection", () => {
     );
     renderWithApi(<TwoStepSignInSection />, api);
 
-    fireEvent.change(await requirement(), { target: { value: "required" } });
+    fireEvent.click(await requirement("Required"));
     save();
 
     expect(
@@ -68,29 +100,29 @@ describe("TwoStepSignInSection", () => {
   });
 
   describe("the period of remembered browsers", () => {
-    const REMEMBER = "Let users have a browser remembered";
-    const DAYS = "Days a browser is remembered";
-    const remember = async () => (await screen.findByLabelText(REMEMBER)) as HTMLInputElement;
+    const DAYS = "Remembered for";
+    const remember = () => screen.findByRole("switch", { name: "Let users have a browser remembered" });
     const days = () => screen.getByLabelText(DAYS) as HTMLInputElement;
 
     it("shows the period as it is, and no period while remembering is switched off", async () => {
       const { api } = signedInFakeApi({ currentUser: systemAdministrator(true), rememberedBrowserDays: 14 });
       const { unmount } = renderWithApi(<TwoStepSignInSection />, api);
 
-      expect((await remember()).checked).toBe(true);
+      expect((await remember()).getAttribute("aria-checked")).toBe("true");
       expect(days().value).toBe("14");
 
       unmount();
       api.state.rememberedBrowserDays = null;
       renderWithApi(<TwoStepSignInSection />, api);
 
-      expect((await remember()).checked).toBe(false);
+      expect((await remember()).getAttribute("aria-checked")).toBe("false");
       expect(screen.queryByLabelText(DAYS)).toBeNull();
     });
 
     it("changes the period, and leaves the requirement as it is", async () => {
       // One without an authenticator: sending the requirement along would be refused.
       const { api } = signedInFakeApi({ currentUser: systemAdministrator(false), requirement: "required" });
+      const changeSettings = vi.spyOn(api.twoStepSignIn, "changeSettings");
       renderWithApi(<TwoStepSignInSection />, api);
 
       await remember();
@@ -98,10 +130,12 @@ describe("TwoStepSignInSection", () => {
       fireEvent.change(days(), { target: { value: "3" } });
       save();
 
-      expect(await screen.findByText("A browser is now remembered for 3 days.")).toBeTruthy();
+      await waitFor(() =>
+        expect(footer()).toBe("Saved. Two-step sign-in is required of every user. A browser is remembered for 3 days.")
+      );
+      expect(changeSettings).toHaveBeenCalledWith({ remembered_browser_days: 3 });
       expect(api.state.rememberedBrowserDays).toBe(3);
       expect(api.state.requirement).toBe("required");
-      expect(screen.queryByText(/Two-step sign-in is now/)).toBeNull();
     });
 
     it("switches remembering off and on again", async () => {
@@ -112,14 +146,20 @@ describe("TwoStepSignInSection", () => {
       expect(screen.queryByLabelText(DAYS)).toBeNull();
       save();
 
-      expect(await screen.findByText("Browsers are no longer remembered: a code is asked at every sign-in.")).toBeTruthy();
+      await waitFor(() =>
+        expect(footer()).toBe(
+          "Saved. Two-step sign-in is optional. Browsers are not remembered: a code is asked at every sign-in."
+        )
+      );
       expect(api.state.rememberedBrowserDays).toBeNull();
 
       fireEvent.click(await remember());
       fireEvent.change(days(), { target: { value: "1" } });
       save();
 
-      expect(await screen.findByText("A browser is now remembered for 1 day.")).toBeTruthy();
+      await waitFor(() =>
+        expect(footer()).toBe("Saved. Two-step sign-in is optional. A browser is remembered for 1 day.")
+      );
       expect(api.state.rememberedBrowserDays).toBe(1);
     });
 
@@ -137,5 +177,4 @@ describe("TwoStepSignInSection", () => {
       expect(api.state.rememberedBrowserDays).toBe(7);
     });
   });
-
 });
