@@ -166,6 +166,7 @@ DETAILS: dict[EventType, dict[str, type]] = {
     EventType.assistant_set: changed(
         chat_exchanges_sent=int,
         sentences_given=int,
+        neighbours_each_side=int,
         prompt_max_tokens=int,
         question_max_chars=int,
         answer_first_token_wait_seconds=int,

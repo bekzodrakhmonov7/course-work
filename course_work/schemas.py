@@ -340,6 +340,9 @@ class AssistantSettingsPublic(Schema):
     sentences_given: whole_number(
         assistant.SENTENCES_GIVEN_AT_LEAST, assistant.SENTENCES_GIVEN_AT_MOST, "The sentences given"
     )
+    neighbours_each_side: whole_number(
+        assistant.NEIGHBOURS_EACH_SIDE_AT_LEAST, assistant.NEIGHBOURS_EACH_SIDE_AT_MOST, "The neighbours to each side"
+    )
     prompt_max_tokens: whole_number(
         assistant.PROMPT_MAX_TOKENS_AT_LEAST, assistant.PROMPT_MAX_TOKENS_AT_MOST, "The prompt's token budget"
     )
