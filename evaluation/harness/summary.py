@@ -17,8 +17,9 @@ repeat says so at the top.
 The figures of one table: the ratings of the answerable questions; their key elements in the passages found, among
 the sentences given and shown, each stage as the quotes suite's `lost_in` tells it (quotes_suite.LOST_IN): an element
 whose `lost_in` leaves the stage open (a pair, read from the record alone, or null) is counted apart as unknown, never
-as missing; the second figure, the key elements covered by a verified sentence; the key elements lost at each of the
-three stages, between two of them, and at an unknown stage (`lost_in` null); the fourth stage, the key elements shown
+as missing; the second figure, the key elements covered by a verified sentence, those of a decision that does not
+tell it, as one written before the figure was, counted apart as unknown; the key elements lost at each of the three
+stages, between two of them, and at an unknown stage (`lost_in` null); the fourth stage, the key elements shown
 while every sentence naming them was removed, by reason (an element whose sentences were removed for two reasons
 counts with each); the questions not covered that ended "not found", by path; the mean noise; the removed sentences by
 reason; agreement between repetitions (the share of the questions answered in every repetition whose every repetition
@@ -145,6 +146,16 @@ def _known_share(told: list[bool | None]) -> str:
     return _share(sum(t is True for t in told), len(told)) + (f"; {unknown} unknown" if unknown else "")
 
 
+def _in_a_verified_sentence(elements: list[dict]) -> str:
+    """The second figure: the share of the key elements `elements` that a verified sentence names, and how many it
+    is not told of, as of a decision written before the figure was. Where it is told of none, the share has no
+    value: none was found uncovered."""
+    told = [e.get("in_verified_sentence") for e in elements]
+    if told and all(t is None for t in told):
+        return f"0/{len(told)} (—); {len(told)} unknown"
+    return _known_share(told)
+
+
 def _seconds(values: list[float], quantile: float) -> str:
     values = sorted(v for v in values if v is not None)
     if not values:
@@ -203,7 +214,7 @@ def _figures(rows: list[dict], repetitions: int) -> dict[str, str]:
         "Key elements in the passages found": _known_share(list(found)),
         "Key elements among the sentences given": _known_share(list(given)),
         "Key elements shown": _share(shown, len(elements)),
-        "Key elements covered by a verified sentence": _known_share([e.get("in_verified_sentence") for e in elements]),
+        "Key elements covered by a verified sentence": _in_a_verified_sentence(elements),
         **{f"Key elements lost: {stage}": str(lost[value]) for value, stage in LOST.items()},
         "Key elements lost: one of two stages, no matching rebuild": str(sum(lost[pair] for pair in PAIRS)),
         "Key elements lost at an unknown stage": str(

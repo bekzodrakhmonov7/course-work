@@ -368,6 +368,42 @@ def test_a_run_of_the_frozen_set_with_one_repetition_keeps_every_figure_the_summ
     assert list(before) == [figure for figure in figures if figure in before]
 
 
+# What a decision did not carry before the second figure, the fourth stage, the categories and the guarding kinds.
+NOT_CARRIED_BEFORE = ("category", "guarding_kind")
+NOT_CARRIED_BEFORE_BY_AN_ELEMENT = ("in_verified_sentence", "sentence_removed_for")
+
+
+def test_a_decision_written_before_the_second_figure_counts_its_key_elements_unknown_there_and_all_else_as_before(
+    tmp_path,
+):
+    folder = frozen_once(tmp_path)
+    rows = [json.loads(line) for line in (folder / "quotes.jsonl").read_text(encoding="utf-8").splitlines()]
+    for r in rows:
+        for carried in NOT_CARRIED_BEFORE:
+            del r[carried]
+        for e in r.get("elements", []):
+            for carried in NOT_CARRIED_BEFORE_BY_AN_ELEMENT:
+                del e[carried]
+    (folder / "quotes.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+
+    figures = table(written(tmp_path, folder))
+
+    # Whether a verified sentence names a key element is told of none of the seven: unknown, not uncovered, and a
+    # share of nothing known has no value.
+    assert figures["Key elements covered by a verified sentence"] == ["0/7 (—); 7 unknown"]
+    before = FROZEN_ONCE_BEFORE["All hubs but H6"]
+    assert {figure: figures[figure] for figure in before} == before
+
+
+def test_a_key_element_whose_verified_sentence_is_not_told_is_counted_apart_from_those_covered_and_not(tmp_path):
+    rows = [row("Q01", lost=(None, None)), row("Q02", rating="partially_correct", lost=(None, "not_shown"))]
+    del rows[0]["elements"][0]["in_verified_sentence"]
+
+    figures = table(written(tmp_path, quotes_run(tmp_path, "E1-told-in-part", rows)))
+
+    assert figures["Key elements covered by a verified sentence"] == ["2/4 (50%); 1 unknown"]
+
+
 def test_the_key_elements_covered_by_a_verified_sentence_and_the_losses_by_the_four_stages_the_fourth_by_reason(
     tmp_path,
 ):
@@ -462,8 +498,14 @@ def test_a_question_set_is_given_whole_beside_its_hubs_and_the_frozen_set_has_no
     assert "### Category" not in frozen
 
 
+# The questions of `guarded` that are of the Lithuanian hub: a follow-up question, a guarding question covered in part
+# and a follow-up question not answered.
+IN_H6 = ("F05", "G02", "G05")
+
+
 def guarded(tmp_path):
-    """Two repetitions of a complex set: five follow-up questions and six guarding questions, two of each kind."""
+    """Two repetitions of a complex set: five follow-up questions and six guarding questions, two of each kind; one
+    follow-up question and two guarding questions are of the Lithuanian hub (IN_H6)."""
     rows = []
     for repetition, part, calculation, not_answered in ((1, "CP", "CI", "RW"), (2, "CC", "CC", "RR")):
         rows += answers(FOLLOW_UP, "CCCCI", repetition, category="follow_up")
@@ -474,6 +516,7 @@ def guarded(tmp_path):
     next(r for r in rows if r["id"] == "G04" and r["repetition"] == 1)["forbidden_values_shown"] = [
         {"value": "24", "sentence": "That makes 24 days."}
     ]
+    rows = [{**r, "hub": "H6"} if r["id"] in IN_H6 else r for r in rows]
     return quotes_run(tmp_path, "B1local-quotes", rows, answering=LOCAL, questions=COMPLEX)
 
 
@@ -495,11 +538,18 @@ def test_the_guarding_questions_are_a_group_of_their_own_given_by_guarding_kind(
 def test_a_guarding_question_counts_in_no_figure_or_target_of_a_category_a_hub_or_the_set(tmp_path):
     markdown = written(tmp_path, guarded(tmp_path))
 
-    for heading in ("Every hub", "All hubs but H6", "Category follow_up"):
+    # Of the five follow-up questions four are correct in both repetitions; the fifth, of the Lithuanian hub, in none.
+    # Were its hub's two guarding questions counted there, it would hold two answerable questions and one not covered.
+    for heading, answerable, correct, target in (
+        ("Every hub", "5", "8/10 (80%)", "met"),
+        ("All hubs but H6", "4", "8/8 (100%)", "met"),
+        ("H6 (Lithuanian)", "1", "0/2 (0%)", "not met"),
+        ("Category follow_up", "5", "8/10 (80%)", "met"),
+    ):
         figures = table(markdown, heading, of=COMPLEX)
-        assert (heading, figures["Answerable questions"], figures["Correct"]) == (heading, ["5"], ["8/10 (80%)"])
+        assert (heading, figures["Answerable questions"], figures["Correct"]) == (heading, [answerable], [correct])
         assert (heading, figures["Not covered, ended not found"]) == (heading, ["0/0 (—)"])
-        assert (heading, figures["Target: correct ≥ 80% of answerable"]) == (heading, ["met"])
+        assert (heading, figures["Target: correct ≥ 80% of answerable"]) == (heading, [target])
 
 
 def test_the_four_figures_a_candidate_is_decided_by_over_every_repetition_and_each_with_their_spread(tmp_path):
