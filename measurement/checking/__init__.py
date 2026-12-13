@@ -32,12 +32,17 @@ class Pair:
 
 @dataclass(frozen=True)
 class Quote:
+    """A quote of a pair of several quotes: a sentence of the current version of a fixture page."""
+
     source: str  # the fixture page it is a sentence of, as "P2-04"
     text: str  # the sentence, word for word
 
 
 @dataclass(frozen=True)
 class PairOfSeveralQuotes:
+    """A sentence that names two or three quotes, and those quotes: a pair of the group that takes no part in the
+    checking limit."""
+
     language: str  # "en" or "lt"
     kind: str  # one of KINDS
     quotes: tuple[Quote, ...]  # two or three, in the order the sentence names them
@@ -51,6 +56,7 @@ class PairOfSeveralQuotes:
 
 
 def _tables(name: str) -> list[dict]:
+    """The tables of `pairs.toml` under `name`, in its order."""
     with (Path(__file__).parent / "pairs.toml").open("rb") as file:
         return tomllib.load(file)[name]
 
