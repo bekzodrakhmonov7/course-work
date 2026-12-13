@@ -1,5 +1,12 @@
-"""Asking: the questions of a question file asked as the web client asks them, each in a new chat session, by the
-account the file names, in the hub it names; every answer kept as one line of `answers.jsonl` in the run folder."""
+"""Asking: the questions of a question file asked as the web client asks them, by the account the file names, in the
+hub it names; every answer kept as one line of `answers.jsonl` in the run folder.
+
+A question belongs to a chat session of the file and has its place in it (the fields `session` and `place`); one that
+names neither is a chat session of one question. The questions of one chat session are asked in the order of their
+places in one new chat session of the wiki, so that a follow-up question is asked after the exchanges it leans on. A
+chat session is asked, resumed and selected as a whole; one of several questions in which a question failed is asked
+again once, and if it fails again its later questions are left out (the spec of the complex questions, "Stage 1: the
+evaluation", Asking)."""
 
 from __future__ import annotations
 
@@ -119,9 +126,10 @@ class Question:
 
 
 def read_questions(path: Path, *, asker: str | None = None, ids: list[str] | None = None) -> list[Question]:
-    """Every entry of the file that holds a question, in the file's order; only those of `ids` when given. `asker` is
-    the account of a file that names none (injection.toml, the newcomer when not given), and is refused for a file
-    that does."""
+    """Every entry of the file that holds a question, in the file's order; with `ids`, only those named and the others
+    of their chat sessions, a chat session being selected as a whole. `asker` is the account of a file that names none
+    (injection.toml, the newcomer when not given), and is refused for a file that does. A file with a chat session
+    that cannot be asked as one is refused."""
     raw = tomllib.loads(Path(path).read_text(encoding="utf-8"))
     questions = []
     for table, entries in raw.items():
@@ -157,7 +165,7 @@ def chat_sessions(questions: list[Question]) -> list[list[Question]]:
     their places; a question that names no chat session is one of its own."""
     sessions: dict[object, list[Question]] = {}
     for question in questions:
-        sessions.setdefault(question.session or (question.id,), []).append(question)
+        sessions.setdefault((question.id,) if question.session is None else question.session, []).append(question)
     return [sorted(session, key=lambda question: question.place or 1) for session in sessions.values()]
 
 
@@ -168,7 +176,9 @@ def _refuse_broken_chat_sessions(path: Path, questions: list[Question]) -> None:
         if question.session is None and question.place is not None:
             raise QuestionFileError(f"{path}: {question.id} names a place and no chat session")
         if question.session is not None and type(question.place) is not int:
-            raise QuestionFileError(f"{path}: {question.id} names the chat session {question.session} and no place in it")
+            raise QuestionFileError(
+                f"{path}: {question.id} names the chat session {question.session} and no place in it"
+            )
     for session in chat_sessions(questions):
         name = session[0].session
         hubs, askers = sorted({question.hub for question in session}), sorted({question.asker for question in session})
@@ -193,7 +203,7 @@ def _refuse_broken_chat_sessions(path: Path, questions: list[Question]) -> None:
 class Asking:
     """Asks questions of one loaded installation and keeps every answer in `run_folder/answers.jsonl`, one line each,
     written as soon as it is whole: an interrupted run is resumed by running it again on the same folder, and no
-    question whose line is there is asked again.
+    chat session whose lines are all there is asked again.
 
     With `psql`, answer memory is emptied before every repetition, so that each is answered by the answering model and
     none is replayed."""
@@ -295,21 +305,22 @@ class Asking:
         return [json.loads(line) for line in self.answers.read_text(encoding="utf-8").splitlines() if line.strip()]
 
     def run(self, questions: list[Question], repetitions: int) -> None:
-        """Every question once, then every question again, `repetitions` times; those already kept are skipped. The
-        run's question records are attached once every question was asked; the summary (summary.json) is written at
-        its end, also when it is interrupted."""
+        """Every chat session of `questions` once, then every one again, `repetitions` times, each time in a new chat
+        session of the wiki; those wholly kept are skipped, and one kept in part is asked again as a whole. The run's
+        question records are attached once every question was asked; the summary (summary.json) is written at its
+        end, also when it is interrupted."""
         done = {(line["id"], line["repetition"]) for line in self.kept()}
         sessions = chat_sessions(questions)
         try:
             for repetition in range(1, repetitions + 1):
-                left = [
-                    session for session in sessions if any((question.id, repetition) not in done for question in session)
-                ]
+                # Each chat session with the number of its answers that are kept already.
+                kept = [(session, sum((asked.id, repetition) in done for asked in session)) for session in sessions]
+                left = [(session, answers) for session, answers in kept if answers < len(session)]
                 if left and self.psql:
                     empty_answer_memory(self.psql)
                     self._log(f"emptied answer memory before repetition {repetition}")
-                for session in left:
-                    if any((question.id, repetition) in done for question in session):
+                for session, answers in left:
+                    if answers:
                         # Interrupted within it: its later questions lean on exchanges of a chat session that is
                         # not gone on with, so it is asked again as a whole.
                         self._set_apart(session, repetition, "interrupted")
@@ -672,7 +683,9 @@ def add_command(commands, evaluation: Path) -> None:
         dest="asker",
         help="the account that asks a file that names none (injection.toml; newcomer when not given)",
     )
-    ask.add_argument("--ids", help="only these questions, by id, separated by commas")
+    ask.add_argument(
+        "--ids", help="only these questions, by id, separated by commas; each with the whole of its chat session"
+    )
     ask.add_argument(
         "--questions-per-minute",
         type=int,

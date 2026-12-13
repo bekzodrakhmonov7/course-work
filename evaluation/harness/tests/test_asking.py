@@ -10,6 +10,7 @@ from pathlib import Path
 import httpx
 import pytest
 
+from evaluation.harness import measuring, sentences_given
 from evaluation.harness.__main__ import main
 from evaluation.harness.api import Wiki
 from evaluation.harness.asking import (
@@ -164,6 +165,8 @@ class Installation:
         self.emptied_when_asked = []
         # Questions whose records say they were replayed from answer memory.
         self.replayed = set()
+        # The passages every question record says were found, where a test names them.
+        self.found = None
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         path, method = request.url.path.removeprefix("/api"), request.method
@@ -263,7 +266,8 @@ class Installation:
 
     def keep(self, who, session_id, kept):
         if kept["question"] not in self.unrecorded:
-            self.records.append((who, {**kept, "session_id": session_id}))
+            found = {} if self.found is None else {"found": self.found}
+            self.records.append((who, {**kept, **found, "session_id": session_id}))
 
 
 RELEASES = {"number": 1, "content": "We release every two weeks.", "title": "Releases", "version": 3}
@@ -919,6 +923,8 @@ def test_the_questions_of_a_chat_session_are_asked_in_the_order_of_their_places_
         ("session-2", WHO_APPROVES),
     ]
     assert command.installation.asked_before_the_answer_before_ended == []
+    # By one asker: the newcomer alone asked, and exports the run's question records.
+    assert [who for who, _ in command.installation.exports] == ["newcomer@x.test"]
 
 
 def test_every_answer_of_a_chat_session_is_kept_with_its_own_question_record_its_chat_session_and_its_place(command):
@@ -1025,7 +1031,8 @@ def test_a_file_whose_chat_session_has_two_hubs_two_askers_or_broken_places_is_r
 
 
 def test_a_question_that_names_a_place_and_no_chat_session_is_refused_before_anything_is_asked(command, capsys):
-    command.questions.write_text('[[questions]]\nid = "C01"\nhub = "H1"\nplace = 1\nquestion = "Why?"\n', encoding="utf-8")
+    alone = '[[questions]]\nid = "C01"\nhub = "H1"\nplace = 1\nquestion = "Why?"\n'
+    command.questions.write_text(alone, encoding="utf-8")
 
     assert command.ask() == 1
 
@@ -1289,3 +1296,40 @@ def test_a_chat_session_whose_later_questions_were_left_out_is_wholly_kept_and_n
         ("C04", "answered"),
     ]
     assert command.summary()["left_out"] == [{"id": "C03", "repetition": 1, "session": "releases", "failed": "C02"}]
+
+
+def test_passages_and_sentences_given_read_each_answer_of_a_chat_session_of_several_questions_as_they_read_any_answer(
+    command, monkeypatch
+):
+    command.installation.found = [{"passage_id": "passage-1"}]
+    command.installation.answer_with[WHICH_DAY] = ["reranking", "reranking"]
+    command.ask()
+    read, rebuilt = [], []
+
+    def texts(requests, runner):
+        read.extend(requests)
+        return {"database_account": "wiki_api", "texts": {}, "errors": {}}
+
+    def rebuilds(requests, runner):
+        rebuilt.extend(requests)
+        return {"database_account": "wiki_api", "rebuilt": {}, "errors": {}}
+
+    monkeypatch.setattr(measuring, "obtain", texts)
+    monkeypatch.setattr(sentences_given, "obtain", rebuilds)
+
+    assert main(["passages", "--folder", str(command.folder), "--api-python", "the API container's python"]) == 0
+    assert main(["sentences-given", "--folder", str(command.folder), "--api-python", "the API container's python"]) == 0
+
+    # One reading for each answer the wiki accepted, by its own key, in its chat session of the wiki; none for the
+    # question left out.
+    assert read == [
+        {"key": "C01#1", "asker_id": "user-1", "session_id": "session-2", "passage_ids": ["passage-1"]},
+        {"key": "C02#1", "asker_id": "user-1", "session_id": "session-2", "passage_ids": ["passage-1"]},
+        {"key": "C04#1", "asker_id": "user-1", "session_id": "session-3", "passage_ids": ["passage-1"]},
+    ]
+    assert [(asked["key"], asked["question"], asked["session_id"]) for asked in rebuilt] == [
+        ("C01#1", HOW_OFTEN, "session-2"),
+        ("C02#1", WHICH_DAY, "session-2"),
+        ("C04#1", WHO_APPROVES, "session-3"),
+    ]
+    assert (command.folder / "passages.json").exists() and (command.folder / "sentences_given.json").exists()
