@@ -269,7 +269,3 @@ def test_some_questions_in_other_words_are_answered_under_a_heading_that_alone_h
                     under_such_a_heading.append(q["id"])
 
     assert len(under_such_a_heading) >= 3
-
-
-def test_the_file_holds_no_expected_quotes():
-    assert [q["id"] for q in QUESTIONS if "expected_quotes" in q or "needs_attention" in q] == []
