@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import re
 import sys
 import tomllib
 from pathlib import Path
@@ -945,3 +946,88 @@ def test_an_answer_of_a_chat_session_that_no_question_record_matches_is_marked_a
     assert (first["record_id"], third["record_id"]) == ("record-1", "record-3")
     assert (second["record_id"], second["record_missing"], second["end"]) == (None, True, None)
     assert command.summary()["record_missing"] == [{"id": "C02", "repetition": 1}]
+
+
+def test_each_repetition_asks_a_chat_session_in_a_new_chat_session_after_answer_memory_was_emptied(command):
+    command.ask("--repetitions", "2")
+
+    assert [chat for chat, _ in command.installation.asked] == [
+        *["session-1"] * 3,
+        "session-2",
+        *["session-3"] * 3,
+        "session-4",
+    ]
+    assert command.installation.statements() == ["DELETE FROM answer_memory"] * 2
+    # Emptied once before each repetition, never between the questions of a chat session.
+    assert command.installation.emptied_when_asked == [1, 1, 1, 1, 2, 2, 2, 2]
+    assert [(line["id"], line["repetition"]) for line in command.lines()] == [
+        *[(question, 1) for question in ("C01", "C02", "C03", "C04")],
+        *[(question, 2) for question in ("C01", "C02", "C03", "C04")],
+    ]
+
+
+def test_the_questions_of_a_chat_session_are_spaced_under_the_per_minute_limit_like_any_others(tmp_path):
+    asker, installation = asking(tmp_path, per_minute=10)
+
+    asker.run(read_questions(write(tmp_path, RELEASES_FILE)), repetitions=1)
+
+    gaps = [later - earlier for earlier, later in zip(installation.asked_at, installation.asked_at[1:])]
+    assert len(installation.asked_at) == 4
+    assert all(gap >= 6.0 - 1e-9 for gap in gaps)  # 10 a minute
+
+
+def test_naming_one_question_of_a_chat_session_asks_the_whole_chat_session_in_order_and_nothing_else(command):
+    command.ask("--ids", "C03")
+
+    assert command.installation.asked == [
+        ("session-1", HOW_OFTEN),
+        ("session-1", WHICH_DAY),
+        ("session-1", WHO_DECIDES),
+    ]
+    assert [line["id"] for line in command.lines()] == ["C01", "C02", "C03"]
+
+
+def test_naming_a_question_that_names_no_chat_session_asks_it_alone(command):
+    command.ask("--ids", "C04")
+
+    assert command.installation.asked == [("session-1", WHO_APPROVES)]
+
+
+def chat_session_of(*questions: str) -> str:
+    """A question file of one chat session, "tour": each of `questions` gives the fields of one of its questions."""
+    return "".join(
+        f'[[questions]]\nid = "C{number:02}"\nsession = "tour"\nquestion = "Question {number}?"\n{fields}\n\n'
+        for number, fields in enumerate(questions, start=1)
+    )
+
+
+@pytest.mark.parametrize(
+    ("questions", "refusal"),
+    [
+        (('hub = "H1"\nplace = 1', 'hub = "H2"\nplace = 2'), "tour.*hubs H1, H2"),
+        (('hub = "H1"\nplace = 1', 'hub = "H1"\nplace = 2\nasker = "second"'), "tour.*newcomer, second"),
+        (('hub = "H1"\nplace = 1', 'hub = "H1"\nplace = 3'), "tour.*places 1, 3"),
+        (('hub = "H1"\nplace = 2', 'hub = "H1"\nplace = 3'), "tour.*places 2, 3"),
+        (('hub = "H1"\nplace = 1', 'hub = "H1"\nplace = 1'), "tour.*places 1, 1"),
+        (('hub = "H1"\nplace = 1', 'hub = "H1"'), "C02.*no place"),
+    ],
+)
+def test_a_file_whose_chat_session_has_two_hubs_two_askers_or_broken_places_is_refused_before_anything_is_asked(
+    command, capsys, questions, refusal
+):
+    command.questions.write_text(chat_session_of(*questions), encoding="utf-8")
+
+    assert command.ask() == 1
+
+    assert re.search(refusal, capsys.readouterr().err)
+    assert (command.installation.asked, command.installation.models) == ([], [])
+    assert not (command.tmp_path / "runs").exists()
+
+
+def test_a_question_that_names_a_place_and_no_chat_session_is_refused_before_anything_is_asked(command, capsys):
+    command.questions.write_text('[[questions]]\nid = "C01"\nhub = "H1"\nplace = 1\nquestion = "Why?"\n', encoding="utf-8")
+
+    assert command.ask() == 1
+
+    assert re.search("C01.*no chat session", capsys.readouterr().err)
+    assert command.installation.asked == []

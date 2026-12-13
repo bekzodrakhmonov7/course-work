@@ -132,11 +132,14 @@ def read_questions(path: Path, *, asker: str | None = None, ids: list[str] | Non
                     entry["id"], table, who, entry["hub"], entry["question"], entry.get("session"), entry.get("place")
                 )
             )
+    _refuse_broken_chat_sessions(path, questions)
     if ids is not None:
         missing = sorted(set(ids) - {question.id for question in questions})
         if missing:
             raise QuestionFileError(f"{path} holds no question {', '.join(missing)}")
-        questions = [question for question in questions if question.id in set(ids)]
+        # A chat session is selected as a whole: naming one of its questions names them all.
+        named = {question.session for question in questions if question.id in set(ids)} - {None}
+        questions = [question for question in questions if question.id in set(ids) or question.session in named]
     return questions
 
 
@@ -147,6 +150,35 @@ def chat_sessions(questions: list[Question]) -> list[list[Question]]:
     for question in questions:
         sessions.setdefault(question.session or (question.id,), []).append(question)
     return [sorted(session, key=lambda question: question.place or 1) for session in sessions.values()]
+
+
+def _refuse_broken_chat_sessions(path: Path, questions: list[Question]) -> None:
+    """Refuses a file with a chat session that cannot be asked as one: its questions are of several hubs or askers, or
+    their places do not run from one without a gap or a repeat. The question check lists the same offline."""
+    for question in questions:
+        if question.session is None and question.place is not None:
+            raise QuestionFileError(f"{path}: {question.id} names a place and no chat session")
+        if question.session is not None and type(question.place) is not int:
+            raise QuestionFileError(f"{path}: {question.id} names the chat session {question.session} and no place in it")
+    for session in chat_sessions(questions):
+        name = session[0].session
+        hubs, askers = sorted({question.hub for question in session}), sorted({question.asker for question in session})
+        if len(hubs) > 1:
+            raise QuestionFileError(
+                f"{path}: the questions of the chat session {name} are of the hubs {', '.join(hubs)}; a chat session "
+                "is asked in one hub"
+            )
+        if len(askers) > 1:
+            raise QuestionFileError(
+                f"{path}: the questions of the chat session {name} are asked by {', '.join(askers)}; a chat session "
+                "is one asker's"
+            )
+        places = [question.place for question in session]
+        if name is not None and places != list(range(1, len(session) + 1)):
+            raise QuestionFileError(
+                f"{path}: the chat session {name} has the places {', '.join(map(str, places))}; they must run from 1 "
+                "without a gap or a repeat"
+            )
 
 
 class Asking:
