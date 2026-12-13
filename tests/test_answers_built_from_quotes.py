@@ -97,6 +97,25 @@ async def test_a_quote_is_shown_once_and_a_later_sentence_points_to_it_by_its_nu
     ]
 
 
+async def test_an_answer_whose_quote_numbers_stand_right_after_each_full_stop_shows_its_sentences_and_their_quotes(
+    client: WikiClient,
+):
+    token, _, _, session_id = await handbook_with_page(client)
+    ranked(client, "Parking is free for staff.", "The office opens at nine.")
+    as_it_arrives = ["Parking is free.[", "2] The office", " opens at nine.[1", "]"]
+
+    events, _ = await ask_writing_keeping_the_model(client, token, session_id, "Parking and hours?", as_it_arrives)
+
+    # The sentences given are numbered as they stand in the page, whichever the reranking model scored best.
+    assert shown(events)[:-1] == [
+        ("sentence", "Parking is free.", [2], [(2, "Parking is free for staff.")]),
+        ("sentence", "The office opens at nine.", [1], [(1, "The office opens at nine.")]),
+    ]
+    assert events[-1]["type"] == "done" and events[-1]["grounded"] is True
+    [record] = await records(client)
+    assert (record.end, record.named, record.invented) == ("answered", [2, 1], [])
+
+
 async def test_an_answer_showing_no_quote_ends_not_found_unanswered_with_the_fixed_sentence(client: WikiClient):
     token, _, _, session_id = await handbook_with_page(client)
 
