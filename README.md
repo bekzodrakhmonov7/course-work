@@ -278,6 +278,8 @@ make upgrade
 
 It rebuilds the images, runs the migrations and restarts the containers whose image changed, in that order. make stops at the first step that fails: a failed migration leaves the containers that were running as they were, on the old version. Starting the wiki never migrates, so `make up` alone is not an upgrade.
 
+An upgrade rebuilds nothing of the search index: every current version keeps the passages it was indexed with. So a page indexed before the wiki kept the text that stands before a page's first heading (an opening paragraph, list or table) gains that text only when a version of it is next made current, or when a system administrator rebuilds the search index (`POST /admin/reindex`; the indexing overview in the admin area shows how far the rebuild has come). The two differ for the content scan. A version made current is scanned, its opening text with the rest, unless it was held before the upgrade and is approved after it: an approved version is not scanned again. A rebuild scans nothing: the text a page gains by a rebuild has passed no content scan, and as the scan reads only the passages that are new since the current version, a later version is scanned for that text only where a passage that holds it has changed, the passage after it included, which begins with its end.
+
 `make upgrade` names the production file only. After it, a demonstration needs `make demo` again (or the mail catcher is gone), and a runtime on the GPU needs `make up GPU=1` (or `GPU=runtime`) again.
 
 ### A GPU
