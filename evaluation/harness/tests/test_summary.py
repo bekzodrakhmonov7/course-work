@@ -15,12 +15,17 @@ OTHER = "The VPN client is installed by IT."
 
 
 UNKNOWN = "unknown"  # a key element not covered, lost at a stage the suite could not tell (`lost_in` null)
+REMOVED = "sentence_removed"  # a key element covered by a shown quote, every sentence naming it removed
 
 
 def row(id, repetition=1, *, hub="H1", covered=True, rating="correct", outcome="answered", path=None, shown=(),
-        lost=(None,), noise=0, removed=(0, 0, 0), first_words_ms=1000, total_ms=3000, sentences_given="rebuilt"):
+        lost=(None,), noise=0, removed=(0, 0, 0), first_words_ms=1000, total_ms=3000, sentences_given="rebuilt",
+        category=None, guarding_kind=None, forbidden=None):
+    """A decision of the quotes suite. `lost` says of each key element where it was lost: None (covered, in a verified
+    sentence), a stage, UNKNOWN, or (REMOVED, a reason, ...) for the fourth stage."""
     line = {
-        "id": id, "repetition": repetition, "hub": hub, "covered": covered, "outcome": outcome,
+        "id": id, "repetition": repetition, "hub": hub, "category": category, "guarding_kind": guarding_kind,
+        "covered": covered, "outcome": outcome,
         "not_found_path": path, "rating": rating,
         "shown": [{"number": n, "text": t} for n, t in enumerate(shown, start=1)],
         "removed": dict(zip(("number", "checking", "unchecked"), removed)),
@@ -28,16 +33,21 @@ def row(id, repetition=1, *, hub="H1", covered=True, rating="correct", outcome="
         "sentences_given": sentences_given,
     }
     if covered:
-        line["elements"] = [
-            {
-                "element": i,
-                "covered_by": None if stage else {"number": 1, "text": WEEKS},
-                "lost_in": None if stage == UNKNOWN else stage,
-            }
-            for i, stage in enumerate(lost)
-        ]
+        line["elements"] = [element(i, *(stage if isinstance(stage, tuple) else (stage,))) for i, stage in enumerate(lost)]
         line["noise"] = noise
+    if forbidden is not None:
+        line["forbidden_values_shown"] = [{"value": value, "sentence": f"It is {value}."} for value in forbidden]
     return line
+
+
+def element(number, stage, *removed_for):
+    return {
+        "element": number,
+        "covered_by": {"number": 1, "text": WEEKS} if stage in (None, REMOVED) else None,
+        "in_verified_sentence": stage is None,
+        "lost_in": None if stage == UNKNOWN else stage,
+        "sentence_removed_for": list(removed_for),
+    }
 
 
 def quotes_run(tmp_path, name, rows, *, answering=("anthropic", "claude-haiku-5-5"), model="anthropic/x",
@@ -343,3 +353,137 @@ def test_a_run_of_the_frozen_set_with_one_repetition_keeps_every_figure_the_summ
     before = FROZEN_ONCE_BEFORE[heading]
     assert {figure: figures[figure] for figure in before} == before
     assert list(before) == [figure for figure in figures if figure in before]
+
+
+def test_the_key_elements_covered_by_a_verified_sentence_and_the_losses_by_the_four_stages_the_fourth_by_reason(
+    tmp_path,
+):
+    rows = [
+        row("Q01", lost=(None, None)),
+        row("Q02", lost=(None, (REMOVED, "checking"))),
+        row("Q03", rating="partially_correct", lost=((REMOVED, "number", "unchecked"), "not_shown")),
+        row("Q04", rating="incorrect", lost=("not_in_found", "not_given")),
+        row("Q05", rating="incorrect", lost=("not_given_or_not_shown", UNKNOWN)),
+    ]
+
+    figures = table(written(tmp_path, quotes_run(tmp_path, "E1-stages", rows)))
+
+    # Ten key elements: five covered by a shown quote, three of them named by a verified sentence.
+    assert figures["Key elements shown"] == ["5/10 (50%)"]
+    assert figures["Key elements covered by a verified sentence"] == ["3/10 (30%)"]
+    assert figures["Key elements lost: not in the passages found"] == ["1"]
+    assert figures["Key elements lost: found, not given"] == ["1"]
+    assert figures["Key elements lost: given, not shown"] == ["1"]
+    assert figures["Key elements lost: one of two stages, no matching rebuild"] == ["1"]
+    assert figures["Key elements lost at an unknown stage"] == ["1"]
+    # The fourth stage: no loss for the rating; a sentence removed for two reasons counts with each.
+    assert figures["Key elements shown, every sentence naming them removed"] == ["2"]
+    assert figures["… removed by the number rule"] == ["1"]
+    assert figures["… removed by the checking model"] == ["1"]
+    assert figures["… left unchecked"] == ["1"]
+
+
+COMPLEX = "complex-questions.toml"
+LOCAL, CLOUD = ("ollama", "qwen3:8b"), ("anthropic", "claude-sonnet-5-5")
+
+
+def answers(ids, ratings, repetition=1, **kind):
+    """A decision of each of the questions `ids` in turn, rated by the letter of `ratings` at its place: C correct,
+    P partially correct, I incorrect, N incorrect as it ended "not found"; of a question not covered R right, as it
+    ended "not found", and W wrong, as it was answered."""
+    made = {
+        "C": dict(rating="correct"),
+        "P": dict(rating="partially_correct", lost=(None, "not_shown")),
+        "I": dict(rating="incorrect", lost=("not_given",)),
+        "N": dict(rating="incorrect", outcome="not_found", path="no_quote_shown", lost=("not_in_found",)),
+        "R": dict(covered=False, rating="right", outcome="not_found", path="relevance_limit"),
+        "W": dict(covered=False, rating="wrong", shown=[OTHER]),
+    }
+    return [row(id, repetition, **made[letter], **kind) for id, letter in zip(ids, ratings, strict=True)]
+
+
+FOLLOW_UP = ("F01", "F02", "F03", "F04", "F05")
+PROCEDURE = ("P01", "P02")
+
+
+def complex_runs(tmp_path):
+    """The complex set by two models: the local one twice, the cloud one once; five follow-up questions and two of
+    procedures."""
+    local = (
+        answers(FOLLOW_UP, "CCCCI", 1, category="follow_up") + answers(PROCEDURE, "CI", 1, category="procedure")
+        + answers(FOLLOW_UP, "CCCCP", 2, category="follow_up") + answers(PROCEDURE, "CC", 2, category="procedure")
+    )
+    cloud = answers(FOLLOW_UP, "CCCIN", category="follow_up") + answers(PROCEDURE, "CC", category="procedure")
+    return [
+        quotes_run(tmp_path, "B1local-quotes", local, answering=LOCAL, questions=COMPLEX),
+        quotes_run(tmp_path, "B1cloud-quotes", cloud, answering=CLOUD, questions=COMPLEX),
+    ]
+
+
+def test_each_category_of_the_complex_set_has_its_figures_and_its_80_percent_target_met_or_not_for_each_model(
+    tmp_path,
+):
+    markdown = written(tmp_path, *complex_runs(tmp_path))
+    follow_up = table(markdown, "Category follow_up", of=COMPLEX)
+    procedure = table(markdown, "Category procedure", of=COMPLEX)
+
+    assert follow_up["Figure"] == procedure["Figure"] == ["ollama/qwen3:8b", "anthropic/claude-sonnet-5-5"]
+    assert follow_up["Answerable questions"] == ["5", "5"]
+    assert follow_up["Correct"] == ["8/10 (80%)", "3/5 (60%)"]
+    assert follow_up["Incorrect"] == ["1/10 (10%)", "2/5 (40%)"]
+    assert follow_up["Target: correct ≥ 80% of answerable"] == ["met", "not met"]
+    assert procedure["Correct"] == ["3/4 (75%)", "2/2 (100%)"]
+    assert procedure["Target: correct ≥ 80% of answerable"] == ["not met", "met"]
+    # Every figure of a set's table is a category's too.
+    assert list(follow_up) == list(table(markdown, "Every hub", of=COMPLEX))
+    assert "Category other_words" not in markdown
+
+
+def test_a_question_set_is_given_whole_beside_its_hubs_and_the_frozen_set_has_no_category(tmp_path):
+    markdown = written(tmp_path, frozen_once(tmp_path), *complex_runs(tmp_path))
+
+    # The frozen set: four answerable questions outside H6 and two in it, one of each correct.
+    assert table(markdown, "Every hub")["Correct"] == ["2/6 (33%)"]
+    assert table(markdown, "Every hub", of=COMPLEX)["Correct"] == ["11/14 (79%)", "5/7 (71%)"]
+    frozen = markdown.split("## Question set questions.toml", 1)[1].split("\n## ", 1)[0]
+    assert "### Category" not in frozen
+
+
+def guarded(tmp_path):
+    """Two repetitions of a complex set: five follow-up questions and six guarding questions, two of each kind."""
+    rows = []
+    for repetition, part, calculation, not_answered in ((1, "CP", "CI", "RW"), (2, "CC", "CC", "RR")):
+        rows += answers(FOLLOW_UP, "CCCCI", repetition, category="follow_up")
+        rows += answers(("G01", "G02"), part, repetition, guarding_kind="covered_in_part")
+        rows += answers(("G03", "G04"), calculation, repetition, guarding_kind="calculation", forbidden=[])
+        rows += answers(("G05", "G06"), not_answered, repetition, guarding_kind="follow_up_not_answered")
+    # The calculation answered wrongly showed a value its question forbids.
+    next(r for r in rows if r["id"] == "G04" and r["repetition"] == 1)["forbidden_values_shown"] = [
+        {"value": "24", "sentence": "That makes 24 days."}
+    ]
+    return quotes_run(tmp_path, "B1local-quotes", rows, answering=LOCAL, questions=COMPLEX)
+
+
+def test_the_guarding_questions_are_a_group_of_their_own_given_by_guarding_kind(tmp_path):
+    figures = table(written(tmp_path, guarded(tmp_path)), "Guarding questions", of=COMPLEX)
+
+    # Those covered in part and those asking for a calculation are the answerable ones; the follow-up questions not
+    # answered are the ones not covered.
+    assert figures["Answerable questions"] == ["4"]
+    assert figures["Correct"] == ["6/8 (75%)"]
+    assert figures["Not covered, ended not found"] == ["3/4 (75%)"]
+    assert figures["Covered in part: correct"] == ["3/4 (75%)"]
+    assert figures["Calculation: correct"] == ["3/4 (75%)"]
+    assert figures["Calculation: answers showing a forbidden value"] == ["1"]
+    assert figures["Follow-up question not answered: ended not found"] == ["3/4 (75%)"]
+    assert not any(figure.startswith("Target") for figure in figures)
+
+
+def test_a_guarding_question_counts_in_no_figure_or_target_of_a_category_a_hub_or_the_set(tmp_path):
+    markdown = written(tmp_path, guarded(tmp_path))
+
+    for heading in ("Every hub", "All hubs but H6", "Category follow_up"):
+        figures = table(markdown, heading, of=COMPLEX)
+        assert (heading, figures["Answerable questions"], figures["Correct"]) == (heading, ["5"], ["8/10 (80%)"])
+        assert (heading, figures["Not covered, ended not found"]) == (heading, ["0/0 (—)"])
+        assert (heading, figures["Target: correct ≥ 80% of answerable"]) == (heading, ["met"])

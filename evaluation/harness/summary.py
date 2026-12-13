@@ -24,15 +24,32 @@ import json
 import statistics
 import sys
 import tomllib
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from evaluation.harness.expected_quotes import normal
 from evaluation.harness.measures import REMOVAL_REASONS
-from evaluation.harness.quotes_suite import stages
+from evaluation.harness.quotes_suite import FOLLOW_UP_NOT_ANSWERED, SENTENCE_REMOVED, stages
+from evaluation.questions.check_questions import CATEGORIES
 
 H6 = "H6"
 TARGET = 0.8
+TARGET_FIGURE = "Target: correct ≥ 80% of answerable"
+# The three stages an uncovered key element was lost in, as a decision tells them (`lost_in`, quotes_suite.LOST_IN),
+# and the two values that leave it open between two of them, told where no rebuild matches the record.
+LOST = {
+    "not_in_found": "not in the passages found",
+    "not_given": "found, not given",
+    "not_shown": "given, not shown",
+}
+PAIRS = ("not_in_found_or_not_given", "not_given_or_not_shown")
+# Why the sentences naming a shown quote were removed (`sentence_removed_for`, measures.REMOVAL_REASONS).
+REMOVED_FOR = {
+    "number": "removed by the number rule",
+    "checking": "removed by the checking model",
+    "unchecked": "left unchecked",
+}
 
 
 class SummaryRefused(RuntimeError):
@@ -133,6 +150,7 @@ def _figures(rows: list[dict], repetitions: int) -> dict[str, str]:
     uncovered = [r for r in rows if not r["covered"]]
     elements = [e for r in answerable for e in r.get("elements", [])]
     shown = sum(e["covered_by"] is not None for e in elements)
+    lost = Counter(e["lost_in"] for e in elements)
     found, given = zip(*map(stages, elements)) if elements else ((), ())
     correct = sum(r["rating"] == "correct" for r in answerable)
     not_found = [r for r in uncovered if r["outcome"] == "not_found"]
@@ -144,9 +162,17 @@ def _figures(rows: list[dict], repetitions: int) -> dict[str, str]:
         "Key elements in the passages found": _known_share(list(found)),
         "Key elements among the sentences given": _known_share(list(given)),
         "Key elements shown": _share(shown, len(elements)),
+        "Key elements covered by a verified sentence": _known_share([e.get("in_verified_sentence") for e in elements]),
+        **{f"Key elements lost: {stage}": str(lost[value]) for value, stage in LOST.items()},
+        "Key elements lost: one of two stages, no matching rebuild": str(sum(lost[pair] for pair in PAIRS)),
         "Key elements lost at an unknown stage": str(
             sum(e["covered_by"] is None and e["lost_in"] is None for e in elements)
         ),
+        "Key elements shown, every sentence naming them removed": str(lost[SENTENCE_REMOVED]),
+        **{
+            f"… {why}": str(sum(reason in e.get("sentence_removed_for", ()) for e in elements))
+            for reason, why in REMOVED_FOR.items()
+        },
         "Not covered, ended not found": _share(len(not_found), len(uncovered)),
         "… below the relevance limit": str(sum(r["not_found_path"] == "relevance_limit" for r in not_found)),
         "… no quote shown": str(sum(r["not_found_path"] == "no_quote_shown" for r in not_found)),
@@ -163,16 +189,42 @@ def _figures(rows: list[dict], repetitions: int) -> dict[str, str]:
         "First words, 90th percentile (s)": _seconds([r.get("first_words_ms") for r in rows], 0.9),
         "Total, median (s)": _seconds([r.get("total_ms") for r in rows], 0.5),
         "Total, 90th percentile (s)": _seconds([r.get("total_ms") for r in rows], 0.9),
-        "Target: correct ≥ 80% of answerable": (
-            ("met" if correct >= TARGET * len(answerable) else "not met") if answerable else "—"
-        ),
+        TARGET_FIGURE: (("met" if correct >= TARGET * len(answerable) else "not met") if answerable else "—"),
     }
     return figures
 
 
-def _table(runs: list[Runs], keep) -> str:
+def _guarding_figures(rows: list[dict], repetitions: int) -> dict[str, str]:
+    """The figures of the guarding questions as a group, and by guarding kind. Those covered in part and those asking
+    for a calculation are its answerable questions, the follow-up questions not answered its questions not covered,
+    as the question check holds every question file to. The group has no target."""
+    figures = _figures(rows, repetitions)
+    del figures[TARGET_FIGURE]
+    part, calculation, not_answered = (
+        [r for r in rows if r["guarding_kind"] == kind]
+        for kind in ("covered_in_part", "calculation", FOLLOW_UP_NOT_ANSWERED)
+    )
+    return {
+        **figures,
+        "Covered in part: correct": _share(sum(r["rating"] == "correct" for r in part), len(part)),
+        "Calculation: correct": _share(sum(r["rating"] == "correct" for r in calculation), len(calculation)),
+        "Calculation: answers showing a forbidden value": str(
+            sum(bool(r.get("forbidden_values_shown")) for r in calculation)
+        ),
+        "Follow-up question not answered: ended not found": _share(
+            sum(r["rating"] == "right" for r in not_answered), len(not_answered)
+        ),
+    }
+
+
+def is_guarding(row: dict) -> bool:
+    """Whether a decision is of a guarding question, which counts in no figure of a category, a hub or its set."""
+    return row.get("guarding_kind") is not None
+
+
+def _table(runs: list[Runs], keep, figures=_figures) -> str:
     """One markdown table, a column per model: the figures of the decisions of each of `runs` that `keep` keeps."""
-    columns = {run.model: _figures([r for r in run.rows if keep(r)], run.repetitions) for run in runs}
+    columns = {run.model: figures([r for r in run.rows if keep(r)], run.repetitions) for run in runs}
     names = list(columns)
     lines = ["| Figure | " + " | ".join(names) + " |", "|---" * (len(names) + 1) + "|"]
     for figure in next(iter(columns.values())):
@@ -182,10 +234,15 @@ def _table(runs: list[Runs], keep) -> str:
 
 def _question_set(name: str, runs: list[Runs]) -> str:
     """The part of the summary of one question set, a column per model."""
+    rows = [r for run in runs for r in run.rows]
+    categories = [c for c in CATEGORIES if any(r.get("category") == c for r in rows)]
     return (
         f"## Question set {name}\n\n"
-        f"### All hubs but {H6}\n\n{_table(runs, lambda r: r['hub'] != H6)}\n"
-        f"### {H6} (Lithuanian)\n\n{_table(runs, lambda r: r['hub'] == H6)}\n"
+        f"### Every hub\n\n{_table(runs, lambda r: not is_guarding(r))}\n"
+        f"### All hubs but {H6}\n\n{_table(runs, lambda r: not is_guarding(r) and r['hub'] != H6)}\n"
+        f"### {H6} (Lithuanian)\n\n{_table(runs, lambda r: not is_guarding(r) and r['hub'] == H6)}\n"
+        + "".join(f"### Category {c}\n\n{_table(runs, lambda r, c=c: r.get('category') == c)}\n" for c in categories)
+        + (f"### Guarding questions\n\n{_table(runs, is_guarding, _guarding_figures)}\n" if any(map(is_guarding, rows)) else "")
     )
 
 
