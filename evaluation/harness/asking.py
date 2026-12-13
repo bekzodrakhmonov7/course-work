@@ -12,7 +12,9 @@ What a reader of answers.jsonl finds beside an answer as asked and its question 
 a line whose question names them; `failure`, with its `cause`, on every line of a question that got no answer, of a
 chat session of one question too; and of a question left out a line with the outcome "left_out", no `asked_at` and no
 `session_id`, and under `left_out` its chat session and the question that failed. asked_again.jsonl holds the answers
-of an attempt that was asked again.
+of an attempt that was asked again. Of its record a line keeps the scores of the sentences given in the order of
+their quote numbers (`reranking_scores`) and, where the record marks each of them as chosen or neighbour, the marks in
+the same order (`given_as`).
 
 The run's run.toml says what it was asked with: the commit, the installation's configuration, the models, and, given
 the file the `settings` command wrote (in_force.py), every wiki-wide setting in force and the two limits, and what
@@ -77,6 +79,11 @@ RECORD_FIELDS = (
     "checking_model",
     "from_memory",
 )
+# The field of a question record that marks each sentence given as chosen or neighbour, in the order of the quote
+# numbers, as `reranking_scores` keeps their scores (spec: complex questions, candidate 4). Kept with an answer only
+# where its record holds marks: a record made before sentences were given with their neighbours holds none, and its
+# line is as it was.
+MARKS = "given_as"
 # The notes the chat panel shows over the quotes of a removed sentence, and of a sentence left unchecked
 # (frontend/components/chat/answer-parts.tsx), as the visible answer holds them.
 REMOVED_NOTE = "Summary sentence removed: not confirmed by the documentation."
@@ -436,6 +443,9 @@ class Asking:
                 found = mine.pop(0) if mine and mine[0]["question"] == line["question"] else None
             line["record_id"] = found and found["id"]
             line.update({field: found and found.get(field) for field in RECORD_FIELDS})
+            line.pop(MARKS, None)
+            if found and found.get(MARKS) is not None:
+                line[MARKS] = found[MARKS]
             # The answering model's sentences before checking: the answer as the record keeps it, or, of one that ended
             # "not found" as it showed no quote, the model's own words the record keeps apart.
             line["model_sentences"] = found and (
