@@ -10,7 +10,7 @@ import httpx
 import pytest
 
 from evaluation.harness import __main__ as harness
-from evaluation.harness import asking, in_force
+from evaluation.harness import asking, in_force, search_index_rebuild
 from evaluation.harness.api import Wiki
 from evaluation.harness.fixture import load_fixture
 
@@ -75,6 +75,8 @@ class Installation:
         self.records = []
         # Whether nothing answers at the installation's address.
         self.unreachable = False
+        # The indexing settings each rebuild of the search index was started under.
+        self.rebuilds = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         if self.unreachable:
@@ -92,6 +94,14 @@ class Installation:
         assert who == ADMINISTRATOR, f"{method} {path} by {who or 'nobody'}"
         if method == "GET" and path in self.groups | self.only_read:
             return httpx.Response(200, json=(self.groups | self.only_read)[path])
+        if (method, path) == ("POST", "/admin/reindex"):
+            assert not self.records, "a rebuild was started after a question was asked"
+            self.rebuilds.append(dict(self.groups["/admin/indexing-settings"]))
+            return httpx.Response(202, json={"versions": 412})
+        if (method, path) == ("GET", "/admin/indexing"):
+            # The rebuild's work is done at once: no hub has a rebuild left.
+            hub = {"name": "H1", "rebuild": None, "without_embedding_model": False, "delay_reasons": []}
+            return httpx.Response(200, json={"hubs": [hub], "delayed_too_long": False, "delay_notice_minutes": 15})
         sent = json.loads(request.content)
         if method == "PUT" and path in self.refusals:
             return httpx.Response(422, json={"detail": [{"msg": self.refusals.pop(path)}]})
@@ -177,6 +187,7 @@ def installation(monkeypatch) -> Installation:
 
     monkeypatch.setattr(in_force, "wiki_of", wiki_of)
     monkeypatch.setattr(asking, "wiki_of", wiki_of)
+    monkeypatch.setattr(search_index_rebuild, "wiki_of", wiki_of)
     monkeypatch.setenv("WIKI_EVAL_ADMIN_PASSWORD", PASSWORD)
     return installation
 
@@ -538,6 +549,30 @@ def test_a_run_sets_its_settings_and_limits_and_its_folder_holds_them_the_commit
     ]
     # As today: answer memory emptied before each of the two repetitions.
     assert containers.statements() == ["DELETE FROM answer_memory"] * 2
+
+
+def test_a_run_with_a_rebuild_keeps_the_passage_overlap_before_and_after_and_when_the_rebuilds_work_was_done(
+    tmp_path, installation
+):
+    set_for_the_run = tmp_path / "in_force.json"
+
+    set_code = harness.main(
+        ["settings", "--setting", "passage_overlap_tokens=0", "--relevance-limit", "0.31", "--checking-limit", "0.62",
+         "--out", str(set_for_the_run)]
+    )
+    rebuilt_code = harness.main(["rebuild-search-index", "--in-force", str(set_for_the_run)])
+    code, run = asked(tmp_path, Containers(tmp_path), "--in-force", str(set_for_the_run))
+
+    assert (set_code, rebuilt_code, code) == (0, 0, 0)
+    # The rebuild was started with the run's passage overlap in force, and before any question of the run.
+    assert installation.rebuilds == [{**INDEXING, "passage_overlap_tokens": 0}]
+    assert len(installation.records) == 2
+    assert (run["named_settings_before"], run["named_settings"]) == (
+        {"passage_overlap_tokens": 50}, {"passage_overlap_tokens": 0},
+    )
+    assert set(run["rebuild"]) == {"started_at", "versions", "work_done_at"}
+    assert run["rebuild"]["versions"] == 412
+    assert run["in_force_at"] <= run["rebuild"]["started_at"] <= run["rebuild"]["work_done_at"] <= run["started"]
 
 
 def test_a_run_that_names_no_file_of_what_is_in_force_is_asked_as_before_and_still_says_where_its_models_ran(

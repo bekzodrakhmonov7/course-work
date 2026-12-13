@@ -29,7 +29,7 @@ from pathlib import Path
 
 import httpx
 
-from evaluation.harness.api import ApiError, Session
+from evaluation.harness.api import ApiError, Session, Wiki
 from evaluation.harness.cli import add_connection, admin_password, wiki_of
 from evaluation.harness.fixture import load_fixture
 
@@ -57,6 +57,10 @@ ONLY_READ = {
 MODEL_OF_LIMIT = {"relevance": "reranking", "checking": "verification"}
 # What `ask --in-force` keeps of the file in the run's folder.
 KEPT = ("in_force_at", "named_settings", "named_settings_before", "wiki_wide_settings", "limits")
+# What the file is told once the settings are in force, by the command that did it, and `ask --in-force` keeps too
+# where the file holds it: that the search index was rebuilt and when the rebuild's work was done
+# (search_index_rebuild.py).
+ALSO_KEPT = ("rebuild",)
 # What of it must be in force still when a run is gone on with (`ask --resume`).
 COMPARED = ("wiki_wide_settings", "limits")
 
@@ -84,12 +88,13 @@ def named_settings(entries: list[str]) -> dict[str, object]:
 
 def enter(admin: Session, named: dict[str, object], limits: dict[str, float]) -> dict:
     """Sets the wiki-wide settings `named` and the two `limits` as the system administrator `admin`; every wiki-wide
-    setting and both limits as then in force, and the value each named setting had before. A name that not exactly one of `GROUPS` holds is refused before
-    anything is changed; a value the wiki refuses, or does not hold afterwards, is refused with what the wiki said."""
+    setting and both limits as then in force, and the value each named setting had before. A name that not exactly
+    one of `GROUPS` holds is refused before anything is changed; a value the wiki refuses, or does not hold
+    afterwards, is refused with what the wiki said."""
     for which, limit in limits.items():
         if not 0 <= limit <= 1:
             raise SettingsRefused(f"The {which} limit is a number from 0 to 1, not {limit}")
-    in_force = {group: _asked(admin.get, path) for group, path in (GROUPS | ONLY_READ).items()}
+    in_force = {group: asked(admin.get, path) for group, path in (GROUPS | ONLY_READ).items()}
     for name in named:
         holders = [group for group in GROUPS if name in in_force[group]]
         if len(holders) != 1:
@@ -108,11 +113,11 @@ def enter(admin: Session, named: dict[str, object], limits: dict[str, float]) ->
         for group, path in GROUPS.items():
             mine = {name: value for name, value in named.items() if name in in_force[group]}
             if mine:
-                in_force[group] = _asked(admin.put, path, json=in_force[group] | mine)
+                in_force[group] = asked(admin.put, path, json=in_force[group] | mine)
                 changed += [f"{name} = {json.dumps(value)} ({group})" for name, value in mine.items()]
                 _held(mine, in_force[group])
         for which, limit in limits.items():
-            providers = _asked(admin.put, f"/admin/limits/{which}", json={"limit": limit})
+            providers = asked(admin.put, f"/admin/limits/{which}", json={"limit": limit})
             changed.append(f"the {which} limit = {limit}")
             entered[which] = _limit(providers, MODEL_OF_LIMIT[which])
             _held({f"the {which} limit": limit}, {f"the {which} limit": entered[which]["limit"]})
@@ -121,13 +126,32 @@ def enter(admin: Session, named: dict[str, object], limits: dict[str, float]) ->
             raise
         left = f"Changed before that and left in force: {'; '.join(changed)}"
         raise SettingsRefused(f"{str(refused).rstrip('.')}. {left}") from refused
-    return {"named_settings": named, "named_settings_before": before, "wiki_wide_settings": in_force, "limits": entered}
+    return {
+        "named_settings": named,
+        "named_settings_before": before,
+        "wiki_wide_settings": in_force,
+        "limits": entered,
+    }
+
+
+def administrator(wiki: Wiki, fixture: Path) -> Session:
+    """The first system administrator of the fixture at `fixture`, signed in to `wiki`; a refusal as the run's."""
+    email = load_fixture(Path(fixture)).first_system_administrator.email
+    return asked(lambda path: wiki.sign_in(email, admin_password(email)), "/auth/token")
 
 
 def kept(path: Path) -> dict:
-    """What the file `settings --out` wrote says was in force, as a run's folder keeps it."""
+    """What the file `settings --out` wrote says was in force, and what it was told since (`ALSO_KEPT`), as a run's
+    folder keeps it."""
     written = json.loads(Path(path).read_text(encoding="utf-8"))
-    return {name: written[name] for name in KEPT}
+    return {name: written[name] for name in KEPT} | {name: written[name] for name in ALSO_KEPT if name in written}
+
+
+def told(path: Path, **more) -> None:
+    """Adds `more` to the file `settings --out` wrote: what else was done for the run before it is asked, by the names
+    of `ALSO_KEPT`."""
+    written = json.loads(Path(path).read_text(encoding="utf-8"))
+    Path(path).write_text(json.dumps(written | more, indent=2, ensure_ascii=False), encoding="utf-8")
 
 
 def differences(then: dict, now: dict) -> list[str]:
@@ -149,18 +173,18 @@ def _by_place(values: dict, within: str = ""):
             yield f"{within}{name}", value
 
 
-def _asked(send, path: str, **kwargs):
+def asked(send, path: str, **kwargs):
     """What the wiki answered; its refusal as the run's, with the sentence it gave, and so a wiki that cannot be
     reached."""
     try:
         return send(path, **kwargs)
     except ApiError as refused:
-        raise SettingsRefused(f"{path}: the wiki refused ({refused.status}): {_sentence(refused.body)}") from refused
+        raise SettingsRefused(f"{path}: the wiki refused ({refused.status}): {sentence(refused.body)}") from refused
     except httpx.TransportError as unreached:
         raise SettingsRefused(f"{path}: the wiki could not be reached: {unreached!r}") from unreached
 
 
-def _sentence(body: str) -> str:
+def sentence(body: str) -> str:
     """The sentence of a refusal: its `detail`, or the message of each part of it."""
     try:
         detail = json.loads(body)["detail"]
@@ -210,9 +234,7 @@ def _command(args) -> int:
     limits = {"relevance": args.relevance_limit, "checking": args.checking_limit}
     try:
         named = named_settings(args.setting)
-        administrator = load_fixture(Path(args.fixture)).first_system_administrator.email
-        wiki = wiki_of(args)
-        admin = _asked(lambda path: wiki.sign_in(administrator, admin_password(administrator)), "/auth/token")
+        admin = administrator(wiki_of(args), Path(args.fixture))
         written = {"in_force_at": f"{datetime.now(UTC):%Y-%m-%dT%H:%M:%SZ}", **enter(admin, named, limits)}
     except SettingsRefused as refused:
         print(f"The run stopped: {refused}", file=sys.stderr)

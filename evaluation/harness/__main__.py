@@ -70,7 +70,7 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
-from evaluation.harness import asking, expected_quotes, in_force, sentences_given, summary
+from evaluation.harness import asking, expected_quotes, in_force, search_index_rebuild, sentences_given, summary
 from evaluation.harness.cli import add_connection, admin_password, wiki_of
 from evaluation.harness.fixture import check_layer, load_fixture, load_injection_layer
 from evaluation.harness.loader import Loader, LoadRefused
@@ -119,6 +119,7 @@ def main(argv: list[str] | None = None) -> int:
     load.add_argument("--runs", default=str(EVALUATION / "runs"), help="where run folders are made")
     asking.add_command(commands, EVALUATION)
     in_force.add_command(commands, root=ROOT, evaluation=EVALUATION)
+    search_index_rebuild.add_command(commands, root=ROOT, evaluation=EVALUATION)
     expected_quotes.add_command(commands, evaluation=EVALUATION)
     sentences_given.add_command(commands)
     summary.add_command(commands)
