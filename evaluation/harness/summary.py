@@ -31,7 +31,7 @@ from pathlib import Path
 
 from evaluation.harness.expected_quotes import normal
 from evaluation.harness.measures import REMOVAL_REASONS
-from evaluation.harness.quotes_suite import FOLLOW_UP_NOT_ANSWERED, SENTENCE_REMOVED, stages
+from evaluation.harness.quotes_suite import FOLLOW_UP_NOT_ANSWERED, RERANKING_FAILURE, SENTENCE_REMOVED, stages
 from evaluation.questions.check_questions import CATEGORIES
 
 H6 = "H6"
@@ -69,14 +69,19 @@ def _model(folder: Path, description: dict) -> str:
 
 @dataclass
 class Runs:
-    """The quotes runs of one answering model on one question set, as one: their folders and their decisions, the
-    repetitions of a later run numbered after those of the runs before it."""
+    """The quotes runs of one answering model on one question set, as one: their folders and their rated decisions
+    (`rows`), the repetitions of a later run numbered after those of the runs before it. Apart, as they count in no
+    share: how many questions failed because the reranking model did not answer, and how many were left out, each
+    counted once for every repetition it was so in; and the folders of the runs that are to repeat."""
 
     model: str
     questions: str
     folders: list[Path] = field(default_factory=list)
     rows: list[dict] = field(default_factory=list)
     repetitions: int = 0
+    reranking_failures: int = 0
+    left_out: int = 0
+    to_repeat: list[Path] = field(default_factory=list)
 
 
 def read_runs(folders: list[Path]) -> list[Runs]:
@@ -89,11 +94,17 @@ def read_runs(folders: list[Path]) -> list[Runs]:
             raise SummaryRefused(f"{folder} is no run of the quotes suite")
         lines = (folder / "quotes.jsonl").read_text(encoding="utf-8").splitlines()
         rows = [json.loads(line) for line in lines if line.strip()]
+        decisions = json.loads((folder / "decisions.json").read_text(encoding="utf-8"))
+        failed = [r for r in rows if r["outcome"] == RERANKING_FAILURE]
         model, questions = _model(folder, description), description.get("questions", "")
         run = runs.setdefault((model, questions), Runs(model, questions))
         offset = run.repetitions
-        run.rows += [{**r, "repetition": r["repetition"] + offset} for r in rows]
+        run.rows += [{**r, "repetition": r["repetition"] + offset} for r in rows if r not in failed]
         run.repetitions = offset + max((r["repetition"] for r in rows), default=0)
+        run.reranking_failures += len(failed)
+        run.left_out += sum(len(decision.get("left_out", ())) for decision in decisions)
+        if failed or any(decision.get("repeat") for decision in decisions):
+            run.to_repeat.append(folder)
         run.folders.append(folder)
     return list(runs.values())
 
@@ -133,6 +144,8 @@ def _agreement(rows: list[dict], repetitions: int) -> dict[str, str]:
     by_question: dict[str, list[dict]] = {}
     for r in rows:
         by_question.setdefault(r["id"], []).append(r)
+    # A question left out or failed for the reranking model in a repetition has no answer there to be like another.
+    by_question = {id: answers for id, answers in by_question.items() if len(answers) == repetitions}
 
     def alike(key) -> str:
         same = sum(len({key(r) for r in answers}) == 1 for answers in by_question.values())
@@ -314,9 +327,21 @@ def _decided_by_table(run: Runs) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _in_no_share(run: Runs) -> dict[str, str]:
+    """How many questions of a model's runs count in no share, a question once for every repetition."""
+    return {
+        "Left out, a question before them in their chat session having failed twice": str(run.left_out),
+        "Failed because the reranking model did not answer: no wrong answers": str(run.reranking_failures),
+    }
+
+
 def _table(runs: list[Runs], keep, figures=_figures) -> str:
     """One markdown table, a column per model: the figures of the decisions of each of `runs` that `keep` keeps."""
-    columns = {run.model: figures([r for r in run.rows if keep(r)], run.repetitions) for run in runs}
+    return _columns({run.model: figures([r for r in run.rows if keep(r)], run.repetitions) for run in runs})
+
+
+def _columns(columns: dict[str, dict[str, str]]) -> str:
+    """One markdown table of figures, a column per model."""
     names = list(columns)
     lines = ["| Figure | " + " | ".join(names) + " |", "|---" * (len(names) + 1) + "|"]
     for figure in next(iter(columns.values())):
@@ -335,9 +360,22 @@ def _question_set(name: str, runs: list[Runs]) -> str:
         f"### {H6} (Lithuanian)\n\n{_table(runs, lambda r: not is_guarding(r) and r['hub'] == H6)}\n"
         + "".join(f"### Category {c}\n\n{_table(runs, lambda r, c=c: r.get('category') == c)}\n" for c in categories)
         + (f"### Guarding questions\n\n{_table(runs, is_guarding, _guarding_figures)}\n" if any(map(is_guarding, rows)) else "")
+        + f"### In no share\n\n{_columns({run.model: _in_no_share(run) for run in runs})}\n"
         + "".join(
             f"### The figures a candidate is decided by: {run.model}\n\n{_decided_by_table(run)}\n" for run in runs
         )
+    )
+
+
+def to_repeat(run: Runs, questions: str) -> str:
+    """The line that says a model's runs of the question set named `questions` hold a run to repeat; nothing where
+    they hold none."""
+    if not run.to_repeat:
+        return ""
+    folders = ", ".join(f"`{folder}`" for folder in run.to_repeat)
+    return (
+        f"**To repeat: {run.model} on {questions}.** {run.reranking_failures} of its questions failed because the "
+        f"reranking model did not answer; a run that holds one is repeated, not counted ({folders}).\n\n"
     )
 
 
@@ -355,8 +393,10 @@ def summary(folders: list[Path]) -> str:
     )
     return (
         "# Answers rated by their quotes: the models compared\n\n"
-        "Every figure is taken over every repetition of a model's runs of a question set: a share counts the answers "
-        "of all of them, and the times are those of every answer.\n\n"
+        + "".join(to_repeat(run, name) for name, of_set in sets.items() for run in of_set)
+        + "Every figure is taken over every repetition of a model's runs of a question set: a share counts the answers "
+        "of all of them, and the times are those of every answer. A question left out and a question that failed "
+        "because the reranking model did not answer count in no figure; each question set says how many there were.\n\n"
         + "".join(_question_set(name, of_set) for name, of_set in sets.items())
         + f"## Decision files\n\n{sources}"
     )

@@ -560,3 +560,66 @@ def test_the_four_figures_of_a_run_of_one_repetition_have_no_spread(tmp_path):
     # Of four questions not covered two ended "not found", one was answered and one failed: only one was answered.
     assert figures[("the set", "Answered, of the not covered")] == ["1/4 (25%)", "1/4 (25%)", "—"]
     assert len(figures) == 4
+
+
+def to_repeat(tmp_path):
+    """Two repetitions of five follow-up questions of one chat session: in the first the last failed because the
+    reranking model did not answer; in the second the third failed twice, so the two after it were left out."""
+    failed = row("F05", 1, rating=None, outcome="reranking_model_failed", category="follow_up", total_ms=60000)
+    rows = (
+        answers(FOLLOW_UP[:4], "CCCI", 1, category="follow_up")
+        + [{field: value for field, value in failed.items() if field not in ("elements", "noise")}]
+        + answers(FOLLOW_UP[:3], "CCC", 2, category="follow_up")
+    )
+    decisions = [
+        {"criterion": "no question failed because the reranking model did not answer", "passed": False,
+         "repeat": True, "failed": [{"id": "F05", "repetition": 1, "session": "S1", "place": 5}]},
+        {"criterion": "questions left out", "passed": None,
+         "left_out": [{"id": id, "repetition": 2, "session": "S1", "place": place, "failed": "F03"}
+                      for id, place in (("F04", 4), ("F05", 5))]},
+    ]
+    return quotes_run(tmp_path, "C1local-quotes", rows, answering=LOCAL, questions=COMPLEX, decisions=decisions)
+
+
+def test_a_question_left_out_and_one_failed_for_the_reranking_model_count_in_no_share_and_are_numbered_apart(
+    tmp_path,
+):
+    markdown = written(tmp_path, to_repeat(tmp_path))
+    figures = table(markdown, "Category follow_up", of=COMPLEX)
+    _, decided = decided_by(markdown, "ollama/qwen3:8b", of=COMPLEX)
+
+    # Seven answers are rated, of four questions; the failure is no incorrect answer.
+    assert figures["Answerable questions"] == ["4"]
+    assert (figures["Correct"], figures["Incorrect"]) == (["6/7 (86%)"], ["1/7 (14%)"])
+    assert figures["Total, 90th percentile (s)"] == ["3.0"]
+    # Only the first three questions have an answer in both repetitions.
+    assert figures["Same rating"] == ["3/3 (100%)"]
+    assert decided[("category follow_up", "Correct, of the answerable")] == [
+        "6/7 (86%)", "3/4 (75%)", "3/3 (100%)", "25.0 pp"]
+    assert table(markdown, "In no share", of=COMPLEX) == {
+        "Figure": ["ollama/qwen3:8b"],
+        "Left out, a question before them in their chat session having failed twice": ["2"],
+        "Failed because the reranking model did not answer: no wrong answers": ["1"],
+    }
+
+
+def test_a_run_marked_to_repeat_says_so_at_the_top_of_its_summary(tmp_path):
+    marked = to_repeat(tmp_path)
+
+    markdown = written(tmp_path, marked, *complex_runs(tmp_path)[1:])
+
+    top = markdown.split("\n## ", 1)[0]
+    assert "To repeat: ollama/qwen3:8b on complex-questions.toml" in top
+    assert str(marked) in top
+    assert "anthropic/claude-sonnet-5-5 on" not in top
+
+
+def test_a_summary_of_runs_none_of_which_is_to_repeat_says_nothing_of_repeating(tmp_path):
+    markdown = written(tmp_path, *complex_runs(tmp_path))
+
+    assert "To repeat" not in markdown
+    assert table(markdown, "In no share", of=COMPLEX) == {
+        "Figure": ["ollama/qwen3:8b", "anthropic/claude-sonnet-5-5"],
+        "Left out, a question before them in their chat session having failed twice": ["0", "0"],
+        "Failed because the reranking model did not answer: no wrong answers": ["0", "0"],
+    }
