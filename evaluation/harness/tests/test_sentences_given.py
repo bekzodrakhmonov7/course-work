@@ -11,6 +11,7 @@ import pytest
 from evaluation.harness.sentences_given import (
     RebuildFailed,
     checked,
+    numbers_of,
     read_output,
     requests_of,
     script,
@@ -62,15 +63,22 @@ def fake_wiki(monkeypatch, searched, *, count=2):
             passage(13, "The course comes first."),
         ]
         given = [
-            types.SimpleNamespace(number=1, text="Weeks are six.", passage=found[0], score=0.9),
-            types.SimpleNamespace(number=2, text="The course comes first.", passage=found[2], score=0.7),
+            types.SimpleNamespace(number=1, text="Weeks are six.", passage=found[0], score=0.9, given_as="chosen"),
+            types.SimpleNamespace(
+                number=2, text="The course comes first.", passage=found[2], score=0.7, given_as="neighbour"
+            ),
         ]
         return types.SimpleNamespace(found=found, sentences=given if surviving is None else given[:surviving])
 
     class Numbers:
-        @staticmethod
-        def of(assistant, indexing):
-            return ("the numbers of", assistant, indexing)
+        """The module's numbers, made of the two groups of wiki-wide settings as the module makes them."""
+
+        def __init__(self, assistant, indexing):
+            self.sentences_given = assistant["sentences_given"]
+            self.neighbours_each_side = assistant["neighbours_each_side"]
+            self.passage_overlap = indexing["passage_overlap_tokens"]
+
+        of = classmethod(lambda cls, assistant, indexing: cls(assistant, indexing))
 
     class Giver:
         def __init__(self, *args, **kwargs):
@@ -93,7 +101,7 @@ def fake_wiki(monkeypatch, searched, *, count=2):
             return types.SimpleNamespace(scalar=lambda: "wiki_api")
 
     async def _in_force(session):
-        return {"sentences_given": count}
+        return {"sentences_given": count, "neighbours_each_side": 1}
 
     async def _indexing_in_force(session):
         return {"passage_overlap_tokens": 50}
@@ -129,14 +137,17 @@ def test_the_script_asks_the_assistants_own_module_as_the_wiki_did_with_the_numb
         {"key": "Q02#1", "question": "fails", "hub_id": HUB, "asker_id": ASKER, "session_id": SESSION},
     ]
 
+    # Told no numbers of the run: those in force in the installation.
     exec(compile(script(requests), "sentences-given", "exec"), {"__name__": "__main__"})
 
-    numbers = ("the numbers of", {"sentences_given": 2}, {"passage_overlap_tokens": 50})
-    assert searched[1] == (
-        True, True, 'Weeks "of" ą?', [], uuid.UUID(HUB), uuid.UUID(ASKER), uuid.UUID(SESSION), numbers, None
+    asked_as, numbers = searched[1][:-2], searched[1][-2]
+    assert (*asked_as, searched[1][-1]) == (
+        True, True, 'Weeks "of" ą?', [], uuid.UUID(HUB), uuid.UUID(ASKER), uuid.UUID(SESSION), None
     )
+    assert (numbers.sentences_given, numbers.neighbours_each_side, numbers.passage_overlap) == (2, 1, 50)
     read = read_output(capsys.readouterr().out)
     assert read["database_account"] == "wiki_api"
+    assert read["numbers"] == {"sentences_given": 2, "neighbours_each_side": 1, "passage_overlap_tokens": 50}
     rebuilt = read["rebuilt"]["Q01#1"]
     assert rebuilt["reranking_model"] == "bge-reranker"
     assert rebuilt["found"] == [
@@ -145,10 +156,42 @@ def test_the_script_asks_the_assistants_own_module_as_the_wiki_did_with_the_numb
         {"passage_id": P3, "text": "The course comes first."},
     ]
     assert rebuilt["given"] == [
-        {"text": "Weeks are six.", "passage_id": P1, "score": 0.9},
-        {"text": "The course comes first.", "passage_id": P3, "score": 0.7},
+        {"number": 1, "text": "Weeks are six.", "passage_id": P1, "score": 0.9, "given_as": "chosen"},
+        {"number": 2, "text": "The course comes first.", "passage_id": P3, "score": 0.7, "given_as": "neighbour"},
     ]
     assert read["errors"] == {"Q02#1": "RuntimeError: provider down"}
+
+
+def test_the_script_asks_the_module_with_the_numbers_of_the_run_where_it_is_told_them(monkeypatch, capsys):
+    searched = []
+    fake_wiki(monkeypatch, searched)
+    asked = {"key": "Q01#1", "question": "Weeks?", "hub_id": HUB, "asker_id": ASKER, "session_id": SESSION}
+    of_the_run = {
+        "assistant": {"sentences_given": 12, "neighbours_each_side": 3},
+        "indexing": {"passage_overlap_tokens": 0},
+    }
+
+    exec(compile(script([asked], of_the_run), "sentences-given", "exec"), {"__name__": "__main__"})
+
+    numbers = searched[1][-2]
+    assert (numbers.sentences_given, numbers.neighbours_each_side, numbers.passage_overlap) == (12, 3, 0)
+    asked_with = read_output(capsys.readouterr().out)["numbers"]
+    assert asked_with == {"sentences_given": 12, "neighbours_each_side": 3, "passage_overlap_tokens": 0}
+
+
+def test_the_numbers_of_a_run_are_those_its_folder_says_were_in_force_with_no_neighbours_where_it_names_none():
+    assistant = {"chat_exchanges_sent": 3, "sentences_given": 12, "prompt_max_tokens": 16500}
+    indexing = {"passage_size_tokens": 500, "passage_overlap_tokens": 50}
+    before = {"wiki_wide_settings": {"assistant": assistant, "indexing": indexing}}
+    since = {"wiki_wide_settings": {"assistant": assistant | {"neighbours_each_side": 2}, "indexing": indexing}}
+
+    assert numbers_of(before) == {
+        "assistant": {"sentences_given": 12, "neighbours_each_side": 0},
+        "indexing": {"passage_overlap_tokens": 50},
+    }
+    assert numbers_of(since)["assistant"] == {"sentences_given": 12, "neighbours_each_side": 2}
+    # A run asked without `--in-force` says nothing of what was in force.
+    assert numbers_of({"run": "E1"}) is None
 
 
 def test_an_answer_whose_answering_model_was_asked_is_rebuilt_with_as_many_sentences_as_its_record_keeps_scores():
@@ -174,7 +217,9 @@ def test_the_script_tells_the_module_how_many_sentences_survived_the_prompts_lim
 
     assert searched[1][-1] == 1
     rebuilt = read_output(capsys.readouterr().out)["rebuilt"]["Q01#1"]
-    assert rebuilt["given"] == [{"text": "Weeks are six.", "passage_id": P1, "score": 0.9}]
+    assert rebuilt["given"] == [
+        {"number": 1, "text": "Weeks are six.", "passage_id": P1, "score": 0.9, "given_as": "chosen"}
+    ]
     assert len(rebuilt["found"]) == 3
 
 

@@ -38,7 +38,7 @@ def rebuilt_folder(tmp_path, monkeypatch, answers: list[dict], container: dict) 
     (folder / "run.toml").write_text(f"load = {json.dumps(str(load))}\n", encoding="utf-8")
     (folder / "answers.jsonl").write_text("".join(json.dumps(line) + "\n" for line in answers), encoding="utf-8")
     answered = {"database_account": "wiki_api", **container}
-    monkeypatch.setattr(sentences_given, "obtain", lambda requests, command: answered)
+    monkeypatch.setattr(sentences_given, "obtain", lambda requests, command, numbers: answered)
 
     assert main(["sentences-given", "--folder", str(folder), "--api-python", "the API container's python"]) == 0
 

@@ -1,31 +1,43 @@
-"""The sentences given, rebuilt (spec, "Sentences-given rebuild"): which sentences of the passages found the reranking
-model gave the answering model, for every answer of an ask run, with no change to the product.
+"""The sentences given, rebuilt (spec, "Sentences-given rebuild"): which sentences of the passages found the answering
+model was given, the chosen ones and their neighbours, for every answer of an ask run, with no change to the product.
 
-A question record cannot tell them alone. It keeps the reranking scores of the sentences given, but not their texts;
-and once the answering model was asked, its `found` keeps only the passages that gave a sentence, so a sentence of a
-passage found that gave none is in no list of it. So a script given to Python in the API container, as the candidates
-script is (candidates.py), asks the assistant's own module of what the answering model is given
-(`course_work.services.rag.given`) again for the answer's question, as its asker in its own chat session, with the
-installation's search index and reranking model and the numbers in force there, the assistant's wiki-wide settings
-and, of indexing's, the passage overlap: the run folder keeps none of them, so they are those of the answer only while
-unchanged since the run.
-The module searches, cuts, deduplicates, reranks and numbers as it did for the answer, and the script repeats none of
-its steps (spec "complex questions", "One place that knows what the answering model is given"). What the module
-cannot know again, how many sentences survived the cut of the prompt's limit, is taken from the record: as many as it
-keeps scores, once the answering model was asked. The search reads one current index, unchanged since
-the run; the rebuild is then checked against the record (`checked`): the record's passages must be those found, in
-order (all of them when no answering model was asked, otherwise those that gave a sentence), the scores must be the
-record's `reranking_scores` within float tolerance (those beyond the prompt limit's cut were never given), the
-reranking model must be the record's, and every shown quote must be the sentence of its quote number. A mismatch is
-written beside the rebuild, never hidden; the quotes suite then leaves the stage it would decide untold.
+A question record cannot tell them alone. It keeps the reranking scores of the sentences given and marks each as
+chosen or neighbour, but not their texts; and once the answering model was asked, its `found` keeps only the passages
+that gave a sentence, so a sentence of a passage found that gave none is in no list of it. So a script given to
+Python in the API container, as the candidates script is (candidates.py), asks the assistant's own module of what the
+answering model is given (`course_work.services.rag.given`) again for the answer's question, as its asker in its own
+chat session, with the installation's search index and reranking model and the numbers of the run: the sentences
+given, the neighbours to each side and the passage overlap, as the run folder says the assistant's wiki-wide settings
+and those of indexing were in force for it (`numbers_of`; run.toml, kept there by `ask --in-force`), whatever the
+installation holds since. A run folder whose settings name no neighbours is of a run made before they were a
+setting, and is rebuilt with none. Only a run folder that says nothing of what was in force is rebuilt with the
+numbers in force in the installation at the rebuild, which are those of its answers only while unchanged since the
+run; the file says which of the two it was.
+The module searches, cuts, deduplicates, reranks, chooses, adds the neighbours, orders and numbers as it did for the
+answer, and the script repeats none of its steps (spec "complex questions", "One place that knows what the answering
+model is given", "Candidate 4: more of the documentation for the answering model"). What the module cannot know
+again, the cut the prompt's limit made, is taken from the record: the module is told how many sentences survived it,
+as many as the record marks (of a record made before sentences had marks, as many as it keeps scores), once the
+answering model was asked, and makes the cut again (`Given.within`). The search reads one current index, unchanged
+since the run; the rebuild is then checked against the record (`checked`): the record's passages must be those found,
+in order (all of them when no answering model was asked, otherwise those that gave a sentence), the scores must be
+the record's `reranking_scores` within float tolerance, in the order of the quote numbers, the marks the record's
+`given_as` in the same order, the reranking model must be the record's, and every shown quote must be the sentence of
+its quote number. A record made before sentences were given with their neighbours keeps no marks, and none is
+compared. A mismatch is written beside the rebuild, never hidden; the quotes suite then leaves the stage it would
+decide untold.
 
     uv run python -m evaluation.harness sentences-given --folder <ask run folder>
 
-Written into the ask run folder: sentences_given.json, {database_account, rebuilt_at, answers: {"<id>#<repetition>":
-{found [{passage_id, text}], given [{text, passage_id, score}], mismatches}}, errors: {key: message}, records,
-records_matched, matched_every_record}. `given` is what the answering model was given: nothing when it was not asked.
-`records` counts the answers that have a question record, `records_matched` those of them that were rebuilt with no
-mismatch, and `matched_every_record` says whether that is all of them and at least one: a run counts only then.
+Written into the ask run folder: sentences_given.json, {database_account, rebuilt_at, numbers {sentences_given,
+neighbours_each_side, passage_overlap_tokens}, numbers_of, answers: {"<id>#<repetition>": {found [{passage_id,
+text}], given [{number, text, passage_id, score, given_as}], mismatches}}, errors: {key: message}, records,
+records_matched, matched_every_record}. `numbers` are those the module was asked with and `numbers_of` whose they
+are: "run", as the run folder says were in force for the run, or "installation", as in force when the rebuild was
+made. `given` is what the answering model was given, in the order of the quote numbers, each sentence with its quote
+number and its mark, "chosen" or "neighbour", as the module gives them: nothing when it was not asked. `records`
+counts the answers that have a question record, `records_matched` those of them that were rebuilt with no mismatch,
+and `matched_every_record` says whether that is all of them and at least one: a run counts only then.
 """
 
 from __future__ import annotations
@@ -39,6 +51,8 @@ import tomllib
 from datetime import UTC, datetime
 from pathlib import Path
 
+# The field that marks a sentence given as chosen or neighbour: of a record as an answer keeps it, and of a rebuild.
+from evaluation.harness.asking import MARKS
 from evaluation.harness.passages import key_of
 
 REPOSITORY = Path(__file__).resolve().parents[2]
@@ -47,6 +61,11 @@ DEFAULT_API_PYTHON = "docker compose --env-file production.env -f compose.produc
 # How the script's one line of result is told from anything logged before it.
 MARK = "SENTENCES-GIVEN "
 FILE = "sentences_given.json"
+# The neighbours to each side of a run whose folder names none: it was made before they were a setting of the wiki.
+NO_NEIGHBOURS = 0
+# Whose numbers a rebuild was made with (`numbers_of` in the file): those the run folder says were in force for the
+# run, or, of a folder that says nothing of them, those in force in the installation when the rebuild was made.
+OF_THE_RUN, OF_THE_INSTALLATION = "run", "installation"
 
 _SCRIPT = r'''
 import asyncio
@@ -66,6 +85,7 @@ from course_work.services.storage import get_storage_service
 from course_work.settings_for_tests import settings_for_tests
 
 REQUESTS = json.loads(__REQUESTS__)
+NUMBERS = json.loads(__NUMBERS__)
 
 
 async def main():
@@ -82,9 +102,14 @@ async def main():
     )
     async with AsyncSessionLocal() as session:
         account = (await session.execute(text("SELECT current_user"))).scalar()
-        # The numbers in force now, as the wiki fills them for an answer: the assistant's wiki-wide settings and,
-        # for the passage overlap, those of indexing.
-        numbers = Numbers.of(await ASSISTANT.get(session), await INDEXING_SETTINGS.get(session))
+        # The numbers of the run, as its folder says the assistant's wiki-wide settings and those of indexing were in
+        # force for it; of a run whose folder says nothing of them, those in force now. The module makes its numbers
+        # of them as the wiki does for an answer.
+        if NUMBERS is None:
+            assistant, indexing = await ASSISTANT.get(session), await INDEXING_SETTINGS.get(session)
+        else:
+            assistant, indexing = NUMBERS["assistant"], NUMBERS["indexing"]
+        numbers = Numbers.of(assistant, indexing)
     rebuilt, errors = {}, {}
     for asked in REQUESTS:
         try:
@@ -105,13 +130,29 @@ async def main():
         except Exception as failed:
             errors[asked["key"]] = f"{type(failed).__name__}: {failed}"
             continue
-        # The sentences given stand in the order of their quote numbers.
+        # The sentences given stand in the order of their quote numbers, each with its number and its mark, chosen
+        # or neighbour, as the module gives them.
         rebuilt[asked["key"]] = {
             "reranking_model": reranking.name,
             "found": [{"passage_id": str(p.id), "text": p.text} for p in given.found],
-            "given": [{"text": s.text, "passage_id": str(s.passage.id), "score": s.score} for s in given.sentences],
+            "given": [
+                {
+                    "number": s.number,
+                    "text": s.text,
+                    "passage_id": str(s.passage.id),
+                    "score": s.score,
+                    "given_as": s.given_as,
+                }
+                for s in given.sentences
+            ],
         }
-    print(__MARK__ + json.dumps({"database_account": account, "rebuilt": rebuilt, "errors": errors}))
+    asked_with = {
+        "sentences_given": numbers.sentences_given,
+        "neighbours_each_side": numbers.neighbours_each_side,
+        "passage_overlap_tokens": numbers.passage_overlap,
+    }
+    result = {"database_account": account, "numbers": asked_with, "rebuilt": rebuilt, "errors": errors}
+    print(__MARK__ + json.dumps(result))
 
 
 asyncio.run(main())
@@ -122,10 +163,36 @@ class RebuildFailed(RuntimeError):
     """The script in the API container gave no result."""
 
 
+def numbers_of(description: dict) -> dict | None:
+    """The numbers of a run as its folder's run.toml, `description`, says they were in force for it (`ask
+    --in-force`): of the assistant's wiki-wide settings the sentences given and the neighbours to each side, of
+    indexing's the passage overlap, each under its group as the wiki names it. A folder whose assistant's settings
+    name no neighbours is of a run made before they were a setting: its sentences were given with none. Nothing for
+    a folder that does not say what was in force."""
+    in_force = description.get("wiki_wide_settings") or {}
+    if "assistant" not in in_force or "indexing" not in in_force:
+        return None
+    assistant, indexing = in_force["assistant"], in_force["indexing"]
+    return {
+        "assistant": {
+            "sentences_given": assistant["sentences_given"],
+            "neighbours_each_side": assistant.get("neighbours_each_side", NO_NEIGHBOURS),
+        },
+        "indexing": {"passage_overlap_tokens": indexing["passage_overlap_tokens"]},
+    }
+
+
+def _surviving(answer: dict) -> int:
+    """How many sentences the record of `answer` says were given: as many as it marks, each as chosen or neighbour;
+    of a record made before sentences had marks, as many as it keeps scores."""
+    marks = answer.get(MARKS)
+    return len(marks if marks is not None else answer.get("reranking_scores") or [])
+
+
 def requests_of(answers: list[dict], identifiers: dict) -> list[dict]:
     """One rebuild for each answer the wiki accepted that has a question record. Where the answering model was asked
-    it names `surviving`, how many sentences survived the cut of the prompt's limit: as many as the record keeps
-    scores. Where it was not, no prompt was made and nothing was cut."""
+    it names `surviving`, how many sentences survived the cut of the prompt's limit, which the record alone tells
+    (`_surviving`). Where it was not, no prompt was made and nothing was cut."""
     return [
         {
             "key": key_of(a),
@@ -134,33 +201,40 @@ def requests_of(answers: list[dict], identifiers: dict) -> list[dict]:
             "asker_id": identifiers["accounts"][a["asker"]],
             "session_id": a["session_id"],
         }
-        | ({"surviving": len(a.get("reranking_scores") or [])} if a.get("model") is not None else {})
+        | ({"surviving": _surviving(a)} if a.get("model") is not None else {})
         for a in answers
         if a.get("accepted") and a.get("end")
     ]
 
 
-def script(requests: list[dict]) -> str:
-    """The Python the API container is given: it rebuilds each of `requests` and prints one line, `MARK` and JSON."""
-    return _SCRIPT.replace("__REQUESTS__", repr(json.dumps(requests))).replace("__MARK__", repr(MARK))
+def script(requests: list[dict], numbers: dict | None = None) -> str:
+    """The Python the API container is given: it rebuilds each of `requests` with the run's `numbers` (`numbers_of`;
+    without them, with those in force in the installation) and prints one line, `MARK` and JSON."""
+    return (
+        _SCRIPT.replace("__REQUESTS__", repr(json.dumps(requests)))
+        .replace("__NUMBERS__", repr(json.dumps(numbers)))
+        .replace("__MARK__", repr(MARK))
+    )
 
 
 def read_output(output: str) -> dict:
-    """The script's result: the database account it ran under, each rebuild by its key, and the keys that failed."""
+    """The script's result: the database account it ran under, the numbers the module was asked with, each rebuild by
+    its key, and the keys that failed."""
     line = next((line for line in output.splitlines() if line.startswith(MARK)), None)
     if line is None:
         raise RebuildFailed(f"no result in the output: {output[-2000:]}")
     return json.loads(line.removeprefix(MARK))
 
 
-def obtain(requests: list[dict], command: str = DEFAULT_API_PYTHON) -> dict:
-    """Runs the rebuilds in the API container by `command`, which reads a script on its standard input."""
+def obtain(requests: list[dict], command: str = DEFAULT_API_PYTHON, numbers: dict | None = None) -> dict:
+    """Runs the rebuilds in the API container by `command`, which reads a script on its standard input, with the
+    run's `numbers`."""
     if not requests:
         return {"database_account": None, "rebuilt": {}, "errors": {}}
     done = subprocess.run(
         shlex.split(command),
         cwd=REPOSITORY,
-        input=script(requests),
+        input=script(requests, numbers),
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -178,14 +252,19 @@ def _in_order_within(part: list[str], whole: list[str]) -> bool:
 
 def checked(answer: dict, rebuilt: dict) -> dict:
     """The rebuild of `answer` checked against its record: the passages found, the sentences the answering model was
-    given (none when it was not asked; those within the record's scores otherwise) and the mismatches found. A rebuild
-    asked with how many sentences survived the cut of the prompt's limit (`requests_of`) arrives cut by the module;
-    the cut to the record's scores made here shortens only one asked without it."""
+    given (none when it was not asked) and the mismatches found. The sentences stand in the order of their quote
+    numbers, as the record keeps their scores and, since sentences are given with their neighbours, their marks: the
+    rebuild must give as many, each with the record's score within float tolerance and the record's mark, and every
+    shown quote must be the sentence of its quote number. A rebuild asked with how many sentences survived the cut of
+    the prompt's limit (`requests_of`) arrives cut by the module. Only against a record without marks, made before
+    sentences were given with their neighbours and best first, is a longer rebuild shortened here to the record's
+    scores, as it was then."""
     asked = answer.get("model") is not None
     found = [p["passage_id"] for p in rebuilt["found"]]
     recorded = [p["passage_id"] for p in answer.get("found") or []]
     scores = answer.get("reranking_scores") or []
-    within = rebuilt["given"][: len(scores)] if asked else rebuilt["given"]
+    marks = answer.get(MARKS)
+    within = rebuilt["given"][: len(scores)] if asked and marks is None else rebuilt["given"]
     mismatches = []
     if not (_in_order_within(recorded, found) if asked else recorded == found):
         mismatches.append(f"passages: the record keeps {recorded}, the rebuild found {found}")
@@ -193,14 +272,18 @@ def checked(answer: dict, rebuilt: dict) -> dict:
         math.isclose(g["score"], s, rel_tol=1e-4, abs_tol=1e-5) for g, s in zip(within, scores)
     ):
         mismatches.append(f"scores: the record keeps {scores}, the rebuild gave {[g['score'] for g in within]}")
+    if marks is not None and marks != [g.get(MARKS) for g in within]:
+        mismatches.append(f"marks: the record keeps {marks}, the rebuild gave {[g.get(MARKS) for g in within]}")
     if answer.get("reranking_model") and answer["reranking_model"] != rebuilt["reranking_model"]:
         mismatches.append(
             f"reranking model: the record names {answer['reranking_model']}, the rebuild {rebuilt['reranking_model']}"
         )
     given = within if asked else []
+    # By the quote number the module gave each sentence; one that names none has that of its place, from 1.
+    sentence_of = {g.get("number", place): g["text"] for place, g in enumerate(given, 1)}
     for quote in answer.get("references") or []:
         number = quote["number"]
-        sentence = given[number - 1]["text"] if 1 <= number <= len(given) else None
+        sentence = sentence_of.get(number)
         if sentence != quote["content"]:
             mismatches.append(f"quote {number}: shown {quote['content']!r}, the rebuild gave {sentence!r}")
     return {"found": rebuilt["found"], "given": given, "mismatches": mismatches}
@@ -212,10 +295,14 @@ def rebuild(folder: Path, command: str = DEFAULT_API_PYTHON) -> dict:
     identifiers = json.loads((Path(description["load"]) / "identifiers.json").read_text(encoding="utf-8"))
     path = folder / "answers.jsonl"
     answers = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
-    read = obtain(requests_of(answers, identifiers), command)
+    numbers = numbers_of(description)
+    read = obtain(requests_of(answers, identifiers), command, numbers)
     written = {
         "database_account": read["database_account"],
         "rebuilt_at": f"{datetime.now(UTC):%Y-%m-%dT%H:%M:%SZ}",
+        # What the module was asked with, and whose numbers they are: the run's, or the installation's now.
+        "numbers": read.get("numbers"),
+        "numbers_of": OF_THE_INSTALLATION if numbers is None else OF_THE_RUN,
         "answers": {key_of(a): checked(a, read["rebuilt"][key_of(a)]) for a in answers if key_of(a) in read["rebuilt"]},
         "errors": read["errors"],
     }

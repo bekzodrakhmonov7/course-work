@@ -1496,7 +1496,7 @@ def test_passages_and_sentences_given_read_each_answer_of_a_chat_session_of_seve
         read.extend(requests)
         return {"database_account": "wiki_api", "texts": {}, "errors": {}}
 
-    def rebuilds(requests, runner):
+    def rebuilds(requests, runner, numbers):
         rebuilt.extend(requests)
         return {"database_account": "wiki_api", "rebuilt": {}, "errors": {}}
 
