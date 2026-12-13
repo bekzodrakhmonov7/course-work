@@ -183,9 +183,18 @@ class Containers:
                 "qwen3:8b         500a1f067a9f    6.0 GB    100% GPU     8192       4 minutes from now\n"
                 "bge-m3:latest    790764642607    1.2 GB    100% CPU     4096       4 minutes from now\n"
             ),
+            # Another program of this computer holds memory of the GPU too, started with a key of its own.
             "--gpu-processes": (
                 "/usr/bin/ollama runner --model /root/.ollama/models/blobs/sha256-6f96 --port 40001\n"
+                "/usr/bin/dictation service --access-key 5ecr3t\n"
                 f"text-embeddings-router --model-id /data/{RERANKING} \n"
+            ),
+            "--processes": (
+                "COMMAND\n"
+                "/sbin/init\n"
+                "/usr/bin/dictation service --access-key 5ecr3t\n"
+                f"text-embeddings-router --model-id /data/{RERANKING}\n"
+                f"text-embeddings-router --model-id /data/{CHECKING}\n"
             ),
         }
         # The options whose command fails, with what it says.
@@ -553,10 +562,193 @@ def test_a_command_this_computer_does_not_have_leaves_its_models_not_known_too(t
     assert "a-program-this-computer-does-not-have" in run["where_models_ran"][2]["note"]
 
 
-def test_what_the_two_commands_printed_is_kept_in_the_runs_folder_as_it_was(tmp_path, installation):
+@pytest.mark.parametrize("command", ["", "   ", "sh -c 'nvidia-smi"])
+def test_a_command_that_is_none_or_cannot_be_read_as_one_leaves_its_models_not_known_too(
+    tmp_path, installation, command
+):
+    code, run = asked(tmp_path, Containers(tmp_path), f"--gpu-processes={command}")
+
+    assert code == 0
+    assert [model["ran_on"] for model in run["where_models_ran"]] == ["GPU", "processor", "not known", "not known"]
+
+
+def test_a_command_line_that_is_not_text_does_not_fail_the_run_whose_questions_are_all_asked(tmp_path, installation):
+    # A process's command line may hold any bytes.
+    script = tmp_path / "bytes.py"
+    lines = b"/usr/bin/\xff\xfe service\n" + f"text-embeddings-router --model-id /data/{RERANKING}\n".encode()
+    script.write_text(f"import sys\nsys.stdout.buffer.write({lines!r})\n", encoding="utf-8")
+
+    code, run = asked(tmp_path, Containers(tmp_path), "--gpu-processes", f'"{sys.executable}" "{script}"')
+
+    assert code == 0
+    assert [model["ran_on"] for model in run["where_models_ran"]] == ["GPU", "processor", "GPU", "processor"]
+
+
+def test_a_reranking_or_checking_model_ran_on_the_processor_only_when_a_process_of_this_computer_is_named_with_it(
+    tmp_path, installation
+):
+    containers = Containers(tmp_path)
+    # The checking model's service runs elsewhere, or under another name than the question records give the model.
+    containers.prints["--processes"] = f"COMMAND\n/sbin/init\ntext-embeddings-router --model-id /data/{RERANKING}\n"
+
+    code, run = asked(tmp_path, containers)
+
+    assert code == 0
+    assert run["where_models_ran"][2:] == [
+        {"purpose": "reranking", "model": RERANKING, "ran_on": "GPU"},
+        {"purpose": "checking", "model": CHECKING, "ran_on": "not known",
+         "note": "no process of this computer is started with its name"},
+    ]
+
+
+def test_processes_that_cannot_be_listed_leave_a_model_no_gpu_process_names_not_known(tmp_path, installation):
+    containers = Containers(tmp_path)
+    containers.fails = {"--processes": "ps: unknown option"}
+
+    code, run = asked(tmp_path, containers)
+
+    assert code == 0
+    assert [model["ran_on"] for model in run["where_models_ran"]] == ["GPU", "processor", "GPU", "not known"]
+    assert "ps: unknown option" in run["where_models_ran"][3]["note"]
+
+
+def test_the_runs_folder_keeps_what_the_commands_printed_of_its_models_and_of_other_programs_only_the_name(
+    tmp_path, installation
+):
     containers = Containers(tmp_path)
 
     _, run = asked(tmp_path, containers)
 
     assert (run["folder"] / "ollama_ps.txt").read_text(encoding="utf-8") == containers.prints["--ollama-ps"]
-    assert (run["folder"] / "gpu_processes.txt").read_text(encoding="utf-8") == containers.prints["--gpu-processes"]
+    # Of a process that is none of the run's reranking or checking model, the program alone: never its arguments.
+    assert (run["folder"] / "gpu_processes.txt").read_text(encoding="utf-8") == (
+        f"/usr/bin/ollama\n/usr/bin/dictation\ntext-embeddings-router --model-id /data/{RERANKING} \n"
+    )
+    # Of every process of this computer, only those of the run's reranking and checking model.
+    assert (run["folder"] / "model_processes.txt").read_text(encoding="utf-8") == (
+        f"text-embeddings-router --model-id /data/{RERANKING}\ntext-embeddings-router --model-id /data/{CHECKING}\n"
+    )
+    assert "5ecr3t" not in "".join(file.read_text(encoding="utf-8") for file in run["folder"].iterdir())
+
+
+# A run gone on with ---------------------------------------------------------------------------------------------------
+
+
+def set_for_a_run(file, *settings: str, relevance: str = "0.31", checking: str = "0.62"):
+    """The file `settings` writes once it set `settings` and the two limits on the installation."""
+    named = [argument for setting in settings for argument in ("--setting", setting)]
+    arguments = [*named, "--relevance-limit", relevance, "--checking-limit", checking, "--out", str(file)]
+    assert harness.main(["settings", *arguments]) == 0
+    return file
+
+
+def interrupted(tmp_path, containers: Containers, *more: str) -> dict:
+    """A run of two repetitions whose second answer was not kept, as one stopped before it: its run.toml and folder."""
+    code, run = asked(tmp_path, containers, *more)
+    assert code == 0
+    answers = run["folder"] / "answers.jsonl"
+    first, _ = answers.read_text(encoding="utf-8").splitlines()
+    answers.write_text(first + "\n", encoding="utf-8")
+    return run
+
+
+def resumed(run: dict, containers: Containers, *more: str) -> tuple[int, dict, int]:
+    """The run gone on with through `ask --resume`: the exit code, its run.toml then and how many answers it keeps."""
+    code = harness.main(["ask", "--resume", str(run["folder"]), *containers.options(), *more])
+    kept = (run["folder"] / "answers.jsonl").read_text(encoding="utf-8").splitlines()
+    return code, tomllib.loads((run["folder"] / "run.toml").read_text(encoding="utf-8")), len(kept)
+
+
+@pytest.fixture
+def one_commit(monkeypatch):
+    """A run is gone on with only at the commit it was asked at."""
+    monkeypatch.setattr(harness, "commit", lambda: "abc1234")
+
+
+@pytest.mark.parametrize(
+    ("now", "differs"),
+    [
+        ({"settings": ["sentences_given=20"]}, "wiki_wide_settings.assistant.sentences_given: 12 then, 20 now"),
+        ({"settings": ["sentences_given=12"], "checking": "0.1"}, "limits.checking.limit: 0.62 then, 0.1 now"),
+    ],
+)
+def test_a_run_is_not_gone_on_with_under_other_settings_or_limits_than_its_folder_says_were_in_force(
+    tmp_path, installation, one_commit, capsys, now, differs
+):
+    containers = Containers(tmp_path)
+    then = set_for_a_run(tmp_path / "then.json", "sentences_given=12")
+    run = interrupted(tmp_path, containers, "--in-force", str(then))
+    set_now = set_for_a_run(tmp_path / "now.json", *now["settings"], checking=now.get("checking", "0.62"))
+
+    code, described, answers = resumed(run, containers, "--in-force", str(set_now))
+
+    # Nothing more is asked, and the folder says what it said.
+    assert (code, answers) == (1, 1)
+    assert (described["wiki_wide_settings"], described["limits"]) == (run["wiki_wide_settings"], run["limits"])
+    assert "resumed" not in described
+    assert differs in capsys.readouterr().err
+
+
+def test_a_run_is_gone_on_with_once_its_settings_and_limits_are_set_again_as_its_folder_says(
+    tmp_path, installation, one_commit
+):
+    containers = Containers(tmp_path)
+    then = set_for_a_run(tmp_path / "then.json", "sentences_given=12")
+    run = interrupted(tmp_path, containers, "--in-force", str(then))
+    # Another run changed the installation in between; this run's settings and limits are set again before it goes on.
+    set_for_a_run(tmp_path / "another.json", "sentences_given=20", relevance="0.9")
+    again = set_for_a_run(tmp_path / "again.json", "sentences_given=12")
+
+    code, described, answers = resumed(run, containers, "--in-force", str(again))
+
+    assert (code, answers) == (0, 2)
+    assert (described["wiki_wide_settings"], described["limits"]) == (run["wiki_wide_settings"], run["limits"])
+    assert len(described["resumed"]) == 1
+
+
+def test_a_run_whose_folder_says_what_was_in_force_is_not_gone_on_with_unless_told_what_is_in_force_now(
+    tmp_path, installation, one_commit, capsys
+):
+    containers = Containers(tmp_path)
+    run = interrupted(tmp_path, containers, "--in-force", str(set_for_a_run(tmp_path / "then.json")))
+
+    code, _, answers = resumed(run, containers)
+
+    assert (code, answers) == (1, 1)
+    assert "--in-force is needed" in capsys.readouterr().err
+
+
+def test_a_run_whose_folder_says_nothing_of_what_was_in_force_is_gone_on_with_as_before(
+    tmp_path, installation, one_commit
+):
+    containers = Containers(tmp_path)
+    run = interrupted(tmp_path, containers)
+
+    code, described, answers = resumed(run, containers)
+
+    assert (code, answers) == (0, 2)
+    assert not {"named_settings", "wiki_wide_settings", "limits"} & set(described)
+
+
+def test_a_run_gone_on_with_keeps_where_a_model_ran_when_it_cannot_be_told_anew(tmp_path, installation, one_commit):
+    containers = Containers(tmp_path)
+    run = interrupted(tmp_path, containers)
+    listed_then = containers.prints["--ollama-ps"]
+    # By now the answering model alone is loaded, and the processes that hold memory of the GPU cannot be listed.
+    containers.prints["--ollama-ps"] = (
+        "NAME        ID              SIZE      PROCESSOR          CONTEXT    UNTIL\n"
+        "qwen3:8b    500a1f067a9f    7.9 GB    41%/59% CPU/GPU    8192       4 minutes from now\n"
+    )
+    containers.fails = {"--gpu-processes": "NVIDIA-SMI has failed"}
+
+    code, described, answers = resumed(run, containers)
+
+    assert (code, answers) == (0, 2)
+    assert described["where_models_ran"] == [
+        {"purpose": "answering", "model": "qwen3:8b", "ran_on": "GPU and processor", "as_listed": "41%/59% CPU/GPU"},
+        *run["where_models_ran"][1:],
+    ]
+    # What was printed then is kept, and what is printed now after it.
+    assert (run["folder"] / "ollama_ps.txt").read_text(encoding="utf-8") == (
+        listed_then + containers.prints["--ollama-ps"]
+    )

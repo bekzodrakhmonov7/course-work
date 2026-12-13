@@ -55,6 +55,8 @@ ONLY_READ = {
 MODEL_OF_LIMIT = {"relevance": "reranking", "checking": "verification"}
 # What `ask --in-force` keeps of the file in the run's folder.
 KEPT = ("in_force_at", "named_settings", "wiki_wide_settings", "limits")
+# What of it must be in force still when a run is gone on with (`ask --resume`).
+COMPARED = ("wiki_wide_settings", "limits")
 
 
 class SettingsRefused(RuntimeError):
@@ -123,6 +125,25 @@ def kept(path: Path) -> dict:
     """What the file `settings --out` wrote says was in force, as a run's folder keeps it."""
     written = json.loads(Path(path).read_text(encoding="utf-8"))
     return {name: written[name] for name in KEPT}
+
+
+def differences(then: dict, now: dict) -> list[str]:
+    """Each value that `then` and `now`, two of what was in force, do not both hold alike, by its place: "<group or
+    limit>.<name>: <value> then, <value> now"."""
+    before, after = dict(_by_place(then)), dict(_by_place(now))
+    return [
+        f"{place}: {json.dumps(before.get(place))} then, {json.dumps(after.get(place))} now"
+        for place in sorted(before.keys() | after.keys())
+        if before.get(place) != after.get(place)
+    ]
+
+
+def _by_place(values: dict, within: str = ""):
+    for name, value in values.items():
+        if isinstance(value, dict):
+            yield from _by_place(value, f"{within}{name}.")
+        else:
+            yield f"{within}{name}", value
 
 
 def _asked(send, path: str, **kwargs):
