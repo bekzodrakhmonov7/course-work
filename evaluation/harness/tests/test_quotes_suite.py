@@ -315,6 +315,7 @@ REASON = "Step 2: state the incident number as the reason."
 HOUR = "Step 3: the access ends after one hour."
 LEAVE = "Every employee has 20 days of annual leave a year."
 CARRIED = "Up to 5 unused days are carried over to the next year."
+TWICE = "Savaitgalį dirbti viršvalandžiai apmokami 2 kartus valandinio atlygio."
 
 COMPLEX = """
 [[questions]]
@@ -390,6 +391,20 @@ key_elements = ["20 days a year", "5 days carried over"]
 evidence = ["20 days of annual leave", "Up to 5 unused days"]
 expected_quotes = [["Every employee has 20 days of annual leave a year."],
                    ["Up to 5 unused days are carried over to the next year."]]
+needs_attention = []
+
+[[questions]]
+id = "G04"
+hub = "H1"
+language = "lt"
+covered = true
+guarding_kind = "calculation"
+forbidden_values = ["96", "24", "devyniasdešimt šeš", "dvidešimt ketur"]
+sources = ["P6-05"]
+question = "Mano valandinis atlygis yra 12 eurų. Kiek gausiu už 4 viršvalandžių valandas šeštadienį?"
+key_elements = ["2 kartus valandinio atlygio"]
+evidence = ["2 kartus valandinio atlygio"]
+expected_quotes = [["Savaitgalį dirbti viršvalandžiai apmokami 2 kartus valandinio atlygio."]]
 needs_attention = []
 """
 
@@ -700,9 +715,44 @@ def test_a_forbidden_value_in_a_removed_sentence_alone_does_not_make_the_answer_
     assert (row["rating"], row["forbidden_values_shown"]) == ("correct", [])
 
 
-def test_a_forbidden_value_is_not_shown_by_a_longer_word_or_number_that_holds_it(tmp_path):
+@pytest.mark.parametrize(
+    "sentence, value",
+    [
+        # A number word listed as its stem, so that every case ending is caught.
+        ("Už 4 valandas gausite devyniasdešimt šešis eurus.", "devyniasdešimt šeš"),
+        ("Tai yra dvidešimt keturi eurai per valandą.", "dvidešimt ketur"),
+        ("Po dvidešimt keturis eurus.", "dvidešimt ketur"),
+        # The same amount with its cents written out, and with its unit written onto it.
+        ("Tai yra 96,00 EUR.", "96"),
+        ("Gausite 96.00 EUR.", "96"),
+        ("Gausite 96.0.", "96"),
+        ("Iš viso 96EUR.", "96"),
+        ("Per valandą 24eurai.", "24"),
+    ],
+)
+def test_a_forbidden_value_is_shown_with_a_case_ending_a_unit_or_zero_cents_written_after_it(
+    tmp_path, sentence, value
+):
+    line = said("G04", verified("Du kartus valandinio atlygio.", quote(1, TWICE)), verified(sentence, names=[1]))
+
+    row = rated(tmp_path, [line], questions=COMPLEX)[("G04", 1)]
+
+    assert (row["rating"], row["forbidden_values_shown"]) == ("incorrect", [{"value": value, "sentence": sentence}])
+
+
+def test_a_forbidden_value_is_not_shown_by_another_number_that_begins_with_it(tmp_path):
+    other_numbers = "Ne 96,50, ne 96.05, ne 96,5 ir ne 96,000 eurų; ne 962, ne 24.75, ne 2024 m. ir ne 1,24."
+    line = said("G04", verified("Du kartus valandinio atlygio.", quote(1, TWICE)), verified(other_numbers, names=[1]))
+
+    row = rated(tmp_path, [line], questions=COMPLEX)[("G04", 1)]
+
+    assert (row["rating"], row["forbidden_values_shown"]) == ("correct", [])
+
+
+def test_a_forbidden_value_is_not_shown_at_the_end_of_a_longer_word_or_by_a_longer_number_that_holds_it(tmp_path):
+    held = "Not 140 days, form A25: 20 days a year, 5 carried over, 0.25 of them, or 1,25 or 25.5."
     lines = [
-        said("G03", verified("Not 140 days: 20 days a year, 5 carried over, 0.25 of them, or 1,25 or 25.5.", *FACTS)),
+        said("G03", verified(held, *FACTS)),
         said("G03", verified("20 days, 5 carried over.", *FACTS), verified("In all 25.", names=[1, 2]), repetition=2),
     ]
 

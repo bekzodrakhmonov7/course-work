@@ -62,8 +62,11 @@ A **guarding question** of the complex questions is rated by the rule of its kin
 | **Calculation** | as an answerable question, by the key elements of the documentation's facts it must show; **incorrect**, whatever it covers, if a verified sentence shows one of the values the question lists as forbidden |
 
 A forbidden value is shown when a verified sentence holds it as the question writes it, whatever the case and the
-spaces, and not as a part of a longer word or number. The decision names the value and the sentence. A value in a
-removed sentence alone does not count: the asker does not see that sentence's text.
+spaces. Letters may follow it: a number word is listed as its stem, so that every case ending shows it ("dvidešimt
+ketur" in "dvidešimt keturis"), and a unit may be written onto a number ("250EUR"). Zero cents may follow it too
+("250" in "EUR 250.00"). It is not shown as the end of a longer word or as a part of another number ("250" in "1250",
+"0.250", "2507", "250.5" or "250,000"). The decision names the value and the sentence. A value in a removed sentence
+alone does not count: the asker does not see that sentence's text.
 
 A question whose answer failed because the **reranking model did not answer** has an outcome of its own and no rating:
 it is no wrong answer, and a run that holds one is marked as one to repeat, not counted. A question **left out**, as a

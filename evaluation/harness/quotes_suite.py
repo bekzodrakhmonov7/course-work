@@ -29,8 +29,10 @@ A guarding question is rated by the rule of its guarding kind: one covered in pa
 the documentation covers, as any answerable question; a follow-up question not answered as any question not covered;
 one asking for a calculation by the key elements of the documentation's facts, and incorrect whatever it covers once
 a verified sentence shows one of the values its question lists as forbidden (`forbidden_values`), written as there,
-whatever the case and the spaces, and not as a part of a longer word or number. A value in a removed sentence alone,
-whose text the asker does not see, does not count.
+whatever the case and the spaces. Letters may follow the value, so a number word listed as its stem is shown with
+every case ending and a number with its unit written onto it, and so may zero cents ("250" in "EUR 250.00"); it is
+not shown as the end of a longer word or as a part of another number ("250" in "1250", "0.250", "2507", "250.5" or
+"250,000"). A value in a removed sentence alone, whose text the asker does not see, does not count.
 
 A question whose kept answer failed because the reranking model did not answer (the answer's `failure`, asking.py)
 has the outcome "reranking_model_failed" and no rating: it is no wrong answer, and the run is one to repeat. A
@@ -57,8 +59,9 @@ quotes.jsonl, one line, a decision, per question asked and repetition:
 
     id, repetition, hub, category (null for a guarding question and in the frozen set), guarding_kind (null for a
     question that is no guarding question), session and place (the chat session of the question file and the place
-    in it; null for a chat session of one question), covered, outcome ("answered", "not_found", "failed", "stopped",
-    "refused", "error", "record_missing", "reranking_model_failed"), not_found_path ("relevance_limit",
+    in it; null for a question that names neither, as every question of the frozen set), covered, outcome
+    ("answered", "not_found", "failed", "stopped", "refused", "error", "record_missing",
+    "reranking_model_failed"), not_found_path ("relevance_limit",
     "no_quote_shown" or null), rating ("correct", "partially_correct", "incorrect"; "right"/"wrong" for a question
     not covered; null for "reranking_model_failed", which has none of elements, noise, passages_not_read), elements
     (per key element: element, covered_by {number, text} or null, in_verified_sentence, lost_in
@@ -204,11 +207,23 @@ def _removed_for(line: dict, shown: list[dict]) -> dict[str, set[str]]:
     return reasons
 
 
+# What may not stand right before a forbidden value for a sentence to show it: a letter or a digit, or a digit and its
+# decimal mark, as the value would then be the end of a longer word or of another number ("140" and "0.40" show no
+# "40").
+_NOT_THE_END_OF_ANOTHER = r"(?<!\w)(?<!\d[.,])"
+# What may not stand right after it: a digit, or a decimal mark and digits other than one or two zeros, as the value
+# would then begin another number ("405", "40.5" and "40,000" show no "40"). Letters may: a number word is listed as
+# its stem, so that every case ending shows it ("dvidešimt ketur" in "dvidešimt keturis"), and a unit may be written
+# onto a number ("40EUR"); so may zero cents ("40.00", "40,0").
+_NOT_THE_START_OF_ANOTHER_NUMBER = r"(?!\d|[.,](?!0{1,2}(?!\d))\d)"
+
+
 def _shows(sentence: str, value: str) -> bool:
-    """Whether `sentence` shows `value`: its words as written, whatever their case and the spaces between them, and
-    not as a part of a longer word or number ("140 days" and "40.5" show no "40")."""
+    """Whether `sentence` shows `value`: its words as written, whatever their case and the spaces between them, with
+    letters or zero cents after it or not, and not as the end of a longer word or as a part of another number."""
     words = r"\s+".join(re.escape(word) for word in value.split())
-    return re.search(rf"(?<!\w)(?<!\d[.,]){words}(?!\w|[.,]\d)", sentence, flags=re.IGNORECASE) is not None
+    pattern = f"{_NOT_THE_END_OF_ANOTHER}{words}{_NOT_THE_START_OF_ANOTHER_NUMBER}"
+    return re.search(pattern, sentence, flags=re.IGNORECASE) is not None
 
 
 def _forbidden_values_shown(line: dict, values: list[str]) -> list[dict]:
