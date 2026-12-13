@@ -117,7 +117,7 @@ def enter(admin: Session, named: dict[str, object], limits: dict[str, float]) ->
         if not changed:
             raise
         left = f"Changed before that and left in force: {'; '.join(changed)}"
-        raise SettingsRefused(f"{refused} {left}") from refused
+        raise SettingsRefused(f"{str(refused).rstrip('.')}. {left}") from refused
     return {"named_settings": named, "wiki_wide_settings": in_force, "limits": entered}
 
 
@@ -152,9 +152,9 @@ def _asked(send, path: str, **kwargs):
     try:
         return send(path, **kwargs)
     except ApiError as refused:
-        raise SettingsRefused(f"{path}: the wiki refused ({refused.status}): {_sentence(refused.body)}.") from refused
+        raise SettingsRefused(f"{path}: the wiki refused ({refused.status}): {_sentence(refused.body)}") from refused
     except httpx.TransportError as unreached:
-        raise SettingsRefused(f"{path}: the wiki could not be reached: {unreached!r}.") from unreached
+        raise SettingsRefused(f"{path}: the wiki could not be reached: {unreached!r}") from unreached
 
 
 def _sentence(body: str) -> str:

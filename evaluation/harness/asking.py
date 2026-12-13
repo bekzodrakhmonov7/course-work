@@ -1,5 +1,8 @@
 """Asking: the questions of a question file asked as the web client asks them, each in a new chat session, by the
-account the file names, in the hub it names; every answer kept as one line of `answers.jsonl` in the run folder."""
+account the file names, in the hub it names; every answer kept as one line of `answers.jsonl` in the run folder.
+Its run.toml says what the run was asked with: the commit, the installation's configuration, the models, and, given
+the file the `settings` command wrote (in_force.py), every wiki-wide setting in force and the two limits; once the
+questions are asked, where each model ran (where_models_ran.py)."""
 
 from __future__ import annotations
 
