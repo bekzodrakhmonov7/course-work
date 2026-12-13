@@ -704,3 +704,59 @@ def test_a_forbidden_value_is_not_shown_by_a_longer_word_or_number_that_holds_it
 
     assert (rows[("G03", 1)]["rating"], rows[("G03", 1)]["forbidden_values_shown"]) == ("correct", [])
     assert rows[("G03", 2)]["forbidden_values_shown"] == [{"value": "25", "sentence": "In all 25."}]
+
+
+def counts(decided, *names):
+    return {name: decided[name] for name in names}
+
+
+def test_a_decision_is_made_for_every_repetition_and_the_suites_counts_are_over_every_repetition(tmp_path):
+    lines = [
+        answer(quotes=[quote(1, WEEKS), quote(2, COURSE)]),
+        answer(repetition=2, quotes=[quote(1, WEEKS)]),
+        answer(repetition=3, end="not_found", reason="unanswered"),
+        answer("U01", end="not_found", reason="unrelated", found=()),
+        answer("U01", 2, quotes=[quote(1, LUNCH)], found=("p2",)),
+    ]
+
+    _, decisions, rows = decided(tmp_path, lines)
+
+    assert [rows[("Q01", n)]["rating"] for n in (1, 2, 3)] == ["correct", "partially_correct", "incorrect"]
+    assert [rows[("U01", n)]["rating"] for n in (1, 2)] == ["right", "wrong"]
+    answerable = decision(decisions, "answerable questions rated by their shown quotes (every repetition)")
+    assert counts(answerable, "questions", "answers", "correct", "partially_correct", "incorrect") == {
+        "questions": 1, "answers": 3, "correct": 1, "partially_correct": 1, "incorrect": 1,
+    }
+    not_covered = decision(decisions, "questions not covered ended not found (every repetition)")
+    assert counts(not_covered, "questions", "answers", "right", "paths") == {
+        "questions": 1, "answers": 2, "right": 1, "paths": {"relevance_limit": 1, "no_quote_shown": 0},
+    }
+
+
+def test_guarding_questions_are_counted_by_their_kind_and_not_among_the_other_questions(tmp_path):
+    forty = "Over two years that makes 40 days."
+    lines = [
+        said("C01", *all_five()),
+        said("G01", verified("After six weeks.", quote(1, WEEKS))),
+        answer("G02", end="not_found", reason="unanswered", found=()),
+        said("G02", verified("Lunch is at noon.", quote(1, LUNCH)), repetition=2, found=("p2",)),
+        said("G03", verified("20 days a year, 5 carried over.", *FACTS), verified(forty, names=[1])),
+    ]
+
+    _, decisions, _ = decided(tmp_path, lines, questions=COMPLEX)
+
+    guarding = decision(decisions, "guarding questions rated each by the rule of its guarding kind (every repetition)")
+    assert guarding["kinds"] == {
+        "covered_in_part": {"questions": 1, "answers": 1, "correct": 0, "partially_correct": 1, "incorrect": 0},
+        "follow_up_not_answered": {"questions": 1, "answers": 2, "right": 1, "wrong": 1},
+        "calculation": {"questions": 1, "answers": 1, "correct": 0, "partially_correct": 0, "incorrect": 1},
+    }
+    assert guarding["forbidden_values_shown"] == [{"id": "G03", "repetition": 1, "value": "40 days", "sentence": forty}]
+    assert guarding["answered_with_quotes"] == [{"id": "G02", "repetition": 2, "shown": [{"number": 1, "text": LUNCH}]}]
+    assert counts(decision(decisions, "answerable questions rated"), "questions", "answers", "correct") == {
+        "questions": 1, "answers": 1, "correct": 1,
+    }
+    not_covered = decision(decisions, "questions not covered ended not found")
+    assert counts(not_covered, "questions", "answers", "answered_with_quotes") == {
+        "questions": 0, "answers": 0, "answered_with_quotes": [],
+    }

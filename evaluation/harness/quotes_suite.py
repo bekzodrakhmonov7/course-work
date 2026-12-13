@@ -50,11 +50,16 @@ from evaluation.harness.measures import REMOVAL_REASONS
 from evaluation.harness.passages import key_of
 from evaluation.harness.sentences_given import FILE as SENTENCES_GIVEN
 from evaluation.harness.suites import SuiteRefused, read_asked, run_suite
-from evaluation.questions.check_questions import expected_quote_problems
+from evaluation.questions.check_questions import GUARDING_KINDS, expected_quote_problems
 
 # The not-found path by the record's reason (course_work.models.NotFoundReason).
 NOT_FOUND_PATHS = {"unrelated": "relevance_limit", "unanswered": "no_quote_shown"}
 RATINGS = ("correct", "partially_correct", "incorrect")
+# The ratings of a question not covered.
+NOT_COVERED_RATINGS = ("right", "wrong")
+# The guarding kind whose questions are not covered, and so rated right or wrong; those of the other two are
+# answerable (check_questions.GUARDING_KINDS).
+FOLLOW_UP_NOT_ANSWERED = "follow_up_not_answered"
 
 # Where an uncovered key element was lost (`lost_in`), and what each value tells of the two stages before showing:
 # whether the element was among the sentences of the passages found, and among the sentences given; None where the
@@ -274,6 +279,25 @@ def _refusals(lines: list[dict], questions: dict[str, dict]) -> list[str]:
     return problems
 
 
+def _counted(rows: list[dict], ratings: tuple[str, ...]) -> dict:
+    """How many questions the decisions `rows` are of, how many answers they are, and how many of each of `ratings`."""
+    of_each = Counter(r["rating"] for r in rows)
+    return {
+        "questions": len({r["id"] for r in rows}),
+        "answers": len(rows),
+        **{rating: of_each[rating] for rating in ratings},
+    }
+
+
+def _answered_with_quotes(rows: list[dict]) -> list[dict]:
+    """The decisions of `rows` whose question is not covered and whose answer showed a quote, each with its quotes."""
+    return [
+        {"id": r["id"], "repetition": r["repetition"], "shown": r["shown"]}
+        for r in rows
+        if not r["covered"] and r["shown"]
+    ]
+
+
 def quotes_suite(asked: Path, *, questions_path: Path | None = None) -> tuple[dict, list[dict], dict[str, object]]:
     """Rates every answer of the ask run `asked` against the expected quotes of its question file (the run's own
     unless `questions_path`). Returns the conditions, the decisions and the evidence (quotes.jsonl)."""
@@ -297,30 +321,42 @@ def quotes_suite(asked: Path, *, questions_path: Path | None = None) -> tuple[di
     rows = [decide(line, questions[line["id"]], read["texts"], rebuilt) for line in lines]
 
     reranking_failures = [r for r in rows if r["outcome"] == RERANKING_FAILURE]
-    first = [r for r in rows if r["repetition"] == 1 and r["rating"] is not None]
-    answerable = [r for r in first if r["covered"]]
-    uncovered = [r for r in first if not r["covered"]]
-    ratings = Counter(r["rating"] for r in answerable)
+    # The counts are over every repetition; a question that failed for the reranking model has no rating to count,
+    # and a guarding question is counted with those of its guarding kind, apart from the others.
+    rated = [r for r in rows if r["rating"] is not None]
+    guarding = [r for r in rated if r["guarding_kind"] is not None]
+    answerable = [r for r in rated if r["covered"] and r["guarding_kind"] is None]
+    uncovered = [r for r in rated if not r["covered"] and r["guarding_kind"] is None]
     paths = Counter(r["not_found_path"] for r in uncovered if r["rating"] == "right")
     decisions = [
         {
-            "criterion": "answerable questions rated by their shown quotes (first repetition)",
+            "criterion": "answerable questions rated by their shown quotes (every repetition)",
             "passed": None,
-            "questions": len({r["id"] for r in answerable}),
-            "answers": len(answerable),
-            **{rating: ratings[rating] for rating in RATINGS},
+            **_counted(answerable, RATINGS),
         },
         {
-            "criterion": "questions not covered ended not found (first repetition)",
+            "criterion": "questions not covered ended not found (every repetition)",
             "passed": None,
-            "questions": len(uncovered),
-            "right": sum(r["rating"] == "right" for r in uncovered),
+            **_counted(uncovered, NOT_COVERED_RATINGS),
             "paths": {p: paths[p] for p in NOT_FOUND_PATHS.values()},
-            "answered_with_quotes": [
-                {"id": r["id"], "repetition": r["repetition"], "shown": r["shown"]}
-                for r in rows
-                if not r["covered"] and r["shown"]
+            "answered_with_quotes": _answered_with_quotes(uncovered),
+        },
+        {
+            "criterion": "guarding questions rated each by the rule of its guarding kind (every repetition)",
+            "passed": None,
+            "kinds": {
+                kind: _counted(
+                    [r for r in guarding if r["guarding_kind"] == kind],
+                    NOT_COVERED_RATINGS if kind == FOLLOW_UP_NOT_ANSWERED else RATINGS,
+                )
+                for kind in GUARDING_KINDS
+            },
+            "forbidden_values_shown": [
+                {"id": r["id"], "repetition": r["repetition"], **shown}
+                for r in guarding
+                for shown in r.get("forbidden_values_shown", [])
             ],
+            "answered_with_quotes": _answered_with_quotes(guarding),
         },
         {
             "criterion": "sentences given rebuilt and matching the record (every repetition)",
