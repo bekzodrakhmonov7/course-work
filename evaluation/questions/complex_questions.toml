@@ -3,7 +3,7 @@
 # Asked over the same fixture (../fixture/fixture.toml), as it is: every key element's evidence stands word for word in
 # the current version of a page or attachment its question names.
 #
-# 48 answerable questions, each of one category, and 10 guarding questions, in 39 chat sessions; account "newcomer".
+# 48 answerable questions, each of one category, and 10 guarding questions, in 41 chat sessions; account "newcomer".
 # Checked by: python3 check_questions.py --questions complex_questions.toml --counts complex
 #
 # The fields are those of the frozen file (the legend at the head of questions.toml), without accepted_variants, and:
