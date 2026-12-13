@@ -1,12 +1,13 @@
 """Answers built from quotes (docs/adr/0023; GLOSSARY "Quote", "Quote number", "Verified sentence", "Removed sentence").
 
 The passages found are cut into sentences; the reranking model scores each against the question, and the best are
-given to the answering model, numbered from 1 in order of score: their numbers are the quote numbers. The answer the
-model writes is held back and cut into sentences as it arrives, and each whole sentence is judged in turn: one naming
-no quote given is dropped, never shown; one naming at least one becomes a part of the answer, with its quotes not shown
-before: a verified sentence, or a removed sentence, whose quotes stand alone, if it holds a number they do not (the
-number rule) or its meaning does not follow from them by the checking model (the checking limit). A removed sentence
-whose quotes were all shown before is no part: the question record alone keeps it.
+given to the answering model, numbered from 1 in order of score: their numbers are the quote numbers (`given`, the
+one module that says what the answering model is given). The answer the model writes is held back and cut into
+sentences as it arrives, and each whole sentence is judged in turn: one naming no quote given is dropped, never shown;
+one naming at least one becomes a part of the answer, with its quotes not shown before: a verified sentence, or a
+removed sentence, whose quotes stand alone, if it holds a number they do not (the number rule) or its meaning does not
+follow from them by the checking model (the checking limit). A removed sentence whose quotes were all shown before is
+no part: the question record alone keeps it.
 """
 
 from __future__ import annotations
@@ -18,16 +19,12 @@ from typing import Literal, Protocol, Sequence
 from course_work.models import QuestionRecord
 from course_work.schemas import ChatSource
 from course_work.services.ai.tei import ModelUnreachable
-from course_work.services.search_index import Passage, words
+from course_work.services.search_index import words
 
 from .ai_retrieval import quote_numbers, without_quote_numbers
-from .sentences import complete_sentences, sentences
+from .sentences import complete_sentences
 
 logger = logging.getLogger(__name__)
-
-
-class Reranking(Protocol):
-    async def scores(self, query: str, texts: Sequence[str]) -> list[float]: ...
 
 
 class Checking(Protocol):
@@ -36,31 +33,13 @@ class Checking(Protocol):
 
 @dataclass(frozen=True)
 class SentenceGiven:
-    """A sentence of a passage found, as given to the answering model: its text word for word, the source of its
-    passage, and the reranking model's score of it against the question."""
+    """A sentence given to the answering model, as an answer quotes it: its text word for word, the source of its
+    passage, and the reranking model's score of it. Its quote number is its place among the sentences given, from 1
+    (`given.Sentence.number`)."""
 
     text: str
     source: ChatSource
     score: float
-
-
-async def sentences_given(
-    reranking: Reranking, question: str, passages: Sequence[Passage], sources: Sequence[ChatSource], count: int
-) -> list[SentenceGiven]:
-    """The `count` sentences of `passages` (each with its source in `sources`) that the reranking model scores best
-    against `question`, best first, so that the first is quote number 1. A sentence found twice, as in the overlap of
-    two passages, counts once, with the passage it was first found in. Raises what reaching the reranking model raises
-    (`tei.ModelUnreachable`)."""
-    found: dict[str, ChatSource] = {}
-    for passage, source in zip(passages, sources):
-        for text in sentences(passage.text):
-            found.setdefault(text, source)
-    if not found:
-        return []
-    texts = list(found)
-    scores = await reranking.scores(question, texts)
-    best = sorted(range(len(texts)), key=lambda i: -scores[i])[:count]
-    return [SentenceGiven(texts[i], found[texts[i]], scores[i]) for i in best]
 
 
 def quote(given: SentenceGiven, number: int) -> ChatSource:

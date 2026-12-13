@@ -1,7 +1,7 @@
-"""AI Retrieval Logic — find the passages for a question and stream LLM answers.
+"""AI Retrieval Logic — the prompt the answering model is sent for a question, and its answer as it streams.
 
 Separated from the chat router: this module knows nothing about SSE or
-message persistence.
+message persistence. What the model is given, the passages found and the sentences of them, is `given`'s to say.
 """
 
 import re
@@ -16,18 +16,16 @@ from langchain_core.messages.ai import add_usage
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from course_work.database import asker_of
 from course_work.models import (
     Attachment,
     AttachmentVersion,
     ChatMessage,
     ChatMessageRole,
-    ChatSession,
     Page,
     PageVersion,
 )
 from course_work.schemas import ChatSource, attachment_of
-from course_work.services.search_index import Found, Passage, SearchIndex
+from course_work.services.search_index import Passage
 
 # The version of the wording of `SYSTEM_PROMPT_TEMPLATE`, kept in each question record a model answered: raised by hand
 # whenever the wording changes (tests/test_prompt_version.py pins the wording to it).
@@ -152,6 +150,12 @@ def _exchanges(history: list[ChatMessage]) -> list[tuple[ChatMessage, ChatMessag
     ]
 
 
+def earlier_questions(history: list[ChatMessage]) -> list[str]:
+    """The asker's questions of the earlier exchanges of `history`, oldest first; a question that got no answer is
+    none of them."""
+    return [question.content for question, _ in _exchanges(history)]
+
+
 def _data(text: str, datamarking: bool) -> str:
     return datamarked(text) if datamarking else text
 
@@ -230,8 +234,9 @@ async def _version_numbers(
     return {row.id: row.version_number for row in result}
 
 
-async def _passages_to_sources(session: AsyncSession, passages: list[Passage]) -> list[ChatSource]:
-    """Turn found passages into ChatSource schemas with page titles and file names."""
+async def sources_of(session: AsyncSession, passages: list[Passage]) -> list[ChatSource]:
+    """The passages found as sources, one to each in their order: ChatSource schemas with page titles, file names and
+    version numbers added, read as `session` may read them."""
     page_ids = {passage.page_id for passage in passages}
     attachment_ids = {passage.attachment_id for passage in passages if passage.attachment_id}
 
@@ -276,35 +281,6 @@ async def _passages_to_sources(session: AsyncSession, passages: list[Passage]) -
             )
         )
     return sources
-
-
-async def retrieve_context(
-    search_index: SearchIndex,
-    session: AsyncSession,
-    query: str,
-    chat_session: ChatSession,
-) -> tuple[Found, list[ChatSource]]:
-    """AI Retrieval Logic: find the passages of the hub of `chat_session` relevant to `query`, best first.
-
-    They are what the search index gives: the best of the search by meaning and
-    the word search joined, with what each held before the joining (`SearchIndex.search`).
-
-    Access is the caller's to decide: the question comes from a chat session,
-    which is only found while its owner is a member of its hub. The search
-    index looks in the hubs it is told to (see docs/adr/0002), and itself
-    leaves out an archived hub's passages, a deleted page's and those of
-    versions no longer current (FR-10). Returns (passages,
-    sources), where sources are the same passages as ChatSource schemas with
-    page titles and file names added.
-
-    The database is told who asks and in which chat session (SR-04): its rules give the passages of that chat
-    session's hub alone, even should the hub asked for here be another.
-    """
-    passages = await search_index.search(
-        query, [chat_session.hub_id], asker=asker_of(session), chat_session=chat_session.id
-    )
-    sources = await _passages_to_sources(session, passages)
-    return passages, sources
 
 
 @dataclass
