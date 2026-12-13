@@ -199,6 +199,11 @@ def rebuild(folder: Path, command: str = DEFAULT_API_PYTHON) -> dict:
         "answers": {key_of(a): checked(a, read["rebuilt"][key_of(a)]) for a in answers if key_of(a) in read["rebuilt"]},
         "errors": read["errors"],
     }
+    # A run counts only if the rebuild matches every record: every answer that has one was rebuilt, and none differs.
+    written["matched_every_record"] = all(
+        request["key"] in written["answers"] and not written["answers"][request["key"]]["mismatches"]
+        for request in requests_of(answers, identifiers)
+    )
     (folder / FILE).write_text(json.dumps(written, indent=2, ensure_ascii=False), encoding="utf-8")
     return written
 

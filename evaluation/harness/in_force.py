@@ -18,6 +18,7 @@ A refusal ends the command with 1, so that the run asks nothing.
 from __future__ import annotations
 
 import json
+import math
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -106,9 +107,10 @@ def _sentence(body: str) -> str:
 
 
 def _held(wanted: dict[str, object], held: dict[str, object]) -> None:
-    """Refuses when the wiki does not hold a value as the run named it."""
+    """Refuses when the wiki does not hold a value as the run named it; a number may come back a hair off."""
     for name, value in wanted.items():
-        if held[name] != value:
+        numbers = all(isinstance(one, (int, float)) and not isinstance(one, bool) for one in (value, held[name]))
+        if not (math.isclose(value, held[name], rel_tol=1e-9) if numbers else held[name] == value):
             raise SettingsRefused(f"{name} was set to {value!r}, but the wiki holds {held[name]!r}")
 
 
