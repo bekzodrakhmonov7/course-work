@@ -6,7 +6,8 @@ and once the answering model was asked, its `found` keeps only the passages that
 passage found that gave none is in no list of it. So a script given to Python in the API container, as the candidates
 script is (candidates.py), asks the assistant's own module of what the answering model is given
 (`course_work.services.rag.given`) again for the answer's question, as its asker in its own chat session, with the
-installation's search index and reranking model and the numbers in force there, the assistant's wiki-wide settings.
+installation's search index and reranking model and the numbers in force there, the assistant's wiki-wide settings:
+the run folder keeps none of them, so they are those of the answer only while unchanged since the run.
 The module searches, cuts, deduplicates, reranks and numbers as it did for the answer, and the script repeats none of
 its steps (spec "complex questions", "One place that knows what the answering model is given"). What the module
 cannot know again, how many sentences survived the cut of the prompt's limit, is taken from the record: as many as it
@@ -172,7 +173,9 @@ def _in_order_within(part: list[str], whole: list[str]) -> bool:
 
 def checked(answer: dict, rebuilt: dict) -> dict:
     """The rebuild of `answer` checked against its record: the passages found, the sentences the answering model was
-    given (none when it was not asked; those within the record's scores otherwise) and the mismatches found."""
+    given (none when it was not asked; those within the record's scores otherwise) and the mismatches found. A rebuild
+    asked with how many sentences survived the cut of the prompt's limit (`requests_of`) arrives cut by the module;
+    the cut to the record's scores made here shortens only one asked without it."""
     asked = answer.get("model") is not None
     found = [p["passage_id"] for p in rebuilt["found"]]
     recorded = [p["passage_id"] for p in answer.get("found") or []]

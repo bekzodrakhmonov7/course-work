@@ -2,11 +2,12 @@
 
 The passages found are cut into sentences; the reranking model scores each against the question, and the best are
 given to the answering model, numbered from 1 in order of score: their numbers are the quote numbers (`given`, the
-one module that says what the answering model is given). The answer the model writes is held back and cut into sentences as it arrives, and each whole sentence is judged in turn: one naming
-no quote given is dropped, never shown; one naming at least one becomes a part of the answer, with its quotes not shown
-before: a verified sentence, or a removed sentence, whose quotes stand alone, if it holds a number they do not (the
-number rule) or its meaning does not follow from them by the checking model (the checking limit). A removed sentence
-whose quotes were all shown before is no part: the question record alone keeps it.
+one module that says what the answering model is given). The answer the model writes is held back and cut into
+sentences as it arrives, and each whole sentence is judged in turn: one naming no quote given is dropped, never shown;
+one naming at least one becomes a part of the answer, with its quotes not shown before: a verified sentence, or a
+removed sentence, whose quotes stand alone, if it holds a number they do not (the number rule) or its meaning does not
+follow from them by the checking model (the checking limit). A removed sentence whose quotes were all shown before is
+no part: the question record alone keeps it.
 """
 
 from __future__ import annotations

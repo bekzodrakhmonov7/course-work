@@ -46,7 +46,12 @@ class Numbers:
 @dataclass(frozen=True)
 class Sentence:
     """A sentence given to the answering model: its quote number, its text word for word, the passage found it was cut
-    from, and the reranking model's score of it against the question as searched."""
+    from, and the reranking model's score of it against the question as searched.
+
+    Today the quote number is the sentence's place among `Given.sentences`, the first being 1, before the cut of the
+    prompt's limit and after it. The prompt (`ai_retrieval.stream_answer`) and the answer's checks (`quotes.Answer`)
+    are handed the sentences in that order and number them by their place, so the three agree as long as that holds:
+    a change after which a sentence's number is no longer its place hands `number` on to both."""
 
     number: int
     text: str
