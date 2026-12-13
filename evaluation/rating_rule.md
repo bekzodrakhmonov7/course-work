@@ -76,14 +76,44 @@ question before it in its chat session failed twice, was never asked: it gets no
 taken over all of them. A run holding an answer replayed from answer memory is refused: `ask` empties answer memory
 before every repetition.
 
-## 3. What is reported beside the rating (the `summary` command)
+## 3. What is reported beside the rating (the `summary` and `compare` commands)
 
-Per model, and for the Lithuanian hub H6 apart: the shares of correct, partially correct and incorrect answerable
-questions; where an uncovered key element was lost – not in the passages found, not among the sentences given (the
-reranking model, rebuilt by `sentences-given`), or given but not shown (the answering model); the uncovered questions
-ended "not found" and by which path; the mean noise; the removed sentences by reason (`number`, `checking`,
-`unchecked`); the agreement between repetitions; the median and 90th-percentile first-words and total times; and
-whether correct reaches 80% of the answerable questions.
+Per model and question set, over every repetition, for the set whole and for the Lithuanian hub H6 apart: the shares
+of correct, partially correct and incorrect answerable questions; the second figure, the key elements covered by a
+verified sentence; where an uncovered key element was lost – not in the passages found, not among the sentences given
+(the reranking model, rebuilt by `sentences-given`), or given but not shown (the answering model) – and the fourth
+stage, shown with every sentence naming it removed, by reason; the uncovered questions ended "not found" and by which
+path; the mean noise; the removed sentences by reason (`number`, `checking`, `unchecked`); the agreement between
+repetitions; the median and 90th-percentile first-words and total times; and whether correct reaches 80% of the
+answerable questions.
+
+The same is given for each **category** of the complex questions, each with the 80% target shown as met or not, and
+for the **guarding questions** as a group of their own, by guarding kind: those covered in part and those asking for
+a calculation are its answerable questions, the follow-up questions not answered its questions not covered. A
+guarding question counts in no figure or target of a category, a hub or its set. A question left out and a question
+that failed because the reranking model did not answer count in no share: how many of each there were is given
+apart, and a run marked to repeat says so at the top of its summary.
+
+**The four figures a candidate is decided by** are given of each set, each category and the guarding questions, over
+every repetition and of each repetition, with the **spread**, the largest value of a repetition less the smallest: the
+correct share and the incorrect share of the answerable questions, the share of them that ended "not found", and the
+share of the questions not covered that were answered (their answer ended as one: not "not found", failed or
+stopped).
+
+`compare` holds a candidate's run against the accepted state's, each on both question sets, and prints each condition
+of "kept" as met or not: the correct share rises in at least one of the candidate's categories and falls in no
+category of the complex questions; and, on the frozen set and on the guarding questions each, the correct share does
+not fall, the incorrect share of answerable questions does not rise, answerable questions do not end "not found" more
+often, and questions not covered are not answered more often. A difference no larger than the baseline's spread of
+the same figure, for the same set, category or guarding group, is no change, for a gain as for a loss. The times of
+both runs stand beside the figures and are no condition.
+
+A run counts only if no question of it failed because the reranking model did not answer and the rebuild of the
+sentences given matches every record. `compare` names of each run, for each question set, its questions, how many
+were left out or failed, and of how many answers the rebuild matches the record and of how many it does not; where a
+run does not count, the line under the conditions says which and why, and does not say that every condition is met.
+It also says, and compares all the same, where the three runs are not of one answering model and where the candidate
+or the baseline does not hold the questions the accepted state holds.
 
 ## 4. Optional: a manual check of the rule on a sample
 
