@@ -76,11 +76,23 @@ def quotes_run(tmp_path, name, rows, *, answering=("anthropic", "claude-haiku-5-
 
 def table(markdown, heading="All hubs but H6", *, of="questions.toml"):
     """The figures of the table under `heading` in the part of the question set `of`: {figure: [one cell per model]}."""
+    cells = cells_of(markdown, heading, of=of)
+    return {cells[0][0]: cells[0][1:], **{c[0]: c[1:] for c in cells[2:]}}
+
+
+def cells_of(markdown, heading, *, of):
+    """The cells of each line of the table under `heading` in the part of the question set `of`."""
     part = markdown.split(f"\n## Question set {of}\n", 1)[1].split("\n## ", 1)[0]
     section = part.split(f"\n### {heading}\n", 1)[1].split("\n#", 1)[0]
     lines = [line for line in section.splitlines() if line.startswith("|")]
-    cells = [[cell.strip() for cell in line.strip("|").split("|")] for line in lines]
-    return {cells[0][0]: cells[0][1:], **{c[0]: c[1:] for c in cells[2:]}}
+    return [[cell.strip() for cell in line.strip("|").split("|")] for line in lines]
+
+
+def decided_by(markdown, model, *, of="questions.toml"):
+    """The figures a candidate is decided by of `model` on the question set `of`: the columns, and by what they are
+    of and the figure, the cells: every repetition, each repetition, the spread."""
+    cells = cells_of(markdown, f"The figures a candidate is decided by: {model}", of=of)
+    return cells[0][2:], {(c[0], c[1]): c[2:] for c in cells[2:]}
 
 
 def written(tmp_path, *folders):
@@ -487,3 +499,64 @@ def test_a_guarding_question_counts_in_no_figure_or_target_of_a_category_a_hub_o
         assert (heading, figures["Answerable questions"], figures["Correct"]) == (heading, ["5"], ["8/10 (80%)"])
         assert (heading, figures["Not covered, ended not found"]) == (heading, ["0/0 (—)"])
         assert (heading, figures["Target: correct ≥ 80% of answerable"]) == (heading, ["met"])
+
+
+def test_the_four_figures_a_candidate_is_decided_by_over_every_repetition_and_each_with_their_spread(tmp_path):
+    rows = []
+    for repetition, follow_up, procedure, part, calculation, not_answered in (
+        (1, "CCCCI", "CC", "CC", "CI", "RW"),
+        (2, "CCCNN", "CC", "CP", "CC", "RR"),
+        (3, "CCCCC", "CI", "CC", "CN", "WW"),
+    ):
+        rows += answers(FOLLOW_UP, follow_up, repetition, category="follow_up")
+        rows += answers(PROCEDURE, procedure, repetition, category="procedure")
+        rows += answers(("G01", "G02"), part, repetition, guarding_kind="covered_in_part")
+        rows += answers(("G03", "G04"), calculation, repetition, guarding_kind="calculation", forbidden=[])
+        rows += answers(("G05", "G06"), not_answered, repetition, guarding_kind="follow_up_not_answered")
+    folder = quotes_run(tmp_path, "B1local-quotes", rows, answering=LOCAL, questions=COMPLEX)
+
+    columns, figures = decided_by(written(tmp_path, folder), "ollama/qwen3:8b", of=COMPLEX)
+
+    assert columns == ["Every repetition", "Repetition 1", "Repetition 2", "Repetition 3", "Spread"]
+    # The spread: the largest value of a repetition less the smallest.
+    assert figures[("category follow_up", "Correct, of the answerable")] == [
+        "12/15 (80%)", "4/5 (80%)", "3/5 (60%)", "5/5 (100%)", "40.0 pp"]
+    assert figures[("category follow_up", "Incorrect, of the answerable")] == [
+        "3/15 (20%)", "1/5 (20%)", "2/5 (40%)", "0/5 (0%)", "40.0 pp"]
+    assert figures[("category follow_up", "Ended not found, of the answerable")] == [
+        "2/15 (13%)", "0/5 (0%)", "2/5 (40%)", "0/5 (0%)", "40.0 pp"]
+    assert figures[("category follow_up", "Answered, of the not covered")] == [
+        "0/0 (—)", "0/0 (—)", "0/0 (—)", "0/0 (—)", "—"]
+    assert figures[("category procedure", "Correct, of the answerable")] == [
+        "5/6 (83%)", "2/2 (100%)", "2/2 (100%)", "1/2 (50%)", "50.0 pp"]
+    # The set: its categories together, without the guarding questions.
+    assert figures[("the set", "Correct, of the answerable")] == [
+        "17/21 (81%)", "6/7 (86%)", "5/7 (71%)", "6/7 (86%)", "14.3 pp"]
+    # The guarding questions: those covered in part and the calculations answerable, the others not covered.
+    assert figures[("guarding questions", "Correct, of the answerable")] == [
+        "9/12 (75%)", "3/4 (75%)", "3/4 (75%)", "3/4 (75%)", "0.0 pp"]
+    assert figures[("guarding questions", "Incorrect, of the answerable")] == [
+        "2/12 (17%)", "1/4 (25%)", "0/4 (0%)", "1/4 (25%)", "25.0 pp"]
+    assert figures[("guarding questions", "Ended not found, of the answerable")] == [
+        "1/12 (8%)", "0/4 (0%)", "0/4 (0%)", "1/4 (25%)", "25.0 pp"]
+    assert figures[("guarding questions", "Answered, of the not covered")] == [
+        "3/6 (50%)", "1/2 (50%)", "0/2 (0%)", "2/2 (100%)", "100.0 pp"]
+    assert len(figures) == 4 * 4
+
+
+def test_the_four_figures_of_a_run_of_one_repetition_have_no_spread(tmp_path):
+    frozen = frozen_once(tmp_path)
+    more = [row("U03", covered=False, rating="wrong", outcome="failed")]
+    (frozen / "quotes.jsonl").write_text(
+        (frozen / "quotes.jsonl").read_text(encoding="utf-8") + json.dumps(more[0]) + "\n", encoding="utf-8"
+    )
+
+    columns, figures = decided_by(written(tmp_path, frozen), "ollama/qwen3:8b")
+
+    assert columns == ["Every repetition", "Repetition 1", "Spread"]
+    assert figures[("the set", "Correct, of the answerable")] == ["2/6 (33%)", "2/6 (33%)", "—"]
+    assert figures[("the set", "Incorrect, of the answerable")] == ["2/6 (33%)", "2/6 (33%)", "—"]
+    assert figures[("the set", "Ended not found, of the answerable")] == ["1/6 (17%)", "1/6 (17%)", "—"]
+    # Of four questions not covered two ended "not found", one was answered and one failed: only one was answered.
+    assert figures[("the set", "Answered, of the not covered")] == ["1/4 (25%)", "1/4 (25%)", "—"]
+    assert len(figures) == 4

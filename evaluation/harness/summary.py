@@ -26,6 +26,7 @@ import sys
 import tomllib
 from collections import Counter
 from dataclasses import dataclass, field
+from fractions import Fraction
 from pathlib import Path
 
 from evaluation.harness.expected_quotes import normal
@@ -222,6 +223,97 @@ def is_guarding(row: dict) -> bool:
     return row.get("guarding_kind") is not None
 
 
+@dataclass(frozen=True)
+class Share:
+    """`part` of `whole`; a share of nothing has no value."""
+
+    part: int
+    whole: int
+
+    @property
+    def value(self) -> Fraction | None:
+        return Fraction(self.part, self.whole) if self.whole else None
+
+    def __str__(self) -> str:
+        return _share(self.part, self.whole)
+
+
+# The four figures a candidate is decided by (the spec of the complex questions, "Figures a candidate is decided
+# by"), each by the decisions it is a share of and those of them it counts. A question not covered was answered when
+# its answer ended as one: not when it ended "not found", failed or was stopped.
+CORRECT = "Correct, of the answerable"
+INCORRECT = "Incorrect, of the answerable"
+NOT_FOUND = "Ended not found, of the answerable"
+ANSWERED = "Answered, of the not covered"
+DECIDED_BY = {
+    CORRECT: (lambda r: r["covered"], lambda r: r["rating"] == "correct"),
+    INCORRECT: (lambda r: r["covered"], lambda r: r["rating"] == "incorrect"),
+    NOT_FOUND: (lambda r: r["covered"], lambda r: r["outcome"] == "not_found"),
+    ANSWERED: (lambda r: not r["covered"], lambda r: r["outcome"] == "answered"),
+}
+THE_SET = "the set"
+GUARDING = "guarding questions"
+
+
+def category_of(name: str) -> str:
+    """What the figures of the category `name` are said to be of."""
+    return f"category {name}"
+
+
+def decided_by(rows: list[dict]) -> dict[str, Share]:
+    """The four figures a candidate is decided by, of the decisions `rows`."""
+    return {
+        figure: Share(sum(counted(r) for r in rows if of(r)), sum(of(r) for r in rows))
+        for figure, (of, counted) in DECIDED_BY.items()
+    }
+
+
+def by_repetition(rows: list[dict], repetitions: int) -> list[dict[str, Share]]:
+    """The four figures of each repetition of the decisions `rows`, the first repetition first."""
+    return [decided_by([r for r in rows if r["repetition"] == n]) for n in range(1, repetitions + 1)]
+
+
+def spread(shares: list[Share]) -> Fraction | None:
+    """The spread of a figure between repetitions: the largest value of a repetition less the smallest. None where
+    fewer than two repetitions have a value."""
+    values = [share.value for share in shares if share.value is not None]
+    return max(values) - min(values) if len(values) > 1 else None
+
+
+def points(difference: Fraction | None) -> str:
+    """A difference of two shares, in percentage points."""
+    return "—" if difference is None else f"{float(difference) * 100:.1f} pp"
+
+
+def scopes(rows: list[dict]) -> dict[str, list[dict]]:
+    """What the four figures are given of, each with its decisions of `rows`: the set, without its guarding
+    questions; each category it holds; and its guarding questions as a group, where it holds any."""
+    made = {THE_SET: [r for r in rows if not is_guarding(r)]}
+    for name in CATEGORIES:
+        if of_category := [r for r in rows if r.get("category") == name]:
+            made[category_of(name)] = of_category
+    if guarding := [r for r in rows if is_guarding(r)]:
+        made[GUARDING] = guarding
+    return made
+
+
+def _decided_by_table(run: Runs) -> str:
+    """One markdown table of the four figures of a model's runs of a question set: of the set, of each category and
+    of the guarding questions, over every repetition and of each, with the spread."""
+    numbers = range(1, run.repetitions + 1)
+    lines = [
+        "| Of | Figure | Every repetition | " + " | ".join(f"Repetition {n}" for n in numbers) + " | Spread |",
+        "|---" * (run.repetitions + 4) + "|",
+    ]
+    for of, rows in scopes(run.rows).items():
+        every, each = decided_by(rows), by_repetition(rows, run.repetitions)
+        for figure in DECIDED_BY:
+            of_each = [repetition[figure] for repetition in each]
+            cells = [of, figure, every[figure], *of_each, points(spread(of_each))]
+            lines.append("| " + " | ".join(map(str, cells)) + " |")
+    return "\n".join(lines) + "\n"
+
+
 def _table(runs: list[Runs], keep, figures=_figures) -> str:
     """One markdown table, a column per model: the figures of the decisions of each of `runs` that `keep` keeps."""
     columns = {run.model: figures([r for r in run.rows if keep(r)], run.repetitions) for run in runs}
@@ -243,6 +335,9 @@ def _question_set(name: str, runs: list[Runs]) -> str:
         f"### {H6} (Lithuanian)\n\n{_table(runs, lambda r: not is_guarding(r) and r['hub'] == H6)}\n"
         + "".join(f"### Category {c}\n\n{_table(runs, lambda r, c=c: r.get('category') == c)}\n" for c in categories)
         + (f"### Guarding questions\n\n{_table(runs, is_guarding, _guarding_figures)}\n" if any(map(is_guarding, rows)) else "")
+        + "".join(
+            f"### The figures a candidate is decided by: {run.model}\n\n{_decided_by_table(run)}\n" for run in runs
+        )
     )
 
 
