@@ -26,8 +26,8 @@ The file also says what the run changed: beside each named setting's value (`nam
 (`named_settings_before`). The commands that follow `settings` in a run with a rebuild of the search index tell the
 file what they did (`told`, `ALSO_KEPT`): the rebuild and when its work was done (search_index_rebuild.py), and the
 result of each check of the expected quotes made after it, by question file (`checked`, expected_quotes.py).
-`ask --in-force` keeps all of it, and asks nothing while the file says that the rebuild failed for a version or that
-a check failed (`why_nothing_is_asked`).
+`ask --in-force` keeps all of it, and asks nothing while the file says that the rebuild failed for a version, does not
+say for how many it failed, or says that a check failed (`why_nothing_is_asked`).
 """
 
 from __future__ import annotations
@@ -200,12 +200,18 @@ def checked(path: Path, result: dict) -> None:
 
 def why_not_rebuilt(rebuild: dict) -> str | None:
     """Why the search index is not known to be cut under a run's settings throughout after the `rebuild` a file says
-    of: its work was not waited for to its end, or the indexing overview showed it to fail for a version. Nothing
-    for a rebuild whose work was done."""
+    of: its work was not waited for to its end, the versions it failed for were not counted, or it failed for a
+    version. Nothing for a rebuild whose work was done for every version."""
     if "work_done_at" not in rebuild:
         return (
             f"a rebuild of the search index was started at {rebuild.get('started_at')} and its work was not waited "
             "for to its end"
+        )
+    if "versions_not_rebuilt" not in rebuild:
+        return (
+            f"the work of a rebuild of the search index was done at {rebuild['work_done_at']}, but the versions whose "
+            "rebuild failed could not be counted: the search index is not known to be cut under the run's settings "
+            "throughout"
         )
     if count := rebuild.get("versions_not_rebuilt"):
         return (
@@ -217,8 +223,8 @@ def why_not_rebuilt(rebuild: dict) -> str | None:
 
 def why_nothing_is_asked(kept_of_the_file: dict) -> str | None:
     """Why no question may be asked under what the file says (`kept`): a rebuild of the search index whose work was
-    not waited for to its end or that failed for a version, or a check of the expected quotes that failed. Nothing
-    for a file that says neither."""
+    not waited for to its end, whose failures were not counted or that failed for a version, or a check of the
+    expected quotes that failed. Nothing for a file that says neither."""
     if (rebuild := kept_of_the_file.get("rebuild")) and (why := why_not_rebuilt(rebuild)):
         return why
     failed = [check for check in kept_of_the_file.get("expected_quotes_checks", []) if not check["passed"]]

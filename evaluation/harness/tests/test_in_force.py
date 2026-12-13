@@ -3,8 +3,10 @@ the commit and where each model ran: the commands `settings` and `ask` through t
 invented installation and invented container commands."""
 
 import json
+import subprocess
 import sys
 import tomllib
+from pathlib import Path
 
 import httpx
 import pytest
@@ -192,6 +194,8 @@ def installation(monkeypatch) -> Installation:
     monkeypatch.setattr(in_force, "wiki_of", wiki_of)
     monkeypatch.setattr(asking, "wiki_of", wiki_of)
     monkeypatch.setattr(search_index_rebuild, "wiki_of", wiki_of)
+    # Its database holds no rebuild that failed, whenever psql counts them.
+    monkeypatch.setattr(search_index_rebuild, "run_psql", lambda statement, psql: "0\n")
     monkeypatch.setenv("WIKI_EVAL_ADMIN_PASSWORD", PASSWORD)
     return installation
 
@@ -650,7 +654,7 @@ def test_a_run_with_a_rebuild_keeps_the_overlap_before_and_after_when_the_rebuil
         {"passage_overlap_tokens": 50}, {"passage_overlap_tokens": 0},
     )
     assert set(run["rebuild"]) == {
-        "commit", "started_at", "versions", "work_done_at", "versions_not_rebuilt", "versions_ended_unseen",
+        "commit", "uncommitted_outside_evaluation", "started_at", "versions", "work_done_at", "versions_not_rebuilt",
     }
     assert (run["rebuild"]["versions"], run["rebuild"]["versions_not_rebuilt"]) == (412, 0)
     assert run["in_force_at"] <= run["rebuild"]["started_at"] <= run["rebuild"]["work_done_at"] <= run["started"]
@@ -735,14 +739,50 @@ def test_nothing_is_asked_under_a_file_that_says_a_check_of_the_expected_quotes_
     assert "development.toml" not in refusal
 
 
+def git(checkout: Path, *arguments: str) -> str:
+    """What git prints of `arguments` in `checkout`, whatever this computer's own settings of git are."""
+    author = ["-c", "user.name=The thesis author", "-c", "user.email=author@kestrava.example"]
+    done = subprocess.run(
+        ["git", *author, "-c", "commit.gpgsign=false", *arguments], cwd=checkout, capture_output=True, text=True,
+        check=True,
+    )
+    return done.stdout.strip()
+
+
+def committed(checkout: Path, file: str, text: str) -> str:
+    """`text` as `file` of the checkout, committed: the commit the harness then runs on."""
+    (checkout / file).parent.mkdir(parents=True, exist_ok=True)
+    (checkout / file).write_text(text, encoding="utf-8")
+    git(checkout, "add", file)
+    git(checkout, "commit", "--quiet", "--message", f"{file} written")
+    return harness.commit()
+
+
+@pytest.fixture
+def checkout(tmp_path, monkeypatch) -> Path:
+    """The checkout the harness runs on, in place of this repository: a file of the wiki, by which an installation
+    cuts passages, and a question file, at one commit."""
+    root = tmp_path / "checkout"
+    root.mkdir()
+    git(root, "init", "--quiet")
+    monkeypatch.setattr(harness, "ROOT", root)
+    committed(root, "course_work/passages.py", "OVERLAP = 50\n")
+    committed(root, "evaluation/questions/questions.toml", CHECKED)
+    return root
+
+
 def test_a_run_repeated_after_its_check_failed_takes_the_rebuild_over_and_its_folder_says_what_was_changed_for_it(
-    tmp_path, installation
+    tmp_path, installation, checkout
 ):
     # The run that rebuilt set the passage overlap from 50 to 0, and stopped at its check: nothing was asked.
+    rebuilt_at = harness.commit()
     kept_by_the_first = set_for_a_run(tmp_path / "in_force_B1.json", "passage_overlap_tokens=0")
     assert harness.main(["rebuild-search-index", "--in-force", str(kept_by_the_first)]) == 0
     assert expected_quotes_checked(tmp_path, kept_by_the_first, CUT_OTHERWISE) == 1
-    # The run repeated once the new cut of the same evidence is in its question file: the overlap is 0 already.
+    # The run repeated once the new cut of the same evidence is in its question file, which is another commit: the
+    # overlap is 0 already.
+    with_the_new_cut = CHECKED.replace('"We release every two weeks."', '"We release every two weeks.", "We release"')
+    repeated_at = committed(checkout, "evaluation/questions/questions.toml", with_the_new_cut)
     set_for_the_run = set_for_a_run(tmp_path / "in_force_B1b.json", "passage_overlap_tokens=0")
 
     taken_code = harness.main(
@@ -762,6 +802,11 @@ def test_a_run_repeated_after_its_check_failed_takes_the_rebuild_over_and_its_fo
         "named_settings": {"passage_overlap_tokens": 0},
         "named_settings_before": {"passage_overlap_tokens": 50},
     }
+    # It says the commit the passages were cut at and the commit of the run that was asked from them.
+    assert rebuilt_at != repeated_at
+    assert (run["rebuild"]["commit"], run["rebuild"]["taken_over_at_commit"], run["commit"]) == (
+        rebuilt_at, repeated_at, repeated_at,
+    )
     assert [check["passed"] for check in run["expected_quotes_checks"]] == [True]
 
 
@@ -771,12 +816,16 @@ def test_a_run_repeated_after_its_check_failed_takes_the_rebuild_over_and_its_fo
         ({"started_at": "2026-12-13T20:00:05Z", "versions": 412}, "its work was not waited for to its end"),
         (
             {"started_at": "2026-12-13T20:00:05Z", "versions": 412, "work_done_at": "2026-12-13T20:09:00Z",
-             "versions_not_rebuilt": 2, "versions_ended_unseen": 0},
+             "versions_not_rebuilt": 2},
             "the rebuild of 2 versions failed",
+        ),
+        (
+            {"started_at": "2026-12-13T20:00:05Z", "versions": 412, "work_done_at": "2026-12-13T20:09:00Z"},
+            "the versions whose rebuild failed could not be counted",
         ),
     ],
 )
-def test_nothing_is_asked_under_a_file_that_says_the_rebuild_was_not_done_or_failed_for_a_version(
+def test_nothing_is_asked_under_a_file_that_says_the_rebuild_was_not_done_failed_for_a_version_or_was_not_counted(
     tmp_path, installation, capsys, rebuild, said
 ):
     set_for_the_run = set_for_a_run(tmp_path / "in_force.json")

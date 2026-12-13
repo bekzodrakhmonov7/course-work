@@ -11,10 +11,12 @@
 #   3. Only with --rebuild: a rebuild of the search index is started as a system administrator, under the indexing
 #      settings just set, and waited for with no time limit until its work is done in every hub (the harness's
 #      `rebuild-search-index`, which prints how far it has come and stops the run where the rebuild of a version
-#      failed); then the expected quotes of the run's question file, and of every file of --also-check, are checked
-#      against the passages as rebuilt (`expected-quotes --check`). While a check fails nothing is asked: the run
-#      stops once every file is checked, and what the checks found is in the log. With --rebuilt, the same but for
-#      the start: the rebuild an earlier run made is taken over (`rebuild-search-index --taken-from`).
+#      failed, as the installation's database then holds it); then the expected quotes of the run's question file,
+#      and of every file of --also-check, are checked against the passages as rebuilt (`expected-quotes --check`).
+#      While a check fails nothing is asked: the run stops once every file is checked, and what the checks found is
+#      in the log. With --rebuilt, the same but for the start: the rebuild an earlier run made is taken over
+#      (`rebuild-search-index --taken-from`), where this checkout differs from the commit of that rebuild in the
+#      evaluation folder alone, as after a question file was given the new cut of its evidence.
 #   4. The local model is asked, answer memory emptied before every repetition, and its run folder told what is in
 #      force, what was changed for the run (each named setting's value before and after, the rebuild and when its
 #      work was done, the result of each check) and where each model ran (`ask`); then the passages are read
@@ -46,7 +48,8 @@
 #                            --setting passage_overlap_tokens=0, and the expected quotes checked, before the asking
 #   --rebuilt FILE           in place of --rebuild: the file an earlier run with a rebuild kept beside its log. No
 #                            rebuild is started and that run's is taken over, for the second question file after one
-#                            rebuild or a run repeated after its check failed; the expected quotes are checked
+#                            rebuild or a run repeated after its check failed; the expected quotes are checked. Not
+#                            taken over once a file outside the evaluation folder differs from that run's commit
 #   --also-check FILE        with --rebuild or --rebuilt: another question file whose expected quotes are checked
 #                            before the asking, e.g. the other set's; any number of them
 #   --repetitions N          how often the local model is asked each question (default 1)
