@@ -1,5 +1,6 @@
-"""The expected quotes of the answerable questions (spec, "Expected-quote builder"): the sentences of the current
-version of each question's source, cut as the wiki cuts them, that hold a key element's evidence."""
+"""The expected quotes of the answerable questions (spec, "Expected-quote builder and check"): the sentences of the
+current version of every page and attachment a question names, cut as the wiki cuts them, that hold a key element's
+evidence. Through the command, with psql in the database container replaced by a fake."""
 
 import argparse
 import json
@@ -7,11 +8,14 @@ import tomllib
 
 from evaluation.harness.expected_quotes import propose, run_command
 
-PAGE, PAGE_VERSION, ATTACHMENT, ATTACHMENT_PAGE = (f"00000000-0000-0000-0000-00000000000{n}" for n in range(1, 5))
+PAGE, PAGE_VERSION, ATTACHMENT, ATTACHMENT_PAGE, HANDBOOK, HANDBOOK_PAGE = (
+    f"00000000-0000-0000-0000-00000000000{n}" for n in range(1, 7)
+)
 IDENTIFIERS = {
     "items": {
         "P1-03": {"hub": "H1", "kind": "page", "page_id": PAGE, "versions": {"1": PAGE_VERSION}},
         "A3-01": {"hub": "H3", "kind": "attachment", "attachment_id": ATTACHMENT, "page_id": ATTACHMENT_PAGE},
+        "A1-02": {"hub": "H1", "kind": "attachment", "attachment_id": HANDBOOK, "page_id": HANDBOOK_PAGE},
     }
 }
 QUESTIONS = """
@@ -118,14 +122,135 @@ expected_quotes = [["KV-340, Lifetime  = 15 years."]]
 """
 
 
-def test_the_check_refuses_every_expected_quote_that_is_no_current_sentence_of_its_source(tmp_path, capsys):
+def test_the_check_refuses_a_key_element_none_of_whose_expected_quotes_is_a_current_sentence(tmp_path, capsys):
     assert command(tmp_path, check=True, questions=APPROVED) == 1
 
-    err = capsys.readouterr().err
-    assert "Q01: 'Ask Ana' is no sentence of the current version of P1-03" in err
-    assert "Q30: 'KV-340, Lifetime  = 15 years.' is no sentence of the current version of A3-01" in err
-    assert "You get read access" not in err and "Finish Production basics." not in err
+    printed = capsys.readouterr()
+    assert printed.err.splitlines() == [
+        "Q30: none of the expected quotes of key element 1 ('15 years') is a sentence of the current version of "
+        "A3-01: 'KV-340, Lifetime  = 15 years.'"
+    ]
     assert not (tmp_path / "proposal").exists()
+
+
+def test_the_check_notes_an_expected_quote_that_is_no_sentence_while_another_of_its_element_is_one(tmp_path, capsys):
+    approved = APPROVED.replace(
+        "KV-340, Lifetime  = 15 years.", "KV-340, Lifetime = 15 years. KV-340, Battery = lithium."
+    )
+
+    assert command(tmp_path, check=True, questions=approved) == 0
+
+    printed = capsys.readouterr()
+    assert printed.err == ""
+    assert "Noted: Q01: 'Ask Ana' is no sentence of the current version of P1-03" in printed.out
+    assert "You get read access" not in printed.out and "Finish Production basics." not in printed.out
+
+
+UNSETTLED = """
+[[questions]]
+id = "Q01"
+covered = true
+source = "P1-03"
+key_elements = ["after 6 weeks in the team", "after the course Production basics"]
+evidence = ["only after 6 weeks in the team", "the team. Finish"]
+expected_quotes = [["You get read access only after 6 weeks in the team."], []]
+needs_attention = [{element = 1, reason = "crosses_sentences"}]
+"""
+
+
+def test_the_check_refuses_a_key_element_left_without_an_expected_quote(tmp_path, capsys):
+    assert command(tmp_path, check=True, questions=UNSETTLED) == 1
+
+    assert capsys.readouterr().err.splitlines() == [
+        "Q01: key element 2 ('after the course Production basics') has no expected quote"
+    ]
+
+
+SEVERAL = """
+[[questions]]
+id = "C01"
+covered = true
+category = "several_pages"
+sources = ["P1-03", "A1-02"]
+key_elements = ["by the break-glass procedure", "two engineers approve", "for 4 hours", "the request is logged"]
+evidence = ["break-glass", "Two engineers approve", "after 4 hours", "is logged"]
+
+[[questions]]
+id = "G02"
+covered = false
+guarding_kind = "follow_up_not_answered"
+kind = "absent"
+"""
+STORED_SEVERAL = {
+    "P1-03": ["Write access to production is given only by the break-glass procedure. Ask Ana."],
+    "A1-02": [
+        "Open a break-glass request. Two engineers approve it.",
+        "Two engineers approve it. Access ends after 4 hours.",
+    ],
+}
+BY_THE_PROCEDURE = "Write access to production is given only by the break-glass procedure."
+
+
+def test_expected_quotes_are_proposed_from_every_page_and_attachment_a_question_names(tmp_path):
+    psql = FakePsql(STORED_SEVERAL)
+
+    assert command(tmp_path, questions=SEVERAL, psql=psql) == 0
+
+    (query,) = psql.queries
+    assert PAGE in query and HANDBOOK in query and "current_version_id" in query
+    proposal = tomllib.loads((tmp_path / "proposal" / "expected_quotes.toml").read_text(encoding="utf-8"))
+    assert proposal["questions"] == [
+        {
+            "id": "C01",
+            "sources": ["P1-03", "A1-02"],
+            "expected_quotes": [
+                [BY_THE_PROCEDURE, "Open a break-glass request."],
+                ["Two engineers approve it."],
+                ["Access ends after 4 hours."],
+                [],
+            ],
+            "needs_attention": [{"element": 3, "reason": "evidence_not_found"}],
+        }
+    ]
+    assert (tmp_path / "proposal" / "needs_attention.txt").read_text(encoding="utf-8").splitlines() == [
+        "C01 (P1-03, A1-02) key element 4 'the request is logged': evidence_not_found; evidence ['is logged']"
+    ]
+    assert (tmp_path / "questions.toml").read_text(encoding="utf-8") == SEVERAL
+
+
+APPROVED_SEVERAL = SEVERAL.replace(
+    'evidence = ["break-glass", "Two engineers approve", "after 4 hours", "is logged"]',
+    """evidence = ["break-glass", "Two engineers approve", "after 4 hours", "is logged"]
+expected_quotes = [
+    ["Write access to production is given only by the break-glass procedure.", "Open a break-glass request."],
+    ["Two engineers approve it.", "Two engineers approve the request."],
+    ["Access ends after 4 hours."],
+    ["Every request is logged."],
+]""",
+)
+
+
+def test_the_check_passes_expected_quotes_that_are_sentences_of_any_page_or_attachment_the_question_names(
+    tmp_path, capsys
+):
+    stored = {**STORED_SEVERAL, "P1-03": STORED_SEVERAL["P1-03"] + ["Every request is logged."]}
+
+    assert command(tmp_path, check=True, questions=APPROVED_SEVERAL, psql=FakePsql(stored)) == 0
+
+    printed = capsys.readouterr()
+    assert printed.err == ""
+    assert [line for line in printed.out.splitlines() if line.startswith("Noted: ")] == [
+        "Noted: C01: 'Two engineers approve the request.' is no sentence of the current version of P1-03 or A1-02"
+    ]
+
+
+def test_the_check_refuses_an_element_whose_expected_quotes_are_sentences_of_none_of_them(tmp_path, capsys):
+    assert command(tmp_path, check=True, questions=APPROVED_SEVERAL, psql=FakePsql(STORED_SEVERAL)) == 1
+
+    assert capsys.readouterr().err.splitlines() == [
+        "C01: none of the expected quotes of key element 4 ('the request is logged') is a sentence of the current "
+        "version of P1-03 or A1-02: 'Every request is logged.'"
+    ]
 
 
 def test_the_check_passes_an_approved_file_whose_quotes_are_all_current_sentences(tmp_path):

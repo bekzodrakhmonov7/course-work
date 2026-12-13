@@ -229,7 +229,11 @@ class FeatureCounts:
             ),
         }
         missed = [f"{name} is {counts[name]}, not {value}" for name, value in self.exactly.items() if counts[name] != value]
-        missed += [f"{name} is {counts[name]}, fewer than {least}" for name, least in self.at_least.items() if counts[name] < least]
+        missed += [
+            f"{name} is {counts[name]}, fewer than {least}"
+            for name, least in self.at_least.items()
+            if counts[name] < least
+        ]
         missed += [f"no attachment source of the format {f}" for f in self.formats if f not in formats]
         return counts, missed
 
@@ -307,7 +311,11 @@ class Checked:
     problems: list = field(default_factory=list)
 
 
-def check(questions, counts, fixture=os.path.join(HERE, "..", "fixture"), dev=os.path.join(HERE, "..", "..", "measurement")):
+FIXTURE = os.path.join(HERE, "..", "fixture")
+DEVELOPMENT_SET = os.path.join(HERE, "..", "..", "measurement")
+
+
+def check(questions, counts, fixture=FIXTURE, dev=DEVELOPMENT_SET):
     """The question file `questions` checked against the fixture in the folder `fixture` and held to `counts`, that
     file's counts; `dev` is the folder of the development set, whose questions must not look like the file's."""
     fx = tomllib.load(open(os.path.join(fixture, "fixture.toml"), "rb"))
@@ -389,8 +397,8 @@ def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--questions", default=os.path.join(HERE, "questions.toml"), help="the question file to check")
     ap.add_argument("--counts", choices=sorted(COUNTS), default="frozen", help="the counts that file is held to")
-    ap.add_argument("--fixture", default=os.path.join(HERE, "..", "fixture"))
-    ap.add_argument("--dev", default=os.path.join(HERE, "..", "..", "measurement"))
+    ap.add_argument("--fixture", default=FIXTURE)
+    ap.add_argument("--dev", default=DEVELOPMENT_SET)
     a = ap.parse_args(argv)
     checked = check(a.questions, COUNTS[a.counts], a.fixture, a.dev)
     for k, v in checked.counts.items():

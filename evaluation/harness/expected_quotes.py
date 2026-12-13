@@ -1,5 +1,7 @@
-"""The expected quotes of the answerable questions (spec, "Expected-quote builder"): for each key element, the
-sentences of the current version of the question's source that hold its evidence, cut exactly as the wiki cuts them.
+"""The expected quotes of the answerable questions (spec "complex questions", "Expected-quote builder and check"): for
+each key element, the sentences that hold its evidence in the current version of any page or attachment the question
+names, one or more, cut exactly as the wiki cuts them. The check passes a key element when at least one of its expected
+quotes is such a sentence; an expected quote that is none is noted, and the element is refused when none of its is.
 
 The passages are cut by the wiki's own sentence function, imported (`course_work.services.rag.sentences`), and a
 sentence found twice counts once, as the wiki gives it (`quotes.sentences_given`).
@@ -26,7 +28,7 @@ from typing import Callable
 
 from course_work.services.rag.sentences import sentences
 from evaluation.harness.state_check import DEFAULT_PSQL, PsqlFailed, run_psql
-from evaluation.questions.check_questions import expected_quote_problems
+from evaluation.questions.check_questions import expected_quote_problems, sources_of
 
 _ITEM = re.compile(r"[A-Z]\d+-\d+")
 
@@ -55,8 +57,9 @@ def _crosses(passages: list[str], evidence: str) -> bool:
 
 
 def propose(passages: list[str], evidence: list[str], elements: int) -> dict:
-    """The expected quotes of the `elements` key elements of a question whose source's current version is `passages`
-    (their texts in order), each element shown by the `evidence` string of its place: every sentence holding it, its
+    """The expected quotes of the `elements` key elements of a question, `passages` being those of the current version
+    of every page and attachment it names (their texts in order), each element shown by the `evidence` string of its
+    place: every sentence holding it, its
     spaces normalised and its case kept. An element the evidence cannot settle has no expected quote and is marked
     `needs_attention` with the reason: `evidence_not_found`, `crosses_sentences` (only in two adjacent sentences), or
     `in_several_items` (the evidence is not one string per key element, so which string shows which element is the
@@ -138,21 +141,28 @@ def _toml(value) -> str:
     return json.dumps(value, ensure_ascii=False)
 
 
+def _passages_of(question: dict, passages: dict[str, list[str]]) -> list[str]:
+    """The stored passages of the current version of every page and attachment `question` names, in the order named."""
+    return [text for source in sources_of(question) for text in passages[source]]
+
+
 def write_proposal(questions: list[dict], passages: dict[str, list[str]], out: Path) -> int:
     """Writes `expected_quotes.toml`, the proposal, and `needs_attention.txt`, the elements left to the author, into
-    `out`; the number of elements left."""
+    `out`; the number of elements left. A question's expected quotes come from any page or attachment it names."""
     out.mkdir(parents=True, exist_ok=True)
     blocks, listed = [], []
     for q in _answerable(questions):
-        proposed = propose(passages[q["source"]], q["evidence"], len(q["key_elements"]))
+        proposed = propose(_passages_of(q, passages), q["evidence"], len(q["key_elements"]))
         marks = [{"element": m["element"], "reason": m["reason"]} for m in proposed["needs_attention"]]
+        # The pages and attachments are named as the question file names them: the frozen file's one `source`.
+        named = f'source = {_toml(q["source"])}' if "sources" not in q else f'sources = {_toml(sources_of(q))}'
         blocks.append(
-            f'[[questions]]\nid = {_toml(q["id"])}\nsource = {_toml(q["source"])}\n'
+            f'[[questions]]\nid = {_toml(q["id"])}\n{named}\n'
             f"expected_quotes = {_toml(proposed['expected_quotes'])}\nneeds_attention = {_toml(marks)}\n"
         )
         for m in proposed["needs_attention"]:
             line = (
-                f"{q['id']} ({q['source']}) key element {m['element'] + 1} "
+                f"{q['id']} ({', '.join(sources_of(q))}) key element {m['element'] + 1} "
                 f"{q['key_elements'][m['element']]!r}: {m['reason']}; evidence {m['evidence']!r}"
             )
             if "sentences" in m:
@@ -163,18 +173,27 @@ def write_proposal(questions: list[dict], passages: dict[str, list[str]], out: P
     return len(listed)
 
 
-def check(questions: list[dict], passages: dict[str, list[str]]) -> list[str]:
-    """Every expected quote that is no sentence of the current version of its question's source (spaces normalised)."""
-    problems = []
+def check(questions: list[dict], passages: dict[str, list[str]]) -> tuple[list[str], list[str]]:
+    """The key elements refused and the expected quotes noted. A key element passes when at least one of its expected
+    quotes is a sentence of the current version of one of its question's pages or attachments (spaces normalised); an
+    expected quote that is none is noted beside one that is, and the element is refused when none of its is."""
+    refused, noted = [], []
     for q in _answerable(questions):
-        current = {normal(s) for s in current_sentences(passages[q["source"]])}
-        for entry in q.get("expected_quotes", []):
-            problems += [
-                f"{q['id']}: {quote!r} is no sentence of the current version of {q['source']}"
-                for quote in entry
-                if normal(quote) not in current
-            ]
-    return problems
+        current = {normal(s) for s in current_sentences(_passages_of(q, passages))}
+        where = f"the current version of {' or '.join(sources_of(q))}"
+        for n, entry in enumerate(q.get("expected_quotes", [])):
+            element = f"key element {n + 1} ({q['key_elements'][n]!r})"
+            strangers = [quote for quote in entry if normal(quote) not in current]
+            if not entry:
+                refused.append(f"{q['id']}: {element} has no expected quote")
+            elif len(strangers) == len(entry):
+                listed = ", ".join(repr(quote) for quote in strangers)
+                refused.append(
+                    f"{q['id']}: none of the expected quotes of {element} is a sentence of {where}: {listed}"
+                )
+            else:
+                noted += [f"{q['id']}: {quote!r} is no sentence of {where}" for quote in strangers]
+    return refused, noted
 
 
 def run_command(args, run: Callable[[str, str], str] = run_psql) -> int:
@@ -187,14 +206,16 @@ def run_command(args, run: Callable[[str, str], str] = run_psql) -> int:
             print("\n".join(shape), file=sys.stderr)
             return 1
     identifiers = json.loads((Path(args.load) / "identifiers.json").read_text(encoding="utf-8"))
-    sources = sorted({q["source"] for q in _answerable(questions)})
+    sources = sorted({source for q in _answerable(questions) for source in sources_of(q)})
     passages = stored_passages(sources, identifiers, args.psql, run)
     if args.check:
-        problems = check(questions, passages)
-        if problems:
-            print("\n".join(problems), file=sys.stderr)
+        refused, noted = check(questions, passages)
+        for note in noted:
+            print(f"Noted: {note}")
+        if refused:
+            print("\n".join(refused), file=sys.stderr)
             return 1
-        print("Every expected quote is a sentence of its source's current version.")
+        print("Every key element has an expected quote that is a sentence of the current version of what its question names.")
         return 0
     left = write_proposal(questions, passages, Path(args.out))
     print(f"Proposal: {Path(args.out) / 'expected_quotes.toml'}; {left} key element(s) need attention.")
