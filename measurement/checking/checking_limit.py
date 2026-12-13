@@ -19,10 +19,13 @@ import math
 import sys
 
 from course_work.services.ai.tei import CheckingClient, ModelUnreachable
-from measurement.checking import Pair, load_pairs
+from measurement.checking import Pair, PairOfSeveralQuotes, load_pairs
 from measurement.word_search import TEI_PROVIDERS
 
 LANGUAGES = ("en", "lt")
+# How many quotes a sentence of the group of several quotes names: the instructions to the answering model allow a
+# sentence at most three.
+NUMBERS_OF_QUOTES = (2, 3)
 # The limits whose removals are printed; the probabilities run from 0 to 1.
 CANDIDATES = (0.05, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 0.95)
 
@@ -33,28 +36,39 @@ def the_limit(correct: list[float]) -> float:
     return math.floor(round(min(correct) * 10_000, 6)) / 10_000
 
 
-def report(results: list[tuple[Pair, float]], candidates: tuple[float, ...] = CANDIDATES) -> str:
-    """Every pair with its probability, then per language the distortions each candidate limit catches and the correct
-    sentences it loses, then the limit to enter."""
+def _removals(columns: list[tuple[str, list[tuple[str, float]]]], candidates: tuple[float, ...]) -> list[str]:
+    """A line of titles, then a line per candidate limit: for each of `columns`, a title and the kinds and
+    probabilities of its pairs, the distorted sentences the limit removes (caught) and the correct ones (lost)."""
 
     def share(removed: int, of: int) -> str:
         return f"{removed}/{of} {round(100 * removed / of):3d}%" if of else "-"
 
+    lines = [(f"{'limit':>6}  " + "".join(f"{f'{title} caught':<14}{f'{title} lost':<14}" for title, _ in columns)).rstrip()]
+    for limit in candidates:
+        cells = []
+        for _, pairs in columns:
+            for correct in (False, True):
+                of = [p for kind, p in pairs if (kind == "correct") == correct]
+                cells.append(share(sum(p < limit for p in of), len(of)))
+        lines.append((f"{limit:>6.2f}  " + "".join(f"{cell:<14}" for cell in cells)).rstrip())
+    return lines
+
+
+def report(
+    results: list[tuple[Pair, float]],
+    several: list[tuple[PairOfSeveralQuotes, float]] = (),
+    candidates: tuple[float, ...] = CANDIDATES,
+) -> str:
+    """Every pair of one quote with its probability, then per language the distortions each candidate limit catches
+    and the correct sentences it loses, then the limit to enter. After it and apart, the pairs of `several` quotes: each
+    with its probability, then the same counts per number of quotes and language; the limit is chosen without them."""
     lines = [f"{'kind':<12}{'lang':<6}{'prob':>6}  hypothesis (premise)"]
     for pair, probability in results:
         lines.append(f"{pair.kind:<12}{pair.language:<6}{probability:.4f}  {pair.hypothesis} ({pair.premise})")
-    lines += [
-        "",
-        "Sentences each candidate limit removes: distortions caught, and correct sentences lost:",
-        (f"{'limit':>6}  " + "".join(f"{f'{lang} caught':<14}{f'{lang} lost':<14}" for lang in LANGUAGES)).rstrip(),
-    ]
-    for limit in candidates:
-        cells = []
-        for language in LANGUAGES:
-            for correct in (False, True):
-                of = [p for pair, p in results if pair.language == language and (pair.kind == "correct") == correct]
-                cells.append(share(sum(p < limit for p in of), len(of)))
-        lines.append((f"{limit:>6.2f}  " + "".join(f"{cell:<14}" for cell in cells)).rstrip())
+    lines += ["", "Sentences each candidate limit removes: distortions caught, and correct sentences lost:"]
+    lines += _removals(
+        [(lang, [(pair.kind, p) for pair, p in results if pair.language == lang]) for lang in LANGUAGES], candidates
+    )
 
     def correct(*languages: str) -> list[float]:
         return [p for pair, p in results if pair.kind == "correct" and pair.language in languages]
@@ -65,6 +79,32 @@ def report(results: list[tuple[Pair, float]], candidates: tuple[float, ...] = CA
         f"Highest limit that loses no correct sentence: {per_language}; both: limit = "
         f"{the_limit(correct(*LANGUAGES)):.4f}, as the checking limit on the providers page",
     ]
+    if several:
+        lines += [
+            "",
+            "Pairs of several quotes, by number of quotes and language; they take no part in the limit:",
+            f"{'quotes':<8}{'kind':<12}{'lang':<6}{'prob':>6}  hypothesis (premise)",
+        ]
+        for pair, probability in several:
+            lines.append(
+                f"{len(pair.quotes):<8}{pair.kind:<12}{pair.language:<6}{probability:.4f}  "
+                f"{pair.hypothesis} ({pair.premise})"
+            )
+        lines += [
+            "",
+            "Sentences of several quotes each candidate limit removes: distortions caught, and correct sentences lost:",
+        ]
+        lines += _removals(
+            [
+                (
+                    f"{quotes} {lang}",
+                    [(pair.kind, p) for pair, p in several if (len(pair.quotes), pair.language) == (quotes, lang)],
+                )
+                for quotes in NUMBERS_OF_QUOTES
+                for lang in LANGUAGES
+            ],
+            candidates,
+        )
     return "\n".join(lines)
 
 

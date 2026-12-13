@@ -5,10 +5,15 @@ import re
 from collections import Counter
 from pathlib import Path
 
+from uuid import uuid4
+
+from course_work.schemas import ChatSource
 from course_work.services.ai.tei import ModelUnreachable
+from course_work.services.rag.quotes import Answer, SentenceGiven
 from course_work.services.rag.sentences import sentences
 from measurement import checking
-from measurement.checking import Pair, checking_limit
+from measurement.checking import Pair, PairOfSeveralQuotes, Quote, checking_limit
+from tests.fakes import FakeCheckingModel
 
 FIXTURE = Path(__file__).parent.parent / "evaluation" / "fixture"
 DISTORTIONS = ("number", "negation", "obligation")
@@ -85,6 +90,24 @@ def test_every_quote_of_a_pair_of_several_quotes_is_a_sentence_of_the_current_ve
     assert any(len({quote.source for quote in pair.quotes}) > 1 for pair in pairs)  # one pair may quote two pages
 
 
+async def test_the_checking_model_is_given_the_quotes_of_a_pair_joined_as_the_assistant_joins_those_a_sentence_names():
+    pairs = checking.load_pairs_of_several_quotes()
+    source = ChatSource(chunk_id=uuid4(), page_id=uuid4(), hub_id=uuid4(), chunk_index=0, source_type="page", content="")
+
+    for pair in pairs:
+        of_the_assistant, of_the_script = FakeCheckingModel(), FakeCheckingModel()
+        answer = Answer([SentenceGiven(quote.text, source, 1.0) for quote in pair.quotes], checking=of_the_assistant)
+        numbers = "".join(f"[{number}]" for number in range(1, len(pair.quotes) + 1))
+        await answer.add(f"So the pages say {numbers}.")
+        await answer.end()
+
+        await checking_limit._measure(of_the_script, [pair])
+
+        [(premise, _)] = of_the_assistant.asked
+        assert of_the_script.asked == [(premise, pair.hypothesis)], pair
+        assert all(quote.text in premise for quote in pair.quotes), pair
+
+
 def test_the_highest_limit_losing_no_correct_sentence_is_the_lowest_probability_of_one_in_four_decimals():
     assert checking_limit.the_limit([0.97, 0.6123, 0.8]) == 0.6123
     assert checking_limit.the_limit([0.61239, 0.9]) == 0.6123  # rounded down, so that it still loses none
@@ -116,6 +139,75 @@ def test_the_report_gives_every_pair_then_per_language_the_distortions_each_limi
         "Highest limit that loses no correct sentence: en 0.9700, lt 0.3500; both: limit = 0.3500, as the checking "
         "limit on the providers page",
     ]
+
+
+ONE_QUOTE = [
+    (Pair("en", "P1-15", "correct", "We work in two-week sprints.", "Sprints last two weeks."), 0.97),
+    (Pair("en", "P1-15", "number", "We work in two-week sprints.", "Sprints last three weeks."), 0.42),
+    (Pair("lt", "P2-04", "correct", "Nepanaudotos dienos neperkeliamos.", "Dienų perkelti negalima."), 0.35),
+]
+OF_ONE_QUOTE = [
+    "kind        lang    prob  hypothesis (premise)",
+    "correct     en    0.9700  Sprints last two weeks. (We work in two-week sprints.)",
+    "number      en    0.4200  Sprints last three weeks. (We work in two-week sprints.)",
+    "correct     lt    0.3500  Dienų perkelti negalima. (Nepanaudotos dienos neperkeliamos.)",
+    "",
+    "Sentences each candidate limit removes: distortions caught, and correct sentences lost:",
+    " limit  en caught     en lost       lt caught     lt lost",
+    "  0.10  0/1   0%      0/1   0%      -             0/1   0%",
+    "  0.50  1/1 100%      0/1   0%      -             1/1 100%",
+    "",
+    "Highest limit that loses no correct sentence: en 0.9700, lt 0.3500; both: limit = 0.3500, as the checking "
+    "limit on the providers page",
+]
+SPRINTS = (Quote("P1-15", "We work in two-week sprints."), Quote("P1-06", "Releases happen every second Wednesday."))
+LEAVE = (
+    Quote("P2-04", "Prašymą pateikite prieš 10 dienų."),
+    Quote("P2-04", "Vadovas atsako per 3 dienas."),
+    Quote("P2-04", "Dienos neperkeliamos."),
+)
+# The correct Lithuanian sentence of three quotes gets a probability below every correct sentence of one quote.
+SEVERAL_QUOTES = [
+    (PairOfSeveralQuotes("en", "correct", SPRINTS, "Sprints last two weeks, releases come every second Wednesday."), 0.9),
+    (PairOfSeveralQuotes("en", "number", SPRINTS, "Sprints last two weeks, releases come every Wednesday."), 0.4),
+    (PairOfSeveralQuotes("lt", "correct", LEAVE, "Prašymas pateikiamas prieš 10 dienų, dienos neperkeliamos."), 0.02),
+    (PairOfSeveralQuotes("lt", "negation", LEAVE, "Prašymas pateikiamas prieš 10 dienų, dienos perkeliamos."), 0.2),
+]
+
+
+def test_the_report_gives_the_pairs_of_several_quotes_in_a_part_of_its_own_by_number_of_quotes_and_language():
+    lines = checking_limit.report(ONE_QUOTE, SEVERAL_QUOTES, candidates=(0.1, 0.5)).splitlines()
+
+    assert lines[len(OF_ONE_QUOTE) :] == [
+        "",
+        "Pairs of several quotes, by number of quotes and language; they take no part in the limit:",
+        "quotes  kind        lang    prob  hypothesis (premise)",
+        "2       correct     en    0.9000  Sprints last two weeks, releases come every second Wednesday. "
+        "(We work in two-week sprints. Releases happen every second Wednesday.)",
+        "2       number      en    0.4000  Sprints last two weeks, releases come every Wednesday. "
+        "(We work in two-week sprints. Releases happen every second Wednesday.)",
+        "3       correct     lt    0.0200  Prašymas pateikiamas prieš 10 dienų, dienos neperkeliamos. "
+        "(Prašymą pateikite prieš 10 dienų. Vadovas atsako per 3 dienas. Dienos neperkeliamos.)",
+        "3       negation    lt    0.2000  Prašymas pateikiamas prieš 10 dienų, dienos perkeliamos. "
+        "(Prašymą pateikite prieš 10 dienų. Vadovas atsako per 3 dienas. Dienos neperkeliamos.)",
+        "",
+        "Sentences of several quotes each candidate limit removes: distortions caught, and correct sentences lost:",
+        " limit  2 en caught   2 en lost     2 lt caught   2 lt lost     3 en caught   3 en lost     3 lt caught   "
+        "3 lt lost",
+        "  0.10  0/1   0%      0/1   0%      -             -             -             -             0/1   0%      "
+        "1/1 100%",
+        "  0.50  1/1 100%      0/1   0%      -             -             -             -             1/1 100%      "
+        "1/1 100%",
+    ]
+
+
+def test_the_limit_and_the_table_it_is_chosen_from_are_the_same_with_and_without_the_pairs_of_several_quotes():
+    alone = checking_limit.report(ONE_QUOTE, candidates=(0.1, 0.5)).splitlines()
+    with_the_group = checking_limit.report(ONE_QUOTE, SEVERAL_QUOTES, candidates=(0.1, 0.5)).splitlines()
+
+    assert alone == OF_ONE_QUOTE
+    assert with_the_group[: len(alone)] == alone
+    assert not any("limit = " in line for line in with_the_group[len(alone) :])
 
 
 def test_the_script_measures_with_the_checking_model_of_the_development_setup_and_says_which(monkeypatch, capsys):
