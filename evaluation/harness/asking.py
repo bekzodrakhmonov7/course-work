@@ -18,10 +18,12 @@ from pathlib import Path
 import httpx
 
 from course_work.config import SECRET_SETTINGS
+from evaluation.harness import in_force
 from evaluation.harness.api import ApiError, Session, Wiki, events_of
 from evaluation.harness.cli import add_connection, wiki_of
 from evaluation.harness.fixture import Fixture, load_fixture
 from evaluation.harness.state_check import DEFAULT_PSQL, PsqlFailed, run_psql
+from evaluation.harness.where_models_ran import DEFAULT_GPU_PROCESSES, DEFAULT_OLLAMA_PS, where_models_ran
 
 REPOSITORY = Path(__file__).resolve().parents[2]
 # Below the default limit of questions per person, 20 a minute until set on the usage limits page.
@@ -533,6 +535,23 @@ def add_command(commands, evaluation: Path) -> None:
         help="psql as the database's owner, the statement added as its last argument: answer memory is emptied by it "
         "before every repetition (default: the state check's)",
     )
+    ask.add_argument(
+        "--in-force",
+        help="the file `settings --out` wrote: the run's wiki-wide settings and its two limits as set before it, kept "
+        "in run.toml with every wiki-wide setting in force (with --resume, what run.toml keeps stands)",
+    )
+    ask.add_argument(
+        "--ollama-ps",
+        default=DEFAULT_OLLAMA_PS,
+        help="the command that prints the local runtime's loaded models (`ollama ps`): once the questions are asked, "
+        "run.toml keeps where each model ran, on the GPU or on the processor",
+    )
+    ask.add_argument(
+        "--gpu-processes",
+        default=DEFAULT_GPU_PROCESSES,
+        help="the command that prints the command line of every process holding memory of the GPU: by it the "
+        "reranking and the checking model are told to have run on the GPU or on the processor",
+    )
 
 
 def ask_command(args, *, at_commit: str, make_run_folder: Callable[[Path, str, str, datetime], Path]) -> int:
@@ -567,6 +586,7 @@ def ask_command(args, *, at_commit: str, make_run_folder: Callable[[Path, str, s
             **({"ids": args.ids.split(",")} if args.ids else {}),
             "settings_for_tests": settings_for_tests,
             "configuration": configuration,
+            **_in_force(args.in_force),
         }
     questions = read_questions(Path(description["questions"]), asker=description.get("as"), ids=description.get("ids"))
     load = Path(description["load"])
@@ -593,12 +613,31 @@ def ask_command(args, *, at_commit: str, make_run_folder: Callable[[Path, str, s
     write_run_toml(folder, description, answers=asking.kept())
     try:
         asking.run(questions, description["repetitions"])
+        # Read at once, while the models that answered are still loaded.
+        description["where_models_ran"] = where_models_ran(
+            folder,
+            description["answering_models"],
+            asking.kept(),
+            ollama_ps=args.ollama_ps,
+            gpu_processes=args.gpu_processes,
+        )
     finally:
         # Every export of the run's askers' own data, a resumed run's added to those before it.
         description["exports"] = [*description.get("exports", []), *asking.exports]
         write_run_toml(folder, description, answers=asking.kept())
     print(f"Asked. Outputs: {folder}")
     return 0
+
+
+def _in_force(file: str | None) -> dict:
+    """What run.toml keeps of the file `settings --out` wrote: the settings the run named, every wiki-wide setting in
+    force and the two limits; nothing for a run that names no such file."""
+    if not file:
+        return {}
+    try:
+        return in_force.kept(Path(file))
+    except (OSError, ValueError, KeyError) as unread:
+        raise AskingRefused(f"--in-force {file} is not a file `settings --out` wrote: {unread!r}") from unread
 
 
 # Answer memory --------------------------------------------------------------------------------------------------------
