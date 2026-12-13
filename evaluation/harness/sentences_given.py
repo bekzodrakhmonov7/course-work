@@ -16,8 +16,10 @@ written beside the rebuild, never hidden; the quotes suite then leaves the stage
     uv run python -m evaluation.harness sentences-given --folder <ask run folder>
 
 Written into the ask run folder: sentences_given.json, {database_account, rebuilt_at, answers: {"<id>#<repetition>":
-{found [{passage_id, text}], given [{text, passage_id, score}], mismatches}}, errors: {key: message}}. `given` is what
-the answering model was given: nothing when it was not asked.
+{found [{passage_id, text}], given [{text, passage_id, score}], mismatches}}, errors: {key: message}, records,
+records_matched, matched_every_record}. `given` is what the answering model was given: nothing when it was not asked.
+`records` counts the answers that have a question record, `records_matched` those of them that were rebuilt with no
+mismatch, and `matched_every_record` says whether that is all of them and at least one: a run counts only then.
 """
 
 from __future__ import annotations
@@ -200,10 +202,14 @@ def rebuild(folder: Path, command: str = DEFAULT_API_PYTHON) -> dict:
         "errors": read["errors"],
     }
     # A run counts only if the rebuild matches every record: every answer that has one was rebuilt, and none differs.
-    written["matched_every_record"] = all(
-        request["key"] in written["answers"] and not written["answers"][request["key"]]["mismatches"]
-        for request in requests_of(answers, identifiers)
-    )
+    # A run with no record has none matched.
+    records = [request["key"] for request in requests_of(answers, identifiers)]
+    matched = [key for key in records if key in written["answers"] and not written["answers"][key]["mismatches"]]
+    written |= {
+        "records": len(records),
+        "records_matched": len(matched),
+        "matched_every_record": bool(records) and len(matched) == len(records),
+    }
     (folder / FILE).write_text(json.dumps(written, indent=2, ensure_ascii=False), encoding="utf-8")
     return written
 
@@ -222,8 +228,10 @@ def _command(args) -> int:
         print(f"Stopped: {failed}", file=sys.stderr)
         return 1
     mismatched = sum(bool(a["mismatches"]) for a in written["answers"].values())
+    every = "every record" if written["matched_every_record"] else "not every record"
     print(
         f"Rebuilt {len(written['answers'])} answers; {mismatched} differ from their record, "
-        f"{len(written['errors'])} failed. {Path(args.folder) / FILE}"
+        f"{len(written['errors'])} failed. The rebuild matched {written['records_matched']} of {written['records']} "
+        f"records: {every if written['records'] else 'no record to match'}. {Path(args.folder) / FILE}"
     )
     return 0

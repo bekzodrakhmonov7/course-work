@@ -80,3 +80,28 @@ def test_an_answer_the_wiki_did_not_accept_has_no_record_to_match(tmp_path, monk
     written = rebuilt_folder(tmp_path, monkeypatch, [answer("Q01"), refused], container)
 
     assert written["matched_every_record"] is True
+
+
+def test_a_run_with_no_record_to_match_is_not_written_as_matched(tmp_path, monkeypatch, capsys):
+    refused = [answer("Q01", accepted=False, end=None), answer("Q02", accepted=False, end=None)]
+
+    written = rebuilt_folder(tmp_path, monkeypatch, refused, {"rebuilt": {}, "errors": {}})
+
+    assert (written["matched_every_record"], written["records"], written["records_matched"]) == (False, 0, 0)
+    assert "The rebuild matched 0 of 0 records: no record to match." in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("container", "said"),
+    [
+        ({"rebuilt": {"Q01#1": REBUILT, "Q02#1": REBUILT}, "errors": {}}, "matched 2 of 2 records: every record."),
+        ({"rebuilt": {"Q01#1": REBUILT, "Q02#1": ANOTHER_SCORE}, "errors": {}}, "matched 1 of 2 records: not every"),
+    ],
+)
+def test_the_command_says_how_many_records_the_rebuild_matched_and_the_folder_keeps_the_counts(
+    tmp_path, monkeypatch, capsys, container, said
+):
+    written = rebuilt_folder(tmp_path, monkeypatch, [answer("Q01"), answer("Q02")], container)
+
+    assert said in capsys.readouterr().out
+    assert (written["records"], written["records_matched"]) == (2, int(said.split()[1]))
