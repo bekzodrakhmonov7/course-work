@@ -33,8 +33,10 @@ from evaluation.harness.api import ApiError, Session
 from evaluation.harness.cli import add_connection, admin_password, wiki_of
 from evaluation.harness.fixture import load_fixture
 
-# The groups of wiki-wide settings a run can name a setting of, each read and set as a whole at its path.
-GROUPS = {"assistant": "/admin/assistant", "indexing": "/admin/indexing-settings"}
+# The groups of wiki-wide settings a run can name a setting of, each read and set as a whole at its path, in the order
+# they are set. Indexing first: the wiki refuses a group whole, so a passage overlap outside its bounds or not smaller
+# than the passage size is refused by the wiki's own rule before anything of the run is changed.
+GROUPS = {"indexing": "/admin/indexing-settings", "assistant": "/admin/assistant"}
 # Every other group of wiki-wide settings of the administration page, each only read at its path: a run sets none of
 # them, and its folder says what each held.
 ONLY_READ = {
@@ -54,7 +56,7 @@ ONLY_READ = {
 # The purpose of the model each limit is kept with, as the list of providers names it.
 MODEL_OF_LIMIT = {"relevance": "reranking", "checking": "verification"}
 # What `ask --in-force` keeps of the file in the run's folder.
-KEPT = ("in_force_at", "named_settings", "wiki_wide_settings", "limits")
+KEPT = ("in_force_at", "named_settings", "named_settings_before", "wiki_wide_settings", "limits")
 # What of it must be in force still when a run is gone on with (`ask --resume`).
 COMPARED = ("wiki_wide_settings", "limits")
 
@@ -82,7 +84,7 @@ def named_settings(entries: list[str]) -> dict[str, object]:
 
 def enter(admin: Session, named: dict[str, object], limits: dict[str, float]) -> dict:
     """Sets the wiki-wide settings `named` and the two `limits` as the system administrator `admin`; every wiki-wide
-    setting and both limits as then in force. A name that not exactly one of `GROUPS` holds is refused before
+    setting and both limits as then in force, and the value each named setting had before. A name that not exactly one of `GROUPS` holds is refused before
     anything is changed; a value the wiki refuses, or does not hold afterwards, is refused with what the wiki said."""
     for which, limit in limits.items():
         if not 0 <= limit <= 1:
@@ -99,6 +101,7 @@ def enter(admin: Session, named: dict[str, object], limits: dict[str, float]) ->
                 f"{name} is a wiki-wide setting of {' and of '.join(holders) or 'no group'}. A run names a setting, "
                 f"{known}"
             )
+    before = {name: in_force[group][name] for name in named for group in GROUPS if name in in_force[group]}
     # What the wiki took so far: a refusal after it leaves that in force, and says so.
     changed, entered = [], {}
     try:
@@ -118,7 +121,7 @@ def enter(admin: Session, named: dict[str, object], limits: dict[str, float]) ->
             raise
         left = f"Changed before that and left in force: {'; '.join(changed)}"
         raise SettingsRefused(f"{str(refused).rstrip('.')}. {left}") from refused
-    return {"named_settings": named, "wiki_wide_settings": in_force, "limits": entered}
+    return {"named_settings": named, "named_settings_before": before, "wiki_wide_settings": in_force, "limits": entered}
 
 
 def kept(path: Path) -> dict:

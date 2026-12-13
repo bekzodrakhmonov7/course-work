@@ -95,6 +95,8 @@ class Installation:
         sent = json.loads(request.content)
         if method == "PUT" and path in self.refusals:
             return httpx.Response(422, json={"detail": [{"msg": self.refusals.pop(path)}]})
+        if method == "PUT" and path == "/admin/indexing-settings" and (sentence := overlap_refused(sent)):
+            return httpx.Response(422, json={"detail": [{"msg": sentence}]})
         if method == "PUT" and path in self.groups:
             if missing := sorted(set(self.groups[path]) - set(sent)):
                 return httpx.Response(422, json={"detail": [{"msg": "Field required", "loc": ["body", missing[0]]}]})
@@ -150,6 +152,17 @@ class Installation:
             {"name": "reranking", "models": [model(RERANKING, "reranking", self.limits["relevance"])]},
             {"name": "checking", "models": [model(CHECKING, "verification", self.limits["checking"])]},
         ]
+
+
+def overlap_refused(indexing: dict) -> str | None:
+    """The sentence the wiki refuses a group of indexing settings with for its passage overlap, as its rule is today
+    (a whole number from 0 to 500, smaller than the passage size); nothing for one it takes."""
+    overlap = indexing["passage_overlap_tokens"]
+    if not (isinstance(overlap, int) and 0 <= overlap <= 500):
+        return "The tokens of the overlap must be a whole number from 0 to 500."
+    if overlap >= indexing["passage_size_tokens"]:
+        return "The overlap must be smaller than the passage size."
+    return None
 
 
 @pytest.fixture
@@ -276,6 +289,23 @@ def test_the_settings_named_for_a_run_and_its_two_limits_are_set_as_a_system_adm
     }
 
 
+def test_the_value_each_named_setting_had_before_the_run_set_it_is_written_beside_the_value_it_has_after(
+    tmp_path, installation
+):
+    out = tmp_path / "in_force.json"
+
+    code = harness.main(
+        ["settings", "--setting", "passage_overlap_tokens=0", "--setting", "sentences_given=10",
+         "--relevance-limit", "0.31", "--checking-limit", "0.62", "--out", str(out)]
+    )
+
+    assert code == 0
+    written = json.loads(out.read_text(encoding="utf-8"))
+    # A setting named with the value it already had is written too: the run named it, and it did not change.
+    assert written["named_settings_before"] == {"passage_overlap_tokens": 50, "sentences_given": 10}
+    assert written["named_settings"] == {"passage_overlap_tokens": 0, "sentences_given": 10}
+
+
 def test_a_setting_a_later_candidate_adds_is_set_by_its_name_with_no_change_of_the_command(tmp_path, installation):
     installation.groups["/admin/assistant"] |= {"neighbours_to_each_side": 0, "reranked_with_heading_path": False}
 
@@ -336,13 +366,41 @@ def test_a_value_the_wiki_refuses_stops_the_run_with_the_wikis_sentence_and_noth
     out = tmp_path / "in_force.json"
 
     code = harness.main(
-        ["settings", "--setting", "sentences_given=51", "--setting", "passage_overlap_tokens=500",
+        ["settings", "--setting", "sentences_given=51", "--setting", "passage_overlap_tokens=0",
          "--relevance-limit", "0.31", "--checking-limit", "0.62", "--out", str(out)]
     )
 
     assert code == 1
     assert not out.exists()
     assert sentence in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("overlap", "sentence"),
+    [
+        ("501", "The tokens of the overlap must be a whole number from 0 to 500."),
+        ("-1", "The tokens of the overlap must be a whole number from 0 to 500."),
+        ("12.5", "The tokens of the overlap must be a whole number from 0 to 500."),
+        ("500", "The overlap must be smaller than the passage size."),
+    ],
+)
+def test_an_overlap_outside_its_bounds_or_not_smaller_than_the_passage_size_is_refused_before_anything_is_changed(
+    tmp_path, installation, capsys, overlap, sentence
+):
+    out = tmp_path / "in_force.json"
+
+    code = harness.main(
+        ["settings", "--setting", "sentences_given=12", "--setting", f"passage_overlap_tokens={overlap}",
+         "--relevance-limit", "0.31", "--checking-limit", "0.62", "--out", str(out)]
+    )
+
+    assert code == 1
+    # Neither the other setting the run names nor a limit was entered before the refusal.
+    assert installation.changes == [] and not out.exists()
+    assert installation.groups == {"/admin/assistant": ASSISTANT, "/admin/indexing-settings": INDEXING}
+    assert installation.limits == {"relevance": 0.5, "checking": 0.5}
+    refusal = capsys.readouterr().err
+    assert sentence in refusal and "left in force" not in refusal
 
 
 @pytest.mark.parametrize("limit", ["1.5", "-0.1", "nan"])
@@ -377,8 +435,8 @@ def test_a_refusal_after_a_change_names_what_was_changed_before_it_and_is_left_i
     refusal = capsys.readouterr().err
     assert "The limit cannot be kept." in refusal
     assert (
-        "Changed before that and left in force: sentences_given = 12 (assistant); passage_overlap_tokens = 0 "
-        "(indexing); the relevance limit = 0.31"
+        "Changed before that and left in force: passage_overlap_tokens = 0 (indexing); sentences_given = 12 "
+        "(assistant); the relevance limit = 0.31"
     ) in refusal
 
 
@@ -459,6 +517,8 @@ def test_a_run_sets_its_settings_and_limits_and_its_folder_holds_them_the_commit
     assert installation.limits == {"relevance": 0.31, "checking": 0.62}
     assert run["folder"].name.startswith("B1local_abc1234_") and run["commit"] == "abc1234"
     assert run["named_settings"] == {"sentences_given": 12, "passage_overlap_tokens": 0}
+    # What the run changed, with the value each setting had before it.
+    assert run["named_settings_before"] == {"sentences_given": 10, "passage_overlap_tokens": 50}
     assert set(run["wiki_wide_settings"]) == {"assistant", "indexing", *ONLY_READ}
     assert run["wiki_wide_settings"]["assistant"] == {**ASSISTANT, "sentences_given": 12}
     assert run["wiki_wide_settings"]["indexing"] == {**INDEXING, "passage_overlap_tokens": 0}
