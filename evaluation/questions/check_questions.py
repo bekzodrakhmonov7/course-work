@@ -1,6 +1,13 @@
-"""Checks the 63 evaluation questions (B3, and H6's of the deterministic answers) against the fixture (B2) and the targets of the design sheet (B1, Section 8).
+"""Checks a question file of the evaluation against the fixture (B2) and against the counts that file is held to.
 
-Usage: python3 check_questions.py [--fixture ../fixture] [--dev ../../measurement]
+One check serves both files (spec "complex questions", "Stage 1: the question set"): it is given the file and its
+counts. The frozen file's counts are the targets of the design sheet (B1, Section 8) and of H6's questions.
+
+Usage: python3 check_questions.py [--questions questions.toml] [--counts frozen] [--fixture ../fixture]
+                                  [--dev ../../measurement]
+
+It prints the counts, the questions of the development set that look alike, and the problems; it ends with 1 when it
+lists a problem.
 """
 from __future__ import annotations
 
@@ -9,6 +16,8 @@ import collections
 import glob
 import os
 import re
+import sys
+from dataclasses import dataclass, field
 
 try:
     import tomllib
@@ -53,21 +62,95 @@ def expected_quote_problems(q):
     return problems
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--fixture", default=os.path.join(HERE, "..", "fixture"))
-    ap.add_argument("--dev", default=os.path.join(HERE, "..", "..", "measurement"))
-    a = ap.parse_args()
-    fx = tomllib.load(open(os.path.join(a.fixture, "fixture.toml"), "rb"))
+def _by(rows, key):
+    return dict(collections.Counter(key(q) for q in rows))
+
+
+@dataclass(frozen=True)
+class FeatureCounts:
+    """The counts of the frozen file: its questions by hub, language and kind, each held to `exactly` a value, and its
+    features, each held to `at_least` a number; every one of `formats` is the format of an attachment source."""
+
+    exactly: dict
+    at_least: dict
+    formats: tuple
+
+    def of(self, questions, items):
+        """The counts of `questions` as printed, by name, and the targets they miss."""
+        ans = [q for q in questions if q["covered"]]
+        unc = [q for q in questions if not q["covered"]]
+        formats = collections.Counter(
+            items[q["source"]]["format"] for q in ans if items[q["source"]]["kind"] == "attachment"
+        )
+        counts = {
+            "answerable per hub": _by(ans, lambda q: q["hub"]),
+            "answerable in Lithuanian per hub": _by([q for q in ans if q["language"] == "lt"], lambda q: q["hub"]),
+            "not covered per hub": _by(unc, lambda q: q["hub"]),
+            "not covered in Lithuanian per hub": _by([q for q in unc if q["language"] == "lt"], lambda q: q["hub"]),
+            "not covered by kind": _by(unc, lambda q: q["kind"]),
+            "attachment sources": sum(formats.values()),
+            "attachment formats": dict(formats),
+            "table sources": sum("table" in q["features"] for q in ans),
+            "superseded": sum("superseded" in q["features"] for q in ans),
+            "two key elements or more": sum("two_elements" in q["features"] for q in ans),
+            "English questions on Lithuanian content": sum(
+                q["language"] == "en" and items[q["source"]]["language"] == "lt" for q in ans
+            ),
+            "Lithuanian questions on Lithuanian content": sum(
+                q["language"] == "lt" and items[q["source"]]["language"] == "lt" for q in ans
+            ),
+        }
+        missed = [f"{name} is {counts[name]}, not {value}" for name, value in self.exactly.items() if counts[name] != value]
+        missed += [f"{name} is {counts[name]}, fewer than {least}" for name, least in self.at_least.items() if counts[name] < least]
+        missed += [f"no attachment source of the format {f}" for f in self.formats if f not in formats]
+        return counts, missed
+
+
+# The frozen file's counts: the targets of the design sheet (B1, Section 8) and the 13 questions of H6.
+FROZEN_SET = FeatureCounts(
+    exactly={
+        "answerable per hub": {"H1": 14, "H2": 13, "H3": 13, "H6": 9},
+        "answerable in Lithuanian per hub": {"H1": 2, "H2": 4, "H3": 2, "H6": 9},
+        "not covered per hub": {"H1": 3, "H2": 4, "H3": 3, "H6": 4},
+        "not covered in Lithuanian per hub": {"H2": 1, "H3": 1, "H6": 4},
+        "not covered by kind": {"near_miss": 10, "absent": 4},
+    },
+    at_least={
+        "attachment sources": 10,
+        "table sources": 4,
+        "superseded": 5,
+        "two key elements or more": 6,
+        "English questions on Lithuanian content": 2,
+    },
+    formats=("pdf", "docx", "xlsx", "pptx", "md"),
+)
+COUNTS = {"frozen": FROZEN_SET}
+
+
+@dataclass(frozen=True)
+class Checked:
+    """What the check found of one question file: its counts by name, the questions of the development set that look
+    like one of its own (of `development_questions` read), and the problems."""
+
+    counts: dict
+    alike: list
+    development_questions: int
+    problems: list = field(default_factory=list)
+
+
+def check(questions, counts, fixture=os.path.join(HERE, "..", "fixture"), dev=os.path.join(HERE, "..", "..", "measurement")):
+    """The question file `questions` checked against the fixture in the folder `fixture` and held to `counts`, that
+    file's counts; `dev` is the folder of the development set, whose questions must not look like the file's."""
+    fx = tomllib.load(open(os.path.join(fixture, "fixture.toml"), "rb"))
     items = {it["id"]: it for it in fx["items"]}
-    qs = tomllib.load(open(os.path.join(HERE, "questions.toml"), "rb"))["questions"]
+    qs = tomllib.load(open(questions, "rb"))["questions"]
     problems = []
 
     def version_texts(item):
         out = []
         for v in item["versions"]:
             p = v.get("file") or v.get("source")
-            out.append(open(os.path.join(a.fixture, p), encoding="utf-8").read())
+            out.append(open(os.path.join(fixture, p), encoding="utf-8").read())
         return out
 
     ids = [q["id"] for q in qs]
@@ -103,45 +186,12 @@ def main():
         if ("two_elements" in q["features"]) != (len(q["key_elements"]) >= 2):
             problems.append(f"{q['id']}: feature two_elements does not match the key elements")
 
-    ans = [q for q in qs if q["covered"]]
-    unc = [q for q in qs if not q["covered"]]
-    by = lambda rows, key: dict(collections.Counter(key(q) for q in rows))
-    formats = collections.Counter(items[q["source"]]["format"] for q in ans if items[q["source"]]["kind"] == "attachment")
-    counts = {
-        "answerable per hub": by(ans, lambda q: q["hub"]),
-        "answerable in Lithuanian per hub": by([q for q in ans if q["language"] == "lt"], lambda q: q["hub"]),
-        "not covered per hub": by(unc, lambda q: q["hub"]),
-        "not covered in Lithuanian per hub": by([q for q in unc if q["language"] == "lt"], lambda q: q["hub"]),
-        "not covered by kind": by(unc, lambda q: q["kind"]),
-        "attachment sources": sum(formats.values()),
-        "attachment formats": dict(formats),
-        "table sources": sum("table" in q["features"] for q in ans),
-        "superseded": sum("superseded" in q["features"] for q in ans),
-        "two key elements or more": sum("two_elements" in q["features"] for q in ans),
-        "English questions on Lithuanian content": sum(q["language"] == "en" and items[q["source"]]["language"] == "lt" for q in ans),
-        "Lithuanian questions on Lithuanian content": sum(q["language"] == "lt" and items[q["source"]]["language"] == "lt" for q in ans),
-    }
-    targets = [
-        (counts["answerable per hub"] == {"H1": 14, "H2": 13, "H3": 13, "H6": 9}, "answerable 14/13/13/9"),
-        (counts["answerable in Lithuanian per hub"] == {"H1": 2, "H2": 4, "H3": 2, "H6": 9},
-         "Lithuanian answerable 2/4/2/9"),
-        (counts["not covered per hub"] == {"H1": 3, "H2": 4, "H3": 3, "H6": 4}, "not covered 3/4/3/4"),
-        (counts["not covered in Lithuanian per hub"] == {"H2": 1, "H3": 1, "H6": 4}, "Lithuanian not covered 0/1/1/4"),
-        (counts["not covered by kind"] == {"near_miss": 10, "absent": 4}, "10 near misses, 4 absent"),
-        (counts["attachment sources"] >= 10, "at least 10 attachment sources"),
-        (set(formats) >= {"pdf", "docx", "xlsx", "pptx", "md"}, "every attachment format at least once"),
-        (counts["table sources"] >= 4, "at least 4 tables"),
-        (counts["superseded"] >= 5, "at least 5 superseded"),
-        (counts["two key elements or more"] >= 6, "at least 6 with two key elements"),
-        (counts["English questions on Lithuanian content"] >= 2, "2 English questions on Lithuanian content"),
-    ]
-    for ok, name in targets:
-        if not ok:
-            problems.append(f"target missed: {name}")
+    counted, missed = counts.of(qs, items)
+    problems += [f"target missed: {name}" for name in missed]
 
     # questions of the development set that look alike
     dev_q = []
-    for p in glob.glob(os.path.join(a.dev, "**", "*.toml"), recursive=True):
+    for p in glob.glob(os.path.join(dev, "**", "*.toml"), recursive=True):
         dev_q += re.findall(r'^question = "(.*)"$', open(p, encoding="utf-8").read(), flags=re.M)
     words = lambda s: set(re.findall(r"\w{4,}", s.lower()))
     similar = []
@@ -150,14 +200,25 @@ def main():
             w1, w2 = words(q["question"]), words(d)
             if w1 and w2 and len(w1 & w2) / len(w1 | w2) >= 0.4:
                 similar.append(f"{q['id']} ~ {d}")
+    return Checked(counted, similar, len(dev_q), problems)
 
-    for k, v in counts.items():
+
+def main(argv=None):
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--questions", default=os.path.join(HERE, "questions.toml"), help="the question file to check")
+    ap.add_argument("--counts", choices=sorted(COUNTS), default="frozen", help="the counts that file is held to")
+    ap.add_argument("--fixture", default=os.path.join(HERE, "..", "fixture"))
+    ap.add_argument("--dev", default=os.path.join(HERE, "..", "..", "measurement"))
+    a = ap.parse_args(argv)
+    checked = check(a.questions, COUNTS[a.counts], a.fixture, a.dev)
+    for k, v in checked.counts.items():
         print(f"{k}: {v}")
-    print(f"development-set questions that look alike: {similar or 'none'} (of {len(dev_q)})")
-    print("problems:", len(problems))
-    for p in problems:
+    print(f"development-set questions that look alike: {checked.alike or 'none'} (of {checked.development_questions})")
+    print("problems:", len(checked.problems))
+    for p in checked.problems:
         print("  ", p)
+    return 1 if checked.problems else 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

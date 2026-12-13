@@ -1,8 +1,47 @@
-"""The offline question check of the expected quotes' shape (spec, "Question file schema", "Question check"):
-`expected_quotes` is parallel to `key_elements`, a list of sentences per element, on answerable questions only, and
-`needs_attention` names an element and one of the builder's reasons."""
+"""The question check (spec, "Stage 1: the question set": one question check serves both files; "Testing Decisions":
+called on a written file, asserting the problems it lists). It is given a question file and that file's counts; the
+frozen file checks as before. The offline check of the expected quotes' shape: `expected_quotes` is parallel to
+`key_elements`, a list of sentences per element, on answerable questions only, and `needs_attention` names an element
+and one of the builder's reasons."""
 
-from evaluation.questions.check_questions import expected_quote_problems
+import re
+from pathlib import Path
+
+from evaluation.questions.check_questions import FROZEN_SET, check, expected_quote_problems, main
+
+FROZEN_FILE = Path(__file__).resolve().parents[2] / "questions" / "questions.toml"
+# What the question check printed of the frozen file before it was given a file and its counts.
+FROZEN_FILE_AS_BEFORE = """\
+answerable per hub: {'H1': 14, 'H2': 13, 'H3': 13, 'H6': 9}
+answerable in Lithuanian per hub: {'H1': 2, 'H2': 4, 'H3': 2, 'H6': 9}
+not covered per hub: {'H1': 3, 'H2': 4, 'H3': 3, 'H6': 4}
+not covered in Lithuanian per hub: {'H2': 1, 'H3': 1, 'H6': 4}
+not covered by kind: {'near_miss': 10, 'absent': 4}
+attachment sources: 11
+attachment formats: {'pdf': 4, 'docx': 2, 'xlsx': 3, 'md': 1, 'pptx': 1}
+table sources: 10
+superseded: 7
+two key elements or more: 24
+English questions on Lithuanian content: 2
+Lithuanian questions on Lithuanian content: 14
+development-set questions that look alike: none
+problems: 0
+"""
+
+
+def test_the_frozen_file_given_with_its_counts_has_no_problem():
+    assert check(FROZEN_FILE, FROZEN_SET).problems == []
+
+
+def test_the_check_prints_of_the_frozen_file_what_it_printed_before_whether_the_file_is_named_or_not(capsys):
+    assert main([]) == 0
+    unnamed = capsys.readouterr().out
+    assert main(["--questions", str(FROZEN_FILE), "--counts", "frozen"]) == 0
+    named = capsys.readouterr().out
+
+    assert unnamed == named
+    # The development set may grow: how many of its questions were read is not part of what is compared.
+    assert re.sub(r" \(of \d+\)$", "", named, flags=re.M) == FROZEN_FILE_AS_BEFORE
 
 
 def answerable(**extra):
