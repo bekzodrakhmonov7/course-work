@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen } from "@testing-library/react";
 import { fakeUser } from "@/lib/api/fake";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
-import LinkLifetimesPage from "./page";
+import { LinkLifetimesSection } from "./link-lifetimes-section";
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn() }),
@@ -19,10 +19,10 @@ const input = async (label: string) => (await screen.findByLabelText(label)) as 
 const save = () => fireEvent.click(screen.getByRole("button", { name: "Save" }));
 const systemAdministrator = () => fakeUser({ email: "root@example.com", role: "admin" });
 
-describe("LinkLifetimesPage", () => {
+describe("LinkLifetimesSection", () => {
   it("shows 72 hours and one hour until set and saves others", async () => {
     const { api } = signedInFakeApi({ currentUser: systemAdministrator() });
-    renderWithApi(<LinkLifetimesPage />, api);
+    renderWithApi(<LinkLifetimesSection />, api);
 
     const invitation = await input(INVITATION);
     const reset = await input(RESET);
@@ -39,7 +39,7 @@ describe("LinkLifetimesPage", () => {
 
   it("refuses hours outside their bounds or empty, and changes nothing", async () => {
     const { api } = signedInFakeApi({ currentUser: systemAdministrator() });
-    renderWithApi(<LinkLifetimesPage />, api);
+    renderWithApi(<LinkLifetimesSection />, api);
 
     for (const typed of ["0", "721", "1.5", ""]) {
       fireEvent.change(await input(INVITATION), { target: { value: typed } });

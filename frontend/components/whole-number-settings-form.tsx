@@ -1,8 +1,7 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
-import { Button } from "@/components/ui/button";
-import { ErrorBanner } from "@/components/ui/error-banner";
+import { useState } from "react";
+import { SettingsForm } from "@/components/settings-sections";
 import { Input } from "@/components/ui/input";
 import { useAsyncAction } from "@/components/ui/use-async-action";
 import { useApiClient } from "@/components/shell/use-api-client";
@@ -15,7 +14,7 @@ export interface WholeNumberField<K extends string> {
 }
 
 /**
- * A form for a wiki-wide setting of whole numbers: one input per field, the values in force first. The bounds are the
+ * The card of a wiki-wide setting of whole numbers: one input per field, the values in force first. The bounds are the
  * server's: each value is sent as typed, and a refusal shows its sentence.
  */
 export function WholeNumberSettingsForm<K extends string>({
@@ -52,14 +51,17 @@ export function WholeNumberSettingsForm<K extends string>({
     { fallback }
   );
 
-  function onSubmit(e: FormEvent) {
-    e.preventDefault();
-    void action.run();
-  }
-
   return (
-    <form onSubmit={onSubmit} noValidate className="max-w-md space-y-4 rounded-lg border border-line bg-white p-6">
-      <ErrorBanner message={action.error} />
+    <SettingsForm
+      action={action}
+      said={
+        saved !== null && (
+          <p role="status" className="text-sm text-fg">
+            {savedSentence(saved)}
+          </p>
+        )
+      }
+    >
       {fields.map((f) => (
         <Input
           key={f.name}
@@ -70,14 +72,6 @@ export function WholeNumberSettingsForm<K extends string>({
           hint={f.hint}
         />
       ))}
-      {saved !== null && (
-        <p role="status" className="text-sm text-fg">
-          {savedSentence(saved)}
-        </p>
-      )}
-      <Button type="submit" disabled={action.pending}>
-        Save
-      </Button>
-    </form>
+    </SettingsForm>
   );
 }

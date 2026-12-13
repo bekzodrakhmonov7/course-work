@@ -3,7 +3,7 @@ import { cleanup, fireEvent, screen } from "@testing-library/react";
 import { fakeUser } from "@/lib/api/fake";
 import { ApiError } from "@/lib/api/errors";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
-import TwoStepSignInSettingsPage from "./page";
+import { TwoStepSignInSection } from "./two-step-sign-in-section";
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn() }),
@@ -21,17 +21,17 @@ const requirement = async () =>
   (await screen.findByLabelText("Two-step sign-in requirement")) as HTMLSelectElement;
 const save = () => fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
-describe("TwoStepSignInSettingsPage", () => {
+describe("TwoStepSignInSection", () => {
   it("shows the requirement as it is", async () => {
     const { api } = signedInFakeApi({ currentUser: systemAdministrator(true), requirement: "required" });
-    renderWithApi(<TwoStepSignInSettingsPage />, api);
+    renderWithApi(<TwoStepSignInSection />, api);
 
     expect((await requirement()).value).toBe("required");
   });
 
   it("changes the requirement to required and back to optional", async () => {
     const { api } = signedInFakeApi({ currentUser: systemAdministrator(true) });
-    renderWithApi(<TwoStepSignInSettingsPage />, api);
+    renderWithApi(<TwoStepSignInSection />, api);
 
     const select = await requirement();
     expect(select.value).toBe("optional");
@@ -56,7 +56,7 @@ describe("TwoStepSignInSettingsPage", () => {
         code: "no_authenticator",
       })
     );
-    renderWithApi(<TwoStepSignInSettingsPage />, api);
+    renderWithApi(<TwoStepSignInSection />, api);
 
     fireEvent.change(await requirement(), { target: { value: "required" } });
     save();
@@ -75,14 +75,14 @@ describe("TwoStepSignInSettingsPage", () => {
 
     it("shows the period as it is, and no period while remembering is switched off", async () => {
       const { api } = signedInFakeApi({ currentUser: systemAdministrator(true), rememberedBrowserDays: 14 });
-      const { unmount } = renderWithApi(<TwoStepSignInSettingsPage />, api);
+      const { unmount } = renderWithApi(<TwoStepSignInSection />, api);
 
       expect((await remember()).checked).toBe(true);
       expect(days().value).toBe("14");
 
       unmount();
       api.state.rememberedBrowserDays = null;
-      renderWithApi(<TwoStepSignInSettingsPage />, api);
+      renderWithApi(<TwoStepSignInSection />, api);
 
       expect((await remember()).checked).toBe(false);
       expect(screen.queryByLabelText(DAYS)).toBeNull();
@@ -91,7 +91,7 @@ describe("TwoStepSignInSettingsPage", () => {
     it("changes the period, and leaves the requirement as it is", async () => {
       // One without an authenticator: sending the requirement along would be refused.
       const { api } = signedInFakeApi({ currentUser: systemAdministrator(false), requirement: "required" });
-      renderWithApi(<TwoStepSignInSettingsPage />, api);
+      renderWithApi(<TwoStepSignInSection />, api);
 
       await remember();
       expect(days().value).toBe("7");
@@ -106,7 +106,7 @@ describe("TwoStepSignInSettingsPage", () => {
 
     it("switches remembering off and on again", async () => {
       const { api } = signedInFakeApi({ currentUser: systemAdministrator(true) });
-      renderWithApi(<TwoStepSignInSettingsPage />, api);
+      renderWithApi(<TwoStepSignInSection />, api);
 
       fireEvent.click(await remember());
       expect(screen.queryByLabelText(DAYS)).toBeNull();
@@ -126,7 +126,7 @@ describe("TwoStepSignInSettingsPage", () => {
     it.each(["0", "31", "2.5", ""])("refuses %j days before anything is sent", async (typed) => {
       const { api } = signedInFakeApi({ currentUser: systemAdministrator(true) });
       const changeSettings = vi.spyOn(api.twoStepSignIn, "changeSettings");
-      renderWithApi(<TwoStepSignInSettingsPage />, api);
+      renderWithApi(<TwoStepSignInSection />, api);
 
       await remember();
       fireEvent.change(days(), { target: { value: typed } });

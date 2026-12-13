@@ -30,21 +30,12 @@ export const ADMIN_SCREENS = [
   { segment: "indexing", title: "Indexing", icon: "database", group: "Content & AI" },
   { segment: "providers", title: "Providers", icon: "memory", group: "Content & AI" },
   { segment: "usage", title: "Usage", icon: "bar_chart", group: "Content & AI" },
-  // The wiki-wide settings, one screen per group of them (GLOSSARY "Wiki-wide setting").
-  { segment: "two-step-sign-in", title: "Two-step sign-in", icon: "key", group: "Settings" },
-  { segment: "link-lifetimes", title: "Link lifetimes", icon: "link", group: "Settings" },
-  { segment: "period-of-restoring", title: "Period of restoring", icon: "restore_from_trash", group: "Settings" },
-  { segment: "question-records-period", title: "Question records", icon: "history", group: "Settings" },
-  { segment: "sessions", title: "Sessions", icon: "timer", group: "Settings" },
-  { segment: "attachment-limits", title: "Attachment limits", icon: "attach_file", group: "Settings" },
-  { segment: "indexing-settings", title: "Indexing settings", icon: "tune", group: "Settings" },
-  { segment: "assistant", title: "Assistant", icon: "smart_toy", group: "Settings" },
-  { segment: "usage-limits", title: "Usage limits", icon: "speed", group: "Settings" },
-  { segment: "lockout", title: "Lockout", icon: "lock_clock", group: "Settings" },
-  { segment: "password-rule", title: "Password rule", icon: "password", group: "Settings" },
-  { segment: "request-limit", title: "Request limit", icon: "speed", group: "Settings" },
-  { segment: "link-interval", title: "Link interval", icon: "schedule_send", group: "Settings" },
-  { segment: "mail", title: "Mail", icon: "mail", group: "Settings" },
+  // The wiki-wide settings, one screen per kind of them, each setting a section of its screen (GLOSSARY "Wiki-wide
+  // setting").
+  { segment: "sign-in-settings", title: "Sign-in & security", icon: "lock", group: "Settings" },
+  { segment: "mail-settings", title: "Mail & links", icon: "mail", group: "Settings" },
+  { segment: "content-settings", title: "Content & records", icon: "inventory_2", group: "Settings" },
+  { segment: "assistant-settings", title: "Assistant & indexing", icon: "smart_toy", group: "Settings" },
 ] as const satisfies readonly AdminScreen[];
 
 export type AdminSegment = (typeof ADMIN_SCREENS)[number]["segment"];

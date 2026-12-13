@@ -3,7 +3,7 @@ import { cleanup, fireEvent, screen } from "@testing-library/react";
 import { ApiError } from "@/lib/api/errors";
 import { fakeUser } from "@/lib/api/fake";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
-import RequestLimitPage from "./page";
+import { RequestLimitSection } from "./request-limit-section";
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn() }),
@@ -19,10 +19,10 @@ const input = async () => (await screen.findByLabelText(PER_MINUTE)) as HTMLInpu
 const save = () => fireEvent.click(screen.getByRole("button", { name: "Save" }));
 const systemAdministrator = () => fakeUser({ email: "root@example.com", role: "admin" });
 
-describe("RequestLimitPage", () => {
+describe("RequestLimitSection", () => {
   it("shows the limit in force and saves another", async () => {
     const { api } = signedInFakeApi({ currentUser: systemAdministrator() });
-    renderWithApi(<RequestLimitPage />, api);
+    renderWithApi(<RequestLimitSection />, api);
 
     expect((await input()).value).toBe("100");
     fireEvent.change(await input(), { target: { value: "300" } });
@@ -36,7 +36,7 @@ describe("RequestLimitPage", () => {
     const { api } = signedInFakeApi({ currentUser: systemAdministrator() });
     const sentence = "The requests per minute from one address must be a whole number from 10 to 10000.";
     api.refuse("requestLimit.set", new ApiError(sentence, 422));
-    renderWithApi(<RequestLimitPage />, api);
+    renderWithApi(<RequestLimitSection />, api);
 
     fireEvent.change(await input(), { target: { value: "9" } });
     save();

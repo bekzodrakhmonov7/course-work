@@ -1,62 +1,31 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
-import { AdminScreenFrame } from "@/components/shell";
+import { useState } from "react";
+import { SettingsForm } from "@/components/settings-sections";
 import { useApiClient } from "@/components/shell/use-api-client";
-import { Button } from "@/components/ui/button";
-import { ErrorBanner } from "@/components/ui/error-banner";
 import { Input } from "@/components/ui/input";
 import { useAsyncAction } from "@/components/ui/use-async-action";
 import { Loaded } from "@/components/ui/loaded";
 import { useResource } from "@/components/ui/use-resource";
 import { howMany } from "@/lib/deleted-pages";
-import type { ApiClient } from "@/lib/api";
+
+const DAYS_AT_MOST = 365;
 
 /**
  * The period of restoring, for system administrators: for how many days a deleted page can be restored,
  * one for the whole wiki. It cannot be switched off, and a change holds for pages deleted after it.
  */
-export default function PeriodOfRestoringPage() {
+export function PeriodOfRestoringSection() {
   const periodRes = useResource((api) => api.periodOfRestoring.get(), [], {
     fallback: "Failed to load the period of restoring",
   });
 
-  return (
-    <AdminScreenFrame
-      segment="period-of-restoring"
-      intro="For how many days a deleted page can be restored before it is gone for good."
-    >
-      <Loaded resource={periodRes}>
-        {(period) => (
-          <DaysForm
-            days={period.restorable_days}
-            most={365}
-            label="Days a deleted page can be restored"
-            hint="From 1 to 365. A page deleted before a change keeps the date it was given."
-            saveLabel="Save"
-            fallback="Failed to save the period of restoring"
-            save={async (api, days) => (await api.periodOfRestoring.set(days)).restorable_days}
-            said={(days) => `A page deleted from now on can be restored for ${howMany(days, "day")}.`}
-          />
-        )}
-      </Loaded>
-    </AdminScreenFrame>
-  );
+  return <Loaded resource={periodRes}>{(period) => <PeriodForm days={period.restorable_days} />}</Loaded>;
 }
 
-/** A period of 1 to `most` whole days, saved with `save`; `said` tells what the saved period means. */
-function DaysForm(props: {
-  days: number;
-  most: number;
-  label: string;
-  hint: string;
-  saveLabel: string;
-  fallback: string;
-  save: (api: ApiClient, days: number) => Promise<number>;
-  said: (days: number) => string;
-}) {
+function PeriodForm({ days }: { days: number }) {
   const api = useApiClient();
-  const [daysTyped, setDaysTyped] = useState(String(props.days));
+  const [daysTyped, setDaysTyped] = useState(String(days));
   // The period the last save set, to say so.
   const [saved, setSaved] = useState<number | null>(null);
 
@@ -64,39 +33,34 @@ function DaysForm(props: {
     async () => {
       setSaved(null);
       const days = daysTyped.trim() === "" ? NaN : Number(daysTyped);
-      if (!(Number.isInteger(days) && days >= 1 && days <= props.most)) {
-        throw new Error(`Enter a whole number of days from 1 to ${props.most}.`);
+      if (!(Number.isInteger(days) && days >= 1 && days <= DAYS_AT_MOST)) {
+        throw new Error(`Enter a whole number of days from 1 to ${DAYS_AT_MOST}.`);
       }
-      setSaved(await props.save(api, days));
+      setSaved((await api.periodOfRestoring.set(days)).restorable_days);
     },
-    { fallback: props.fallback }
+    { fallback: "Failed to save the period of restoring" }
   );
 
-  function onSubmit(e: FormEvent) {
-    e.preventDefault();
-    void save.run();
-  }
-
   return (
-    <form onSubmit={onSubmit} noValidate className="max-w-md space-y-4 rounded-lg border border-line bg-white p-6">
-      <ErrorBanner message={save.error} />
+    <SettingsForm
+      action={save}
+      said={
+        saved !== null && (
+          <p role="status" className="text-sm text-fg">
+            A page deleted from now on can be restored for {howMany(saved, "day")}.
+          </p>
+        )
+      }
+    >
       <Input
-        label={props.label}
+        label="Days a deleted page can be restored"
         type="number"
         min={1}
-        max={props.most}
+        max={DAYS_AT_MOST}
         value={daysTyped}
         onChange={(e) => setDaysTyped(e.target.value)}
-        hint={props.hint}
+        hint={`From 1 to ${DAYS_AT_MOST}. A page deleted before a change keeps the date it was given.`}
       />
-      {saved !== null && (
-        <p role="status" className="text-sm text-fg">
-          {props.said(saved)}
-        </p>
-      )}
-      <Button type="submit" disabled={save.pending} aria-label={props.saveLabel}>
-        Save
-      </Button>
-    </form>
+    </SettingsForm>
   );
 }

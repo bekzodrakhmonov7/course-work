@@ -1,6 +1,5 @@
 "use client";
 
-import { AdminScreenFrame } from "@/components/shell";
 import { Loaded } from "@/components/ui/loaded";
 import { useResource } from "@/components/ui/use-resource";
 import { WholeNumberSettingsForm, type WholeNumberField } from "@/components/whole-number-settings-form";
@@ -28,27 +27,22 @@ const FIELDS: WholeNumberField<keyof UsageLimits>[] = [
  * How much the assistant may be used, for system administrators: one set of limits for the whole wiki, holding from
  * the next question. The bounds are the server's: a value outside them is refused with its sentence.
  */
-export default function UsageLimitsPage() {
+export function UsageLimitsSection() {
   const limitsRes = useResource((api) => api.usageLimits.get(), [], {
     fallback: "Failed to load the usage limits",
   });
 
   return (
-    <AdminScreenFrame
-      segment="usage-limits"
-      intro="How many questions a person may ask a minute, and how many tokens a person and a hub may use a day."
-    >
-      <Loaded resource={limitsRes}>
-        {(limits) => (
-          <WholeNumberSettingsForm
-            values={limits}
-            fields={FIELDS}
-            save={(api, values) => api.usageLimits.set(values)}
-            savedSentence={() => "Saved. It holds from the next question."}
-            fallback="Failed to save the usage limits"
-          />
-        )}
-      </Loaded>
-    </AdminScreenFrame>
+    <Loaded resource={limitsRes}>
+      {(limits) => (
+        <WholeNumberSettingsForm
+          values={limits}
+          fields={FIELDS}
+          save={(api, values) => api.usageLimits.set(values)}
+          savedSentence={() => "Saved. It holds from the next question."}
+          fallback="Failed to save the usage limits"
+        />
+      )}
+    </Loaded>
   );
 }

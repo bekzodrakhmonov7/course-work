@@ -3,7 +3,7 @@ import { cleanup, fireEvent, screen } from "@testing-library/react";
 import { ApiError } from "@/lib/api/errors";
 import { fakeUser } from "@/lib/api/fake";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
-import PasswordRulePage from "./page";
+import { PasswordRuleSection } from "./password-rule-section";
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn() }),
@@ -20,10 +20,10 @@ const input = async (label: string) => (await screen.findByLabelText(label)) as 
 const save = () => fireEvent.click(screen.getByRole("button", { name: "Save" }));
 const systemAdministrator = () => fakeUser({ email: "root@example.com", role: "admin" });
 
-describe("PasswordRulePage", () => {
+describe("PasswordRuleSection", () => {
   it("shows the lengths in force and saves others", async () => {
     const { api } = signedInFakeApi({ currentUser: systemAdministrator() });
-    renderWithApi(<PasswordRulePage />, api);
+    renderWithApi(<PasswordRuleSection />, api);
 
     expect([(await input(SHORTEST)).value, (await input(LONGEST)).value]).toEqual(["12", "128"]);
     fireEvent.change(await input(SHORTEST), { target: { value: "16" } });
@@ -39,7 +39,7 @@ describe("PasswordRulePage", () => {
     const { api } = signedInFakeApi({ currentUser: systemAdministrator() });
     const sentence = "The shortest password must be a whole number from 8 to 64.";
     api.refuse("passwordRule.set", new ApiError(sentence, 422));
-    renderWithApi(<PasswordRulePage />, api);
+    renderWithApi(<PasswordRuleSection />, api);
 
     fireEvent.change(await input(SHORTEST), { target: { value: "7" } });
     save();

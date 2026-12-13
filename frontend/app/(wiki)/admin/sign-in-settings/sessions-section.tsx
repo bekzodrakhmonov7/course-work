@@ -1,6 +1,5 @@
 "use client";
 
-import { AdminScreenFrame } from "@/components/shell";
 import { Loaded } from "@/components/ui/loaded";
 import { useResource } from "@/components/ui/use-resource";
 import { WholeNumberSettingsForm, type WholeNumberField } from "@/components/whole-number-settings-form";
@@ -25,30 +24,25 @@ const FIELDS: WholeNumberField<keyof SessionTimes>[] = [
  * the whole wiki. A change holds for every session at its next request, those open included. The bounds are the
  * server's: a value outside them is refused with its sentence.
  */
-export default function SessionsPage() {
+export function SessionsSection() {
   const timesRes = useResource((api) => api.sessionTimes.get(), [], {
     fallback: "Failed to load the session times",
   });
 
   return (
-    <AdminScreenFrame
-      segment="sessions"
-      intro="How long a signed-in browser stays signed in: it is signed out after some time unused, and some time after sign-in however used."
-    >
-      <Loaded resource={timesRes}>
-        {(times) => (
-          <WholeNumberSettingsForm
-            fields={FIELDS}
-            values={times}
-            save={(api, values) => api.sessionTimes.set(values)}
-            savedSentence={(t) =>
-              `Every session, those open included, now ends after ${howMany(t.idle_minutes, "minute")} unused or ` +
-              `${howMany(t.lifetime_hours, "hour")} after sign-in.`
-            }
-            fallback="Failed to save the session times"
-          />
-        )}
-      </Loaded>
-    </AdminScreenFrame>
+    <Loaded resource={timesRes}>
+      {(times) => (
+        <WholeNumberSettingsForm
+          fields={FIELDS}
+          values={times}
+          save={(api, values) => api.sessionTimes.set(values)}
+          savedSentence={(t) =>
+            `Every session, those open included, now ends after ${howMany(t.idle_minutes, "minute")} unused or ` +
+            `${howMany(t.lifetime_hours, "hour")} after sign-in.`
+          }
+          fallback="Failed to save the session times"
+        />
+      )}
+    </Loaded>
   );
 }

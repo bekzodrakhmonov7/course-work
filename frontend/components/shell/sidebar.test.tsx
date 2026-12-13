@@ -146,25 +146,23 @@ describe("WikiSidebar", () => {
       ["Indexing", "/admin/indexing"],
       ["Providers", "/admin/providers"],
       ["Usage", "/admin/usage"],
-      ["Two-step sign-in", "/admin/two-step-sign-in"],
-      ["Link lifetimes", "/admin/link-lifetimes"],
-      ["Period of restoring", "/admin/period-of-restoring"],
-      ["Question records", "/admin/question-records-period"],
-      ["Sessions", "/admin/sessions"],
-      ["Attachment limits", "/admin/attachment-limits"],
-      ["Indexing settings", "/admin/indexing-settings"],
-      ["Assistant", "/admin/assistant"],
-      ["Usage limits", "/admin/usage-limits"],
-      ["Lockout", "/admin/lockout"],
-      ["Password rule", "/admin/password-rule"],
-      ["Request limit", "/admin/request-limit"],
-      ["Link interval", "/admin/link-interval"],
-      ["Mail", "/admin/mail"],
+      ["Sign-in & security", "/admin/sign-in-settings"],
+      ["Mail & links", "/admin/mail-settings"],
+      ["Content & records", "/admin/content-settings"],
+      ["Assistant & indexing", "/admin/assistant-settings"],
     ]) {
       const link = screen.getAllByTitle(title).find((el) => el.tagName === "A")!;
       expect(link.getAttribute("href")).toBe(href);
     }
     expect(screen.getAllByTitle("Indexing").find((el) => el.tagName === "A")!.getAttribute("aria-current")).toBe("page");
+    expect(document.querySelectorAll('a[aria-current="page"]')).toHaveLength(1);
+  });
+
+  it("marks no screen of the administration at an address that only begins with one's", async () => {
+    renderAsSystemAdministrator("/admin/usage-limits");
+    await screen.findByTitle("Administration");
+    const marked = [...document.querySelectorAll('a[aria-current="page"]')].map((a) => a.getAttribute("title"));
+    expect(marked).toEqual(["Administration"]);
   });
 
   it("gathers the wiki-wide settings under Settings", async () => {
@@ -174,20 +172,10 @@ describe("WikiSidebar", () => {
     expect(
       Array.from(settings.querySelectorAll("a")).map((link) => [link.getAttribute("title"), link.getAttribute("href")])
     ).toEqual([
-      ["Two-step sign-in", "/admin/two-step-sign-in"],
-      ["Link lifetimes", "/admin/link-lifetimes"],
-      ["Period of restoring", "/admin/period-of-restoring"],
-      ["Question records", "/admin/question-records-period"],
-      ["Sessions", "/admin/sessions"],
-      ["Attachment limits", "/admin/attachment-limits"],
-      ["Indexing settings", "/admin/indexing-settings"],
-      ["Assistant", "/admin/assistant"],
-      ["Usage limits", "/admin/usage-limits"],
-      ["Lockout", "/admin/lockout"],
-      ["Password rule", "/admin/password-rule"],
-      ["Request limit", "/admin/request-limit"],
-      ["Link interval", "/admin/link-interval"],
-      ["Mail", "/admin/mail"],
+      ["Sign-in & security", "/admin/sign-in-settings"],
+      ["Mail & links", "/admin/mail-settings"],
+      ["Content & records", "/admin/content-settings"],
+      ["Assistant & indexing", "/admin/assistant-settings"],
     ]);
   });
 

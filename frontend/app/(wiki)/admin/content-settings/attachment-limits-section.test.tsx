@@ -3,7 +3,7 @@ import { cleanup, fireEvent, screen } from "@testing-library/react";
 import { ApiError } from "@/lib/api/errors";
 import { fakeUser } from "@/lib/api/fake";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
-import AttachmentLimitsPage from "./page";
+import { AttachmentLimitsSection } from "./attachment-limits-section";
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn() }),
@@ -20,10 +20,10 @@ const input = async (label: string) => (await screen.findByLabelText(label)) as 
 const save = () => fireEvent.click(screen.getByRole("button", { name: "Save" }));
 const systemAdministrator = () => fakeUser({ email: "root@example.com", role: "admin" });
 
-describe("AttachmentLimitsPage", () => {
+describe("AttachmentLimitsSection", () => {
   it("shows the limits in force and saves others", async () => {
     const { api } = signedInFakeApi({ currentUser: systemAdministrator() });
-    renderWithApi(<AttachmentLimitsPage />, api);
+    renderWithApi(<AttachmentLimitsSection />, api);
 
     const largest = await input(LARGEST);
     const unpacked = await input(UNPACKED);
@@ -42,7 +42,7 @@ describe("AttachmentLimitsPage", () => {
     const { api } = signedInFakeApi({ currentUser: systemAdministrator() });
     const sentence = "The MB an attachment may have must be a whole number from 1 to 1024.";
     api.refuse("attachmentLimits.set", new ApiError(sentence, 422));
-    renderWithApi(<AttachmentLimitsPage />, api);
+    renderWithApi(<AttachmentLimitsSection />, api);
 
     fireEvent.change(await input(LARGEST), { target: { value: "2000" } });
     save();

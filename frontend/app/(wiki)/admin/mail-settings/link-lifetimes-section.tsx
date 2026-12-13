@@ -1,10 +1,8 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
-import { AdminScreenFrame } from "@/components/shell";
+import { useState } from "react";
+import { SettingsForm } from "@/components/settings-sections";
 import { useApiClient } from "@/components/shell/use-api-client";
-import { Button } from "@/components/ui/button";
-import { ErrorBanner } from "@/components/ui/error-banner";
 import { Input } from "@/components/ui/input";
 import { useAsyncAction } from "@/components/ui/use-async-action";
 import { Loaded } from "@/components/ui/loaded";
@@ -19,21 +17,12 @@ const RESET_LINK_HOURS_AT_MOST = 24;
  * How long an emailed link works, for system administrators: an invitation link and a password reset link, one
  * lifetime each for the whole wiki. A change holds for links sent after it; a link sent before keeps its expiry.
  */
-export default function LinkLifetimesPage() {
+export function LinkLifetimesSection() {
   const lifetimesRes = useResource((api) => api.linkLifetimes.get(), [], {
     fallback: "Failed to load the link lifetimes",
   });
 
-  return (
-    <AdminScreenFrame
-      segment="link-lifetimes"
-      intro="For how many hours a link the wiki emails works: the link of an invitation and the link that resets a forgotten password."
-    >
-      <Loaded resource={lifetimesRes}>
-        {(lifetimes) => <LifetimesForm lifetimes={lifetimes} />}
-      </Loaded>
-    </AdminScreenFrame>
-  );
+  return <Loaded resource={lifetimesRes}>{(lifetimes) => <LifetimesForm lifetimes={lifetimes} />}</Loaded>;
 }
 
 function LifetimesForm({ lifetimes }: { lifetimes: LinkLifetimes }) {
@@ -53,14 +42,18 @@ function LifetimesForm({ lifetimes }: { lifetimes: LinkLifetimes }) {
     { fallback: "Failed to save the link lifetimes" }
   );
 
-  function onSubmit(e: FormEvent) {
-    e.preventDefault();
-    void save.run();
-  }
-
   return (
-    <form onSubmit={onSubmit} noValidate className="max-w-md space-y-4 rounded-lg border border-line bg-white p-6">
-      <ErrorBanner message={save.error} />
+    <SettingsForm
+      action={save}
+      said={
+        saved !== null && (
+          <p role="status" className="text-sm text-fg">
+            A link sent from now on works for {howMany(saved.invitation_hours, "hour")} if it invites, for{" "}
+            {howMany(saved.reset_link_hours, "hour")} if it resets a password.
+          </p>
+        )
+      }
+    >
       <Input
         label="Hours an invitation link works"
         type="number"
@@ -79,16 +72,7 @@ function LifetimesForm({ lifetimes }: { lifetimes: LinkLifetimes }) {
         onChange={(e) => setResetTyped(e.target.value)}
         hint={`From 1 to ${RESET_LINK_HOURS_AT_MOST}. A link sent before a change keeps the expiry it was sent with.`}
       />
-      {saved !== null && (
-        <p role="status" className="text-sm text-fg">
-          A link sent from now on works for {howMany(saved.invitation_hours, "hour")} if it invites, for{" "}
-          {howMany(saved.reset_link_hours, "hour")} if it resets a password.
-        </p>
-      )}
-      <Button type="submit" disabled={save.pending}>
-        Save
-      </Button>
-    </form>
+    </SettingsForm>
   );
 }
 

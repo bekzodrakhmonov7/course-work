@@ -1,6 +1,5 @@
 "use client";
 
-import { AdminScreenFrame } from "@/components/shell";
 import { Loaded } from "@/components/ui/loaded";
 import { useResource } from "@/components/ui/use-resource";
 import { WholeNumberSettingsForm, type WholeNumberField } from "@/components/whole-number-settings-form";
@@ -25,30 +24,25 @@ const FIELDS: WholeNumberField<keyof AttachmentLimits>[] = [
  * attachment already uploaded stays as it is. The bounds are the server's: a value outside them is refused with its
  * sentence.
  */
-export default function AttachmentLimitsPage() {
+export function AttachmentLimitsSection() {
   const limitsRes = useResource((api) => api.attachmentLimits.get(), [], {
     fallback: "Failed to load the attachment limits",
   });
 
   return (
-    <AdminScreenFrame
-      segment="attachment-limits"
-      intro="The largest file an editor may upload, and the largest a Word, Excel or PowerPoint file may unpack to."
-    >
-      <Loaded resource={limitsRes}>
-        {(limits) => (
-          <WholeNumberSettingsForm
-            fields={FIELDS}
-            values={limits}
-            save={(api, values) => api.attachmentLimits.set(values)}
-            savedSentence={(l) =>
-              `A file uploaded from now on may have ${l.largest_attachment_mb} MB, and an Office file may unpack to ` +
-              `${l.largest_unpacked_attachment_mb} MB.`
-            }
-            fallback="Failed to save the attachment limits"
-          />
-        )}
-      </Loaded>
-    </AdminScreenFrame>
+    <Loaded resource={limitsRes}>
+      {(limits) => (
+        <WholeNumberSettingsForm
+          fields={FIELDS}
+          values={limits}
+          save={(api, values) => api.attachmentLimits.set(values)}
+          savedSentence={(l) =>
+            `A file uploaded from now on may have ${l.largest_attachment_mb} MB, and an Office file may unpack to ` +
+            `${l.largest_unpacked_attachment_mb} MB.`
+          }
+          fallback="Failed to save the attachment limits"
+        />
+      )}
+    </Loaded>
   );
 }

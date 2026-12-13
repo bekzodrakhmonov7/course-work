@@ -3,7 +3,7 @@ import { cleanup, fireEvent, screen } from "@testing-library/react";
 import { ApiError } from "@/lib/api/errors";
 import { fakeUser } from "@/lib/api/fake";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
-import IndexingSettingsPage from "./page";
+import { IndexingSection } from "./indexing-section";
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn() }),
@@ -30,10 +30,10 @@ const DEFAULTS = {
   passage_overlap_tokens: 50,
 };
 
-describe("IndexingSettingsPage", () => {
+describe("IndexingSection", () => {
   it("shows the settings in force and saves others", async () => {
     const { api } = signedInFakeApi({ currentUser: systemAdministrator() });
-    renderWithApi(<IndexingSettingsPage />, api);
+    renderWithApi(<IndexingSection />, api);
 
     const inputs = await Promise.all(LABELS.map(input));
     expect(inputs.map((i) => i.value)).toEqual(["15", "100", "500", "50"]);
@@ -55,7 +55,7 @@ describe("IndexingSettingsPage", () => {
     const { api } = signedInFakeApi({ currentUser: systemAdministrator() });
     const sentence = "The overlap must be smaller than the passage size.";
     api.refuse("indexingSettings.set", new ApiError(sentence, 422));
-    renderWithApi(<IndexingSettingsPage />, api);
+    renderWithApi(<IndexingSection />, api);
 
     fireEvent.change(await input("Tokens of the overlap"), { target: { value: "500" } });
     save();

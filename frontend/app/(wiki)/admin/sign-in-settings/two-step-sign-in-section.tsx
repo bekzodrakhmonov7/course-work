@@ -1,12 +1,10 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useState } from "react";
 import { useAuth } from "@/components/auth-provider";
-import { AdminScreenFrame } from "@/components/shell";
+import { SettingsForm } from "@/components/settings-sections";
 import { useApiClient } from "@/components/shell/use-api-client";
-import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { ErrorBanner } from "@/components/ui/error-banner";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { useAsyncAction } from "@/components/ui/use-async-action";
@@ -26,25 +24,15 @@ const REQUIREMENTS: { value: Requirement; label: string }[] = [
  * and for how many days a browser is remembered, if at all.
  * Requiring it is refused by the server unless the system administrator has an authenticator of their own.
  */
-export default function TwoStepSignInSettingsPage() {
-  const { user } = useAuth();
+export function TwoStepSignInSection() {
   const settingsRes = useResource((api) => api.twoStepSignIn.settings(), [], {
     fallback: "Failed to load the settings",
   });
 
-  return (
-    <AdminScreenFrame
-      segment="two-step-sign-in"
-      intro="Signing in with the password and then a code from the user's authenticator."
-    >
-      <Loaded resource={settingsRes}>
-        {(settings) => <SettingsForm settings={settings} />}
-      </Loaded>
-    </AdminScreenFrame>
-  );
+  return <Loaded resource={settingsRes}>{(settings) => <TwoStepSignInForm settings={settings} />}</Loaded>;
 }
 
-function SettingsForm({ settings }: { settings: TwoStepSignInSettings }) {
+function TwoStepSignInForm({ settings }: { settings: TwoStepSignInSettings }) {
   const api = useApiClient();
   const { refreshUser } = useAuth();
   // The settings as the server has them.
@@ -76,26 +64,45 @@ function SettingsForm({ settings }: { settings: TwoStepSignInSettings }) {
     { fallback: "Failed to save the settings" }
   );
 
-  function onSubmit(e: FormEvent) {
-    e.preventDefault();
-    void save.run();
-  }
-
   return (
-    <form onSubmit={onSubmit} noValidate className="max-w-md space-y-4 rounded-lg border border-line bg-white p-6">
-      <ErrorBanner message={save.error} />
+    <SettingsForm
+      action={save}
+      said={
+        <>
+          {saved.requirement !== undefined && (
+            <p role="status" className="text-sm text-fg">
+              {saved.requirement === "required"
+                ? "Two-step sign-in is now required of every user."
+                : "Two-step sign-in is now optional."}
+            </p>
+          )}
+          {saved.remembered_browser_days !== undefined && (
+            <p role="status" className="text-sm text-fg">
+              {saved.remembered_browser_days === null
+                ? "Browsers are no longer remembered: a code is asked at every sign-in."
+                : `A browser is now remembered for ${
+                    saved.remembered_browser_days === 1 ? "1 day" : `${saved.remembered_browser_days} days`
+                  }.`}
+            </p>
+          )}
+        </>
+      }
+    >
       <Select
         label="Two-step sign-in requirement"
         options={REQUIREMENTS}
         value={requirement}
         onChange={(e) => setRequirement(e.target.value as Requirement)}
         hint="While it is required, a user without an authenticator can do nothing after the password but set one up, and nobody may turn their own off. Sessions already open keep working until they end."
+        className="@xl:col-span-2"
       />
-      <Checkbox
-        label="Let users have a browser remembered"
-        checked={remembering}
-        onChange={(e) => setRemembering(e.target.checked)}
-      />
+      <div className="@xl:col-span-2">
+        <Checkbox
+          label="Let users have a browser remembered"
+          checked={remembering}
+          onChange={(e) => setRemembering(e.target.checked)}
+        />
+      </div>
       {remembering && (
         <Input
           label="Days a browser is remembered"
@@ -107,25 +114,6 @@ function SettingsForm({ settings }: { settings: TwoStepSignInSettings }) {
           hint="From 1 to 30. A remembered browser is asked for the password and not for a code, counting from the code it was remembered with. A shorter period holds for browsers already remembered too."
         />
       )}
-      {saved.requirement !== undefined && (
-        <p role="status" className="text-sm text-fg">
-          {saved.requirement === "required"
-            ? "Two-step sign-in is now required of every user."
-            : "Two-step sign-in is now optional."}
-        </p>
-      )}
-      {saved.remembered_browser_days !== undefined && (
-        <p role="status" className="text-sm text-fg">
-          {saved.remembered_browser_days === null
-            ? "Browsers are no longer remembered: a code is asked at every sign-in."
-            : `A browser is now remembered for ${
-                saved.remembered_browser_days === 1 ? "1 day" : `${saved.remembered_browser_days} days`
-              }.`}
-        </p>
-      )}
-      <Button type="submit" disabled={save.pending}>
-        Save
-      </Button>
-    </form>
+    </SettingsForm>
   );
 }

@@ -3,7 +3,7 @@ import { cleanup, fireEvent, screen } from "@testing-library/react";
 import { ApiError } from "@/lib/api/errors";
 import { fakeUser } from "@/lib/api/fake";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
-import UsageLimitsPage from "./page";
+import { UsageLimitsSection } from "./usage-limits-section";
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn() }),
@@ -18,10 +18,10 @@ const field = async (label: string) => (await screen.findByLabelText(label)) as 
 const save = () => fireEvent.click(screen.getByRole("button", { name: "Save" }));
 const systemAdministrator = () => fakeUser({ email: "root@example.com", role: "admin" });
 
-describe("UsageLimitsPage", () => {
+describe("UsageLimitsSection", () => {
   it("shows the questions per minute, the daily token quota and the daily token budget, and saves a change", async () => {
     const { api } = signedInFakeApi({ currentUser: systemAdministrator() });
-    renderWithApi(<UsageLimitsPage />, api);
+    renderWithApi(<UsageLimitsSection />, api);
 
     expect((await field("Questions a person may ask a minute")).value).toBe("20");
     expect((await field("Tokens a person may use a day")).value).toBe("200000");
@@ -42,7 +42,7 @@ describe("UsageLimitsPage", () => {
     const { api } = signedInFakeApi({ currentUser: systemAdministrator() });
     const sentence = "The questions per minute must be a whole number from 1 to 600.";
     api.refuse("usageLimits.set", new ApiError(sentence, 422));
-    renderWithApi(<UsageLimitsPage />, api);
+    renderWithApi(<UsageLimitsSection />, api);
 
     fireEvent.change(await field("Questions a person may ask a minute"), { target: { value: "0" } });
     save();

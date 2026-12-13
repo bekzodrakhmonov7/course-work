@@ -1,6 +1,5 @@
 "use client";
 
-import { AdminScreenFrame } from "@/components/shell";
 import { Loaded } from "@/components/ui/loaded";
 import { useResource } from "@/components/ui/use-resource";
 import { WholeNumberSettingsForm, type WholeNumberField } from "@/components/whole-number-settings-form";
@@ -34,30 +33,25 @@ const FIELDS: WholeNumberField<keyof IndexingSettings>[] = [
  * wait to be indexed, and the size and overlap of passages, for the whole wiki. The bounds are the server's: a value
  * outside them is refused with its sentence.
  */
-export default function IndexingSettingsPage() {
+export function IndexingSection() {
   const settingsRes = useResource((api) => api.indexingSettings.get(), [], {
     fallback: "Failed to load the indexing settings",
   });
 
   return (
-    <AdminScreenFrame
-      segment="indexing-settings"
-      intro="How indexing is tuned to the server, and the size of the passages text is cut into."
-    >
-      <Loaded resource={settingsRes}>
-        {(settings) => (
-          <WholeNumberSettingsForm
-            fields={FIELDS}
-            values={settings}
-            save={(api, values) => api.indexingSettings.set(values)}
-            savedSentence={(s) =>
-              `Saved. A version indexed from now on is cut into passages of ${s.passage_size_tokens} tokens, ` +
-              `overlapping by ${s.passage_overlap_tokens}.`
-            }
-            fallback="Failed to save the indexing settings"
-          />
-        )}
-      </Loaded>
-    </AdminScreenFrame>
+    <Loaded resource={settingsRes}>
+      {(settings) => (
+        <WholeNumberSettingsForm
+          fields={FIELDS}
+          values={settings}
+          save={(api, values) => api.indexingSettings.set(values)}
+          savedSentence={(s) =>
+            `Saved. A version indexed from now on is cut into passages of ${s.passage_size_tokens} tokens, ` +
+            `overlapping by ${s.passage_overlap_tokens}.`
+          }
+          fallback="Failed to save the indexing settings"
+        />
+      )}
+    </Loaded>
   );
 }

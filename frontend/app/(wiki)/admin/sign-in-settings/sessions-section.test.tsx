@@ -3,7 +3,7 @@ import { cleanup, fireEvent, screen } from "@testing-library/react";
 import { ApiError } from "@/lib/api/errors";
 import { fakeUser } from "@/lib/api/fake";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
-import SessionsPage from "./page";
+import { SessionsSection } from "./sessions-section";
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn() }),
@@ -20,10 +20,10 @@ const input = async (label: string) => (await screen.findByLabelText(label)) as 
 const save = () => fireEvent.click(screen.getByRole("button", { name: "Save" }));
 const systemAdministrator = () => fakeUser({ email: "root@example.com", role: "admin" });
 
-describe("SessionsPage", () => {
+describe("SessionsSection", () => {
   it("shows 30 minutes and 12 hours until set and saves others", async () => {
     const { api } = signedInFakeApi({ currentUser: systemAdministrator() });
-    renderWithApi(<SessionsPage />, api);
+    renderWithApi(<SessionsSection />, api);
 
     const idle = await input(IDLE);
     const lifetime = await input(LIFETIME);
@@ -42,7 +42,7 @@ describe("SessionsPage", () => {
     const { api } = signedInFakeApi({ currentUser: systemAdministrator() });
     const sentence = "The hours a session lasts must be a whole number from 1 to 168.";
     api.refuse("sessionTimes.set", new ApiError(sentence, 422));
-    renderWithApi(<SessionsPage />, api);
+    renderWithApi(<SessionsSection />, api);
 
     fireEvent.change(await input(LIFETIME), { target: { value: "169" } });
     save();

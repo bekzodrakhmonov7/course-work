@@ -3,7 +3,7 @@ import { cleanup, fireEvent, screen } from "@testing-library/react";
 import { ApiError } from "@/lib/api/errors";
 import { fakeUser } from "@/lib/api/fake";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
-import MailSettingsPage from "./page";
+import { MailSection } from "./mail-section";
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn() }),
@@ -31,11 +31,11 @@ const SAVED = { ...SENT, password_set: false };
 
 function render() {
   const { api } = signedInFakeApi({ currentUser: systemAdministrator() });
-  renderWithApi(<MailSettingsPage />, api);
+  renderWithApi(<MailSection />, api);
   return api;
 }
 
-describe("MailSettingsPage", () => {
+describe("MailSection", () => {
   it("shows the mail server in force, the password as not set, and saves a change with a password", async () => {
     const api = render();
 

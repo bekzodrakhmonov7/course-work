@@ -3,7 +3,7 @@ import { cleanup, fireEvent, screen } from "@testing-library/react";
 import { ApiError } from "@/lib/api/errors";
 import { fakeUser } from "@/lib/api/fake";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
-import AssistantPage from "./page";
+import { AssistantSection } from "./assistant-section";
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn() }),
@@ -18,10 +18,10 @@ const field = async (label: string) => (await screen.findByLabelText(label)) as 
 const save = () => fireEvent.click(screen.getByRole("button", { name: "Save" }));
 const systemAdministrator = () => fakeUser({ email: "root@example.com", role: "admin" });
 
-describe("AssistantPage", () => {
+describe("AssistantSection", () => {
   it("shows what the assistant is given and waits for, and saves a change", async () => {
     const { api } = signedInFakeApi({ currentUser: systemAdministrator() });
-    renderWithApi(<AssistantPage />, api);
+    renderWithApi(<AssistantSection />, api);
 
     expect((await field("Exchanges sent with a question")).value).toBe("3");
     expect((await field("Sentences given")).value).toBe("10");
@@ -49,7 +49,7 @@ describe("AssistantPage", () => {
     const { api } = signedInFakeApi({ currentUser: systemAdministrator() });
     const sentence = "The sentences given must be a whole number from 1 to 50.";
     api.refuse("assistant.set", new ApiError(sentence, 422));
-    renderWithApi(<AssistantPage />, api);
+    renderWithApi(<AssistantSection />, api);
 
     fireEvent.change(await field("Sentences given"), { target: { value: "51" } });
     save();

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen } from "@testing-library/react";
 import { fakeUser } from "@/lib/api/fake";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
-import PeriodOfRestoringPage from "./page";
+import { PeriodOfRestoringSection } from "./period-of-restoring-section";
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn() }),
@@ -18,10 +18,10 @@ const days = async () => (await screen.findByLabelText(DAYS)) as HTMLInputElemen
 const save = () => fireEvent.click(screen.getByRole("button", { name: "Save" }));
 const systemAdministrator = () => fakeUser({ email: "root@example.com", role: "admin" });
 
-describe("PeriodOfRestoringPage", () => {
+describe("PeriodOfRestoringSection", () => {
   it("shows the period of restoring and saves another", async () => {
     const { api } = signedInFakeApi({ currentUser: systemAdministrator() });
-    renderWithApi(<PeriodOfRestoringPage />, api);
+    renderWithApi(<PeriodOfRestoringSection />, api);
 
     const input = await days();
     expect(input.value).toBe("30");
@@ -34,7 +34,7 @@ describe("PeriodOfRestoringPage", () => {
 
   it("refuses a period outside 1 to 365 days or an empty one, and changes nothing", async () => {
     const { api } = signedInFakeApi({ currentUser: systemAdministrator() });
-    renderWithApi(<PeriodOfRestoringPage />, api);
+    renderWithApi(<PeriodOfRestoringSection />, api);
 
     for (const typed of ["0", "366", ""]) {
       fireEvent.change(await days(), { target: { value: typed } });

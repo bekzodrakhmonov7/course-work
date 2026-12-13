@@ -3,7 +3,7 @@ import { cleanup, fireEvent, screen } from "@testing-library/react";
 import { ApiError } from "@/lib/api/errors";
 import { fakeUser } from "@/lib/api/fake";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
-import LockoutPage from "./page";
+import { LockoutSection } from "./lockout-section";
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn() }),
@@ -22,10 +22,10 @@ const input = async (label: string) => (await screen.findByLabelText(label)) as 
 const save = () => fireEvent.click(screen.getByRole("button", { name: "Save" }));
 const systemAdministrator = () => fakeUser({ email: "root@example.com", role: "admin" });
 
-describe("LockoutPage", () => {
+describe("LockoutSection", () => {
   it("shows the lockout in force and saves another", async () => {
     const { api } = signedInFakeApi({ currentUser: systemAdministrator() });
-    renderWithApi(<LockoutPage />, api);
+    renderWithApi(<LockoutSection />, api);
 
     const shown = [];
     for (const label of [COUNT, WINDOW, LENGTH, LINKS]) shown.push((await input(label)).value);
@@ -51,7 +51,7 @@ describe("LockoutPage", () => {
     const { api } = signedInFakeApi({ currentUser: systemAdministrator() });
     const sentence = "The failed sign-ins for a lockout must be a whole number from 3 to 20.";
     api.refuse("lockout.set", new ApiError(sentence, 422));
-    renderWithApi(<LockoutPage />, api);
+    renderWithApi(<LockoutSection />, api);
 
     fireEvent.change(await input(COUNT), { target: { value: "2" } });
     save();

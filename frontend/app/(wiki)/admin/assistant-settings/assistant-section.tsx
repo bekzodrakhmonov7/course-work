@@ -1,6 +1,5 @@
 "use client";
 
-import { AdminScreenFrame } from "@/components/shell";
 import { Loaded } from "@/components/ui/loaded";
 import { useResource } from "@/components/ui/use-resource";
 import { WholeNumberSettingsForm, type WholeNumberField } from "@/components/whole-number-settings-form";
@@ -43,27 +42,22 @@ const FIELDS: WholeNumberField<keyof AssistantSettings>[] = [
  * What the assistant is given and waits for, for system administrators: one set for the whole wiki, holding from the
  * next question. The bounds are the server's: a value outside them is refused with its sentence.
  */
-export default function AssistantPage() {
+export function AssistantSection() {
   const settingsRes = useResource((api) => api.assistant.get(), [], {
     fallback: "Failed to load the assistant's settings",
   });
 
   return (
-    <AdminScreenFrame
-      segment="assistant"
-      intro="What the assistant gives the answering model with a question, the longest question it takes, and how long it waits for an answer."
-    >
-      <Loaded resource={settingsRes}>
-        {(settings) => (
-          <WholeNumberSettingsForm
-            values={settings}
-            fields={FIELDS}
-            save={(api, values) => api.assistant.set(values)}
-            savedSentence={() => "Saved. It holds from the next question."}
-            fallback="Failed to save the assistant's settings"
-          />
-        )}
-      </Loaded>
-    </AdminScreenFrame>
+    <Loaded resource={settingsRes}>
+      {(settings) => (
+        <WholeNumberSettingsForm
+          values={settings}
+          fields={FIELDS}
+          save={(api, values) => api.assistant.set(values)}
+          savedSentence={() => "Saved. It holds from the next question."}
+          fallback="Failed to save the assistant's settings"
+        />
+      )}
+    </Loaded>
   );
 }
