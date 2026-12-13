@@ -61,7 +61,9 @@ async def test_with_datamarking_as_installed_the_passages_are_marked(client: Wik
 
     _, [messages] = await ask_writing(client, token, session_id, "When does it open?", ["It opens at nine [1]."])
 
-    assert messages[0].content == SYSTEM_PROMPT_TEMPLATE.format(context=_the_one_sentence_given(f"handbook{MARKER}text"))
+    assert messages[0].content == SYSTEM_PROMPT_TEMPLATE.format(
+        context=_the_one_sentence_given(f"handbook{MARKER}text")
+    )
 
 
 # ---------- the content scan off ----------

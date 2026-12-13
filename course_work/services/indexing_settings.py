@@ -4,6 +4,12 @@ hub may wait to be indexed, and the size and overlap of the passages text is spl
 Each is read when it is used: the notice when the indexing overview is read, the waiting versions when an act would
 write indexing work, the passage size and overlap when a version is indexed. Passages already made stay as they are; a
 change of the passage size rebuilds nothing.
+
+The overlap is also read when a question is asked: while it is not 0, the first sentence of a passage that is not the
+first of its page's text or attachment is given to the answering model as no neighbour of a chosen sentence
+(`rag.given`). That rule follows the overlap in force at the question, not the overlap a passage was cut with: between
+a change of the overlap from or to 0 and a rebuild of the search index, the cut tail a passage made before begins with
+can be given as a neighbour, or a whole first sentence withheld.
 """
 
 from dataclasses import dataclass
