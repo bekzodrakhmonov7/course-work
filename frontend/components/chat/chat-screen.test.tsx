@@ -1,3 +1,4 @@
+import "@/test/dialog-polyfills";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import type { ChatMessagePublic, ChatSessionPublic, ChatSource, ModelPolicy } from "@/lib/api";
@@ -25,7 +26,7 @@ import { HUB_CHECK_MS, WikiProviders, WikiSidebar } from "@/components/shell";
 import HubLayout from "@/app/(wiki)/hubs/[hubId]/layout";
 import { ChatScreen } from "./chat-screen";
 import { ChatPanel } from "./chat-panel";
-import { CHECKING_PLACEHOLDER, REMOVED_SENTENCE_NOTE, UNCHECKED_ANSWER_NOTE } from "./answer-parts";
+import { CHECKING_PLACEHOLDER, removedNote, uncheckedNote } from "./answer-parts";
 
 // The chat screen reads the hub and the chat session from the route.
 const route: { hubId?: string; session?: string } = {};
@@ -94,7 +95,7 @@ function renderChat({
   });
   const { api, user } = signedInFakeApi({ hubs: [hub], questionRecordsKeptDays: keptDays });
   if (!acknowledged) api.state.aiNoticeNotAcknowledgedBy.push(user.id);
-  if (questionMaxChars !== undefined) api.state.questionMaxChars = questionMaxChars;
+  if (questionMaxChars !== undefined) api.state.assistant.question_max_chars = questionMaxChars;
   if (noticeReadAfter) {
     const read = api.aiNotice.read;
     api.aiNotice.read = async () => {
@@ -181,17 +182,18 @@ function showStoredBefore(content: string, sources: ChatSource[] = []) {
 }
 
 /** The short line under the question box once the AI notice is acknowledged. */
-const SHORT_LINE =
-  "AI answers may be wrong · Your questions are recorded · " +
-  "This hub's questions may be sent to a cloud provider outside the organisation · Details";
+const SHORT_LINE = "AI answers may be wrong · Your questions are recorded · Details";
 
 /** Matches the paragraph whose whole text, its "Details" included, is the short line. */
 const isShortLine = (_: string, element: Element | null) =>
   element?.tagName === "P" && element.textContent === SHORT_LINE;
 
+/** The question box as it is now, taking questions or not. */
+const theBox = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Question" });
+
 /** The question box once it takes questions: the AI notice is read and acknowledged. */
 async function questionBox(): Promise<HTMLTextAreaElement> {
-  const box = (await screen.findByPlaceholderText("Ask anything...")) as HTMLTextAreaElement;
+  const box = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: "Question" });
   await waitFor(() => expect(box.disabled).toBe(false));
   return box;
 }
@@ -221,8 +223,15 @@ describe("ChatScreen", () => {
     renderChat({ archived: false, open: true });
 
     expect(await screen.findByText("A hub is a space.")).toBeTruthy();
-    expect(screen.getByPlaceholderText("Ask anything...")).toBeTruthy();
+    expect(screen.getByPlaceholderText("Ask about Docs")).toBeTruthy();
     expect(screen.queryByText(/this hub is archived/i)).toBeNull();
+  });
+
+  it("invites, where no chat session is open, a question about the hub by its name", async () => {
+    renderChat({ archived: false, open: false });
+
+    expect(await screen.findByRole("heading", { name: "Ask about Docs" })).toBeTruthy();
+    expect((await questionBox()).placeholder).toBe("Ask about Docs");
   });
 
   it('shows a question that ends "not found" as an answer of one sentence without sources', async () => {
@@ -448,24 +457,16 @@ describe("ChatScreen", () => {
         .filter((a) => /Hub rules|handbook\.pdf/.test(a.textContent ?? ""))
         .map((a) => [a.textContent?.replace(/description|attach_file/, ""), a.getAttribute("href")]);
       expect(sourceLinks).toEqual([
-        ["Hub rules· v3", `/hubs/${hub.id}/pages/p-1`],
-        ["handbook.pdf· v1", `/hubs/${hub.id}/pages/p-2`],
+        ["Hub rules", `/hubs/${hub.id}/pages/p-1`],
+        ["handbook.pdf", `/hubs/${hub.id}/pages/p-2`],
+      ]);
+      expect(quotes.map((q) => within(q.closest("figure")!).getByText(/^version \d+$/).textContent)).toEqual([
+        "version 3",
+        "version 1",
       ]);
     });
 
-    it("folds a quote with Hide, and opens it again", async () => {
-      const { api } = renderChat({ archived: false, open: true });
-      api.state.chatReplies = quotedAnswer([["Hubs hold pages.", [1], [fakeQuote(1, "A hub holds pages.", { title: "Hub rules" })]]]);
-
-      await ask("What does a hub hold?");
-      fireEvent.click(await screen.findByRole("button", { name: /Hide/ }));
-
-      expect(screen.queryByRole("blockquote")).toBeNull();
-      fireEvent.click(screen.getByRole("button", { name: /Quote 1 · Hub rules/ }));
-      expect(screen.getByRole("blockquote").textContent).toBe("A hub holds pages.");
-    });
-
-    it("folds all the quotes of one sentence with its one Hide, leaving another sentence's open", async () => {
+    it("hides all the quotes of an answer with its one button, each sentence keeping the numbers of its quotes, and shows them again", async () => {
       const { api } = renderChat({ archived: false, open: true });
       api.state.chatReplies = quotedAnswer([
         [
@@ -477,13 +478,77 @@ describe("ChatScreen", () => {
       ]);
 
       await ask("What does a hub hold?");
-      const hides = await screen.findAllByRole("button", { name: /Hide/ });
+      const first = await screen.findByText("Hubs hold pages and files.");
+      expect(screen.getAllByRole("blockquote")).toHaveLength(3);
+      expect(screen.queryByTitle(/^Quote \d/)).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Hide quotes" }));
+
+      expect(screen.queryByRole("blockquote")).toBeNull();
+      expect(screen.queryByRole("button", { name: "Hide quotes" })).toBeNull();
+      expect(within(first).getByTitle("Quote 1: Hub rules").textContent).toBe("Quote 1");
+      expect(within(first).getByTitle("Quote 2: Files").textContent).toBe("Quote 2");
+      expect(within(screen.getByText("Leave is 10 days.")).getByTitle("Quote 3: Leave")).toBeTruthy();
+
+      fireEvent.click(screen.getByRole("button", { name: "Show quotes" }));
+      expect(screen.getAllByRole("blockquote").map((q) => q.textContent)).toEqual([
+        "A hub holds pages.",
+        "Files stay with their page.",
+        "Leave is 10 days a year.",
+      ]);
+      expect(screen.queryByTitle(/^Quote \d/)).toBeNull();
+    });
+
+    it("hides the quotes of one answer and leaves another answer's shown", async () => {
+      const { api } = signedInFakeApi();
+      const answer = (id: string, text: string, quote: string): ChatMessagePublic => ({
+        id,
+        session_id: "s1",
+        role: "assistant",
+        content: "",
+        sources: null,
+        parts: [{ kind: "verified", text, quote_numbers: [1], quotes: [fakeQuote(1, quote)] }],
+        grounded: true,
+        model: null,
+        created_at: "",
+        updated_at: "",
+      });
+      renderWithApi(
+        <ChatPanel
+          messages={[answer("a1", "Hubs hold pages.", "A hub holds pages."), answer("a2", "Leave is 10 days.", "Leave is 10 days a year.")]}
+          status="idle"
+          streamingId={null}
+          error={null}
+          onSend={() => {}}
+        />,
+        api
+      );
+
+      const hides = await screen.findAllByRole("button", { name: "Hide quotes" });
       expect(hides).toHaveLength(2);
       fireEvent.click(hides[0]);
 
       expect(screen.getAllByRole("blockquote").map((q) => q.textContent)).toEqual(["Leave is 10 days a year."]);
-      fireEvent.click(screen.getByRole("button", { name: /Quotes 1, 2 · Hub rules, Files/ }));
-      expect(screen.getAllByRole("blockquote")).toHaveLength(3);
+      expect(screen.getByRole("button", { name: "Show quotes" })).toBeTruthy();
+      expect(screen.getAllByRole("button", { name: "Hide quotes" })).toHaveLength(1);
+    });
+
+    it("keeps, with the quotes hidden, the numbers of a removed sentence's quotes after its note and of the unchecked ones after theirs", async () => {
+      const { api } = renderChat({ archived: false, open: true });
+      api.state.chatReplies = quotedAnswer([
+        ["Hubs hold pages.", [1], [fakeQuote(1, "A hub holds pages.")]],
+        { removed: [fakeQuote(2, "Leave is 10 days a year.", { title: "Leave" })] },
+        { unchecked: [fakeQuote(3, "Files stay with their page.", { title: "Files" })] },
+        { unchecked: [fakeQuote(4, "A page has versions.", { title: "Pages" })] },
+      ]);
+
+      await ask("What does a hub hold?");
+      fireEvent.click(await screen.findByRole("button", { name: "Hide quotes" }));
+
+      expect(screen.queryByRole("blockquote")).toBeNull();
+      expect(within(screen.getByText(removedNote(1))).getByTitle("Quote 2: Leave")).toBeTruthy();
+      const unchecked = screen.getByText(uncheckedNote(false, 2));
+      expect(within(unchecked).getByTitle("Quote 3: Files")).toBeTruthy();
+      expect(within(unchecked).getByTitle("Quote 4: Pages")).toBeTruthy();
     });
 
     it("points a later sentence to a quote shown before by its number, showing the quote once", async () => {
@@ -497,10 +562,10 @@ describe("ChatScreen", () => {
 
       const later = await screen.findByText("Pages belong to one hub.");
       expect(screen.getAllByRole("blockquote")).toHaveLength(1);
-      expect(within(later.parentElement!).getByTitle("Quote 1, above").textContent).toBe("1");
+      expect(within(later).getByTitle("Also rests on quote 1, above").textContent).toBe("Quote 1");
     });
 
-    it("shows a removed sentence's quotes standing alone under a very small note, never its text", async () => {
+    it("shows a removed sentence's quotes standing alone under a small note, never its text", async () => {
       const { api } = renderChat({ archived: false, open: true });
       api.state.chatReplies = quotedAnswer([
         ["Hubs hold pages.", [1], [fakeQuote(1, "A hub holds pages.")]],
@@ -509,12 +574,11 @@ describe("ChatScreen", () => {
 
       await ask("What does a hub hold?");
 
-      const note = await screen.findByText(REMOVED_SENTENCE_NOTE);
-      expect(note.className).toMatch(/text-\[11px\]/);
+      const note = await screen.findByText(removedNote(1));
       const quotes = screen.getAllByRole("blockquote");
       expect(quotes.map((q) => q.textContent)).toEqual(["A hub holds pages.", "Leave is 10 days a year."]);
-      expect(note.parentElement!.contains(quotes[1])).toBe(true);
-      expect(note.parentElement!.contains(quotes[0])).toBe(false);
+      expect(note.closest("div")!.contains(quotes[1])).toBe(true);
+      expect(note.closest("div")!.contains(quotes[0])).toBe(false);
     });
 
     it("shows no bare note for a removed sentence whose quotes were all shown before", async () => {
@@ -524,7 +588,7 @@ describe("ChatScreen", () => {
       await ask("What does a hub hold?");
 
       await screen.findByText("Hubs hold pages.");
-      expect(screen.queryByText(REMOVED_SENTENCE_NOTE)).toBeNull();
+      expect(screen.queryByText(/A summary sentence was removed here/)).toBeNull();
     });
 
     it("shows an answer whose every sentence was removed as its quotes, with the note", async () => {
@@ -533,7 +597,7 @@ describe("ChatScreen", () => {
 
       await ask("How much leave?");
 
-      expect(await screen.findByText(REMOVED_SENTENCE_NOTE)).toBeTruthy();
+      expect(await screen.findByText(removedNote(1))).toBeTruthy();
       expect(screen.getByRole("blockquote").textContent).toBe("Leave is 10 days a year.");
     });
 
@@ -546,12 +610,26 @@ describe("ChatScreen", () => {
 
       await ask("What does a hub hold?");
 
-      expect(await screen.findAllByText(UNCHECKED_ANSWER_NOTE)).toHaveLength(1);
+      expect(await screen.findAllByText(uncheckedNote(true, 2))).toHaveLength(1);
       expect(screen.getAllByRole("blockquote").map((q) => q.textContent)).toEqual([
         "A hub holds pages.",
         "Leave is 10 days a year.",
       ]);
-      expect(screen.queryByText(REMOVED_SENTENCE_NOTE)).toBeNull();
+      expect(screen.queryByText(/A summary sentence was removed here/)).toBeNull();
+    });
+
+    it("says of the sentences that could not be checked after ones that were that this part of the answer could not", async () => {
+      const { api } = renderChat({ archived: false, open: true });
+      api.state.chatReplies = quotedAnswer([
+        ["Hubs hold pages.", [1], [fakeQuote(1, "A hub holds pages.")]],
+        { unchecked: [fakeQuote(2, "Leave is 10 days a year.")] },
+      ]);
+
+      await ask("What does a hub hold?");
+
+      const note = await screen.findByText(uncheckedNote(false, 1));
+      expect(note.textContent).toBe("This part could not be checked against the documentation, so only its quote is shown.");
+      expect(note.closest("div")!.contains(screen.getAllByRole("blockquote")[1])).toBe(true);
     });
 
     it("shows a table row quoted as a table with its headers, and a quote whose version is no longer current marked", async () => {
@@ -565,7 +643,21 @@ describe("ChatScreen", () => {
       const table = await screen.findByRole("table");
       expect([...table.querySelectorAll("th")].map((th) => th.textContent)).toEqual(["Version", "Used for"]);
       expect([...table.querySelectorAll("td")].map((td) => td.textContent)).toEqual(["3.12.7", "services"]);
-      expect(screen.getByLabelText("Changed since this answer")).toBeTruthy();
+      const changed = screen.getByText("Changed since this answer");
+      expect(table.closest("figure")!.contains(changed)).toBe(true);
+    });
+
+    it("shows a quote whose page is deleted as no link, its title and version still said", async () => {
+      const { api } = renderChat({ archived: false, open: true });
+      api.state.chatReplies = quotedAnswer([
+        ["Hubs hold pages.", [1], [fakeQuote(1, "A hub holds pages.", { title: "Hub rules", version: 2, gone: "page" })]],
+      ]);
+
+      await ask("What does a hub hold?");
+
+      const quote = (await screen.findByRole("blockquote")).closest("figure")!;
+      expect(within(quote).getByText("Hub rules").closest("a")).toBeNull();
+      expect(within(quote).getByText("version 2")).toBeTruthy();
     });
 
     it("shows the checking placeholder while the next sentence is awaited, and not once the answer is whole", async () => {
@@ -693,8 +785,14 @@ describe("ChatScreen", () => {
   });
 
   describe("the model label", () => {
-    const CLOUD_LABEL = "Written by cloud-answering (cloud) · Your question was sent to a cloud provider outside the organisation";
-    const LOCAL_LABEL = "Written by local-answering (local) · Your question stayed on the organisation's own servers";
+    const CLOUD_LABEL = "Written by cloud-answering (cloud)";
+    const WENT_TO_CLOUD = "Your question was sent to a cloud provider outside the organisation";
+    const LOCAL_LABEL = "Written by local-answering (local)";
+    const STAYED = "Your question stayed on the organisation's own servers";
+
+    /** The label of the answer written by `written`: which model wrote it, then where the question went. */
+    const labelOf = async (written: string) =>
+      [...(await screen.findByText(written)).parentElement!.children].map((half) => half.lastChild?.textContent);
 
     it("shows under an answer stored with its label that label, and under a new one the label its done event gives", async () => {
       const { api } = renderChat({
@@ -704,11 +802,11 @@ describe("ChatScreen", () => {
       });
       api.state.chatReplies = quotedAnswer([["Hubs hold pages.", [1], [fakeQuote(1, "A hub holds pages.")]]]);
 
-      expect(await screen.findByText(CLOUD_LABEL)).toBeTruthy();
+      expect(await labelOf(CLOUD_LABEL)).toEqual([CLOUD_LABEL, WENT_TO_CLOUD]);
       await ask("What does a hub hold?");
 
-      expect(await screen.findByText(LOCAL_LABEL)).toBeTruthy();
-      expect(screen.getByText(CLOUD_LABEL)).toBeTruthy();
+      expect(await labelOf(LOCAL_LABEL)).toEqual([LOCAL_LABEL, STAYED]);
+      expect(await labelOf(CLOUD_LABEL)).toEqual([CLOUD_LABEL, WENT_TO_CLOUD]);
     });
 
     it("shows no label under an answer stored without one, and under a not found sentence no model was asked for only where the question went", async () => {
@@ -735,7 +833,7 @@ describe("ChatScreen", () => {
       await ask("What does a hub hold?");
 
       await screen.findByText("Hubs hold pages.");
-      expect(await screen.findByText(LOCAL_LABEL)).toBeTruthy();
+      expect(await labelOf(LOCAL_LABEL)).toEqual([LOCAL_LABEL, STAYED]);
     });
 
     it("shows under an error before any word where the question went, naming no model", async () => {
@@ -761,8 +859,39 @@ describe("ChatScreen", () => {
     );
     expect(screen.getByLabelText("Delete chat: About hubs")).toBeTruthy();
     expect(screen.getByText("This hub is archived. No new question can be asked in it.")).toBeTruthy();
-    expect(screen.queryByPlaceholderText("Ask anything...")).toBeNull();
+    expect(screen.queryByPlaceholderText("Ask about Docs")).toBeNull();
     expect(screen.queryByRole("textbox")).toBeNull();
+  });
+
+  it("offers from a chat session a new chat, which is the hub's chat with no session", async () => {
+    const { hub } = renderChat({ archived: false, open: true });
+
+    await screen.findByText("A hub is a space.");
+    expect(screen.getByRole("link", { name: /New chat$/ }).getAttribute("href")).toBe(`/hubs/${hub.id}/chat`);
+  });
+
+  it("offers no new chat where no chat session is open: that is the new chat", async () => {
+    renderChat({ archived: false, open: false });
+
+    await screen.findByRole("heading", { name: "Ask about Docs" });
+    expect(screen.queryByRole("link", { name: /New chat$/ })).toBeNull();
+  });
+
+  it("offers a new chat once the first question of one has made its chat session", async () => {
+    const { api } = renderChat({ archived: false, open: false });
+    api.state.chatReplies = quotedAnswer([["Hubs hold pages.", [1], [fakeQuote(1, "A hub holds pages.")]]]);
+
+    await ask("What does a hub hold?");
+
+    await screen.findByText("Hubs hold pages.");
+    expect(screen.getByRole("link", { name: /New chat$/ })).toBeTruthy();
+  });
+
+  it("offers no new chat from a chat session of an archived hub", async () => {
+    renderChat({ archived: true, open: true });
+
+    await screen.findByText("A hub is a space.");
+    expect(screen.queryByRole("link", { name: /New chat$/ })).toBeNull();
   });
 
   it("does not offer a new chat session in an archived hub", async () => {
@@ -771,7 +900,7 @@ describe("ChatScreen", () => {
     expect(await screen.findByText("About hubs")).toBeTruthy();
     expect(screen.getByText("This hub is archived. No new question can be asked in it.")).toBeTruthy();
     expect(screen.getByText("Your earlier chats in this hub are still here to read.")).toBeTruthy();
-    expect(screen.queryByText("How can I help you today?")).toBeNull();
+    expect(screen.queryByText("Ask about Docs")).toBeNull();
     expect(screen.queryByRole("textbox")).toBeNull();
   });
 
@@ -784,7 +913,7 @@ describe("ChatScreen", () => {
       else expect(await screen.findByText("Your earlier chats in this hub are still here to read.")).toBeTruthy();
       expect(screen.getByText(WITHOUT_EMBEDDING_MODEL_NOTE)).toBeTruthy();
       expect(screen.queryByRole("textbox")).toBeNull();
-      expect(screen.queryByText("How can I help you today?")).toBeNull();
+      expect(screen.queryByText("Ask about Docs")).toBeNull();
     }
   );
 
@@ -797,7 +926,7 @@ describe("ChatScreen", () => {
       serveWithoutEmbeddingModel(api, false);
       act(() => vi.advanceTimersByTime(HUB_CHECK_MS));
 
-      expect(await screen.findByPlaceholderText("Ask anything...")).toBeTruthy();
+      expect(await screen.findByRole("textbox", { name: "Question" })).toBeTruthy();
       expect(screen.queryByText(WITHOUT_EMBEDDING_MODEL_NOTE)).toBeNull();
     } finally {
       vi.useRealTimers();
@@ -842,7 +971,7 @@ describe("ChatScreen", () => {
       await ask("How do I join a hub?");
 
       expect(await screen.findByText("Too many requests from your network. Try again at 14:05.")).toBeTruthy();
-      expect((screen.getByPlaceholderText("Ask anything...") as HTMLTextAreaElement).value).toBe("How do I join a hub?");
+      expect(theBox().value).toBe("How do I join a hub?");
     });
 
     it("by questions per minute says how many were asked and when to ask again, in the person's own time", async () => {
@@ -854,7 +983,7 @@ describe("ChatScreen", () => {
       expect(
         await screen.findByText("You have asked 20 questions in the last minute. You can ask again at 14:05.")
       ).toBeTruthy();
-      expect((screen.getByPlaceholderText("Ask anything...") as HTMLTextAreaElement).value).toBe("How do I join a hub?");
+      expect(theBox().value).toBe("How do I join a hub?");
     });
 
     it.each([
@@ -867,7 +996,7 @@ describe("ChatScreen", () => {
       await ask("How do I join a hub?");
 
       expect(await screen.findByText(sentence)).toBeTruthy();
-      expect((screen.getByPlaceholderText("Ask anything...") as HTMLTextAreaElement).value).toBe("How do I join a hub?");
+      expect(theBox().value).toBe("How do I join a hub?");
     });
   });
 
@@ -942,7 +1071,7 @@ describe("ChatScreen", () => {
       renderChat({ archived: false, open: true, acknowledged: false, keptDays: 30 });
 
       const notice = await screen.findByRole("region", { name: "Before you ask" });
-      expect(within(notice).getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+      expect(within(notice).getAllByRole("listitem").map((item) => item.querySelector("p")!.textContent)).toEqual([
         "Answers are written by an AI from this hub's pages. They can be wrong or miss something. Before you act on " +
           "anything important, open the source under the answer or ask a person.",
         "Every question and its answer are kept as a record for 30 days, even if you delete the chat.",
@@ -952,19 +1081,52 @@ describe("ChatScreen", () => {
         "Records are used to improve the documentation and the assistant, never to judge you.",
         "Do not put anything personal in a question.",
       ]);
-      expect((screen.getByPlaceholderText("Ask anything...") as HTMLTextAreaElement).disabled).toBe(true);
+      expect(theBox().disabled).toBe(true);
+      expect(theBox().placeholder).toBe("Read the notice above to start asking");
       // The chat session stays readable.
       expect(screen.getByText("A hub is a space.")).toBeTruthy();
     });
 
-    it('enables the question box once "I understand" is pressed, and the question is answered', async () => {
+    it("numbers the points of the notice and sets the first sentence of each apart, the server's words unchanged", async () => {
+      renderChat({ archived: false, open: true, acknowledged: false });
+
+      const notice = await screen.findByRole("region", { name: "Before you ask" });
+      const points = within(notice).getAllByRole("listitem");
+      expect(points.map((point) => point.firstElementChild!.textContent)).toEqual(["1", "2", "3", "4", "5"]);
+      expect(points.map((point) => point.querySelector("p > span")!.textContent)).toEqual([
+        "Answers are written by an AI from this hub's pages.",
+        "Every question and its answer are kept as a record for 365 days, even if you delete the chat.",
+        "The hub's administrators may read questions and answers to improve the documentation, and its editors the " +
+          "questions that went unanswered; your name is never shown beside a question.",
+        "Records are used to improve the documentation and the assistant, never to judge you.",
+        "Do not put anything personal in a question.",
+      ]);
+    });
+
+    it("says in the question box that it is locked while the notice is due, and where questions go once it is not", async () => {
+      renderChat({ archived: false, open: true, acknowledged: false });
+      const said = "This hub's questions may be sent to a cloud provider outside the organisation";
+
+      await screen.findByRole("region", { name: "Before you ask" });
+      expect(screen.getByText("Locked until you have read the notice")).toBeTruthy();
+      expect(screen.queryByText(said)).toBeNull();
+
+      fireEvent.click(screen.getByRole("button", { name: "I understand" }));
+
+      expect(await screen.findByText(said)).toBeTruthy();
+      expect(screen.queryByText("Locked until you have read the notice")).toBeNull();
+    });
+
+    it('enables and focuses the question box once "I understand" is pressed, and the question is answered', async () => {
       const { api } = renderChat({ archived: false, open: true, acknowledged: false });
       api.state.chatReplies = quotedAnswer([["Hubs are teams.", [1], [fakeQuote(1, "A hub is a team.")]]]);
 
       fireEvent.click(await screen.findByRole("button", { name: "I understand" }));
 
       await waitFor(() => expect(screen.queryByRole("region", { name: "Before you ask" })).toBeNull());
-      expect((screen.getByPlaceholderText("Ask anything...") as HTMLTextAreaElement).disabled).toBe(false);
+      expect(theBox().disabled).toBe(false);
+      // The card went with the focus on its button: the focus is where the next question is typed.
+      expect(document.activeElement).toBe(theBox());
       await ask("What is a team?");
       expect(await screen.findByText("Hubs are teams.")).toBeTruthy();
     });
@@ -981,7 +1143,7 @@ describe("ChatScreen", () => {
 
       const notice = await screen.findByRole("region", { name: "Before you ask" });
       expect(within(notice).getByText(/kept as a record for 30 days/)).toBeTruthy();
-      expect((screen.getByPlaceholderText("Ask anything...") as HTMLTextAreaElement).disabled).toBe(true);
+      expect(theBox().disabled).toBe(true);
 
       api.allow("chat.sendMessage");
       api.state.chatReplies = quotedAnswer([["Hubs are teams.", [1], [fakeQuote(1, "A hub is a team.")]]]);
@@ -1004,7 +1166,7 @@ describe("ChatScreen", () => {
       fireEvent.click(within(shown).getByRole("button", { name: "I understand" }));
 
       expect(await screen.findByText(/kept as a record for 30 days/)).toBeTruthy();
-      expect((screen.getByPlaceholderText("Ask anything...") as HTMLTextAreaElement).disabled).toBe(true);
+      expect(theBox().disabled).toBe(true);
       api.allow("aiNotice.acknowledge");
       fireEvent.click(screen.getByRole("button", { name: "I understand" }));
       await waitFor(() => expect(screen.queryByRole("region", { name: "Before you ask" })).toBeNull());
@@ -1014,11 +1176,11 @@ describe("ChatScreen", () => {
     it.each([
       ["local_only", "This hub's questions stay on the organisation's own servers"],
       ["any_configured_provider", "This hub's questions may be sent to a cloud provider outside the organisation"],
-    ] as const)("tells a viewer of a hub under %s where its questions go, under the question box", async (policy, said) => {
+    ] as const)("tells a viewer of a hub under %s where its questions go, in the question box", async (policy, said) => {
       renderChat({ archived: false, open: true, policy });
-      await questionBox();
+      const box = await questionBox();
 
-      expect(screen.getByText((_, el) => el?.tagName === "P" && !!el.textContent?.includes(` · ${said} · `))).toBeTruthy();
+      expect(box.closest("form")!.contains(screen.getByText(said))).toBe(true);
     });
 
     it('shows after "I understand" the short line under the question box in place of the old one', async () => {
@@ -1040,7 +1202,7 @@ describe("ChatScreen", () => {
         acknowledged: false,
         noticeReadAfter: new Promise((resolve) => (finishReading = resolve)),
       });
-      await screen.findByPlaceholderText("Ask anything...");
+      await screen.findByRole("textbox", { name: "Question" });
 
       expect(screen.queryByText(/AI answers may be wrong/)).toBeNull();
 
@@ -1049,21 +1211,27 @@ describe("ChatScreen", () => {
       expect(screen.queryByText(/AI answers may be wrong/)).toBeNull();
     });
 
-    it('reopens the full notice read only from "Details", and closing it leaves the question box as it was', async () => {
+    it('reopens the full notice read only from "Details" in a dialog, and closing it leaves the question box as it was', async () => {
       renderChat({ archived: false, open: true, keptDays: 30 });
       const box = await questionBox();
       fireEvent.change(box, { target: { value: "What is a team?" } });
 
       fireEvent.click(await screen.findByRole("button", { name: "Details" }));
 
-      const notice = await screen.findByRole("region", { name: "Before you ask" });
+      const notice = await screen.findByRole("dialog", { name: "Before you ask" });
+      expect(within(notice).getByText("AI notice")).toBeTruthy();
+      expect(within(notice).getAllByRole("listitem")).toHaveLength(5);
       expect(within(notice).getByText(/kept as a record for 30 days/)).toBeTruthy();
       expect(within(notice).queryByRole("button", { name: "I understand" })).toBeNull();
+      expect(within(notice).getByText("You have acknowledged this notice.")).toBeTruthy();
       expect(box.disabled).toBe(false);
 
-      fireEvent.click(within(notice).getByRole("button", { name: "Close" }));
+      // The cross in its corner and the button under its text both close it.
+      const closes = within(notice).getAllByRole("button", { name: "Close" });
+      expect(closes).toHaveLength(2);
+      fireEvent.click(closes[1]);
 
-      expect(screen.queryByRole("region", { name: "Before you ask" })).toBeNull();
+      expect(screen.queryByRole("dialog", { name: "Before you ask" })).toBeNull();
       expect(box.disabled).toBe(false);
       expect(box.value).toBe("What is a team?");
       expect(screen.getByText(isShortLine)).toBeTruthy();
@@ -1074,14 +1242,14 @@ describe("ChatScreen", () => {
 
       const alert = await screen.findByText("Could not load the AI notice, so no question can be asked yet.");
       expect(alert.closest("[role=alert]")).toBeTruthy();
-      expect((screen.getByPlaceholderText("Ask anything...") as HTMLTextAreaElement).disabled).toBe(true);
+      expect(theBox().disabled).toBe(true);
       expect(screen.queryByText(/AI answers may be wrong/)).toBeNull();
 
       fireEvent.click(screen.getByRole("button", { name: "Try again" }));
 
       expect(await screen.findByRole("region", { name: "Before you ask" })).toBeTruthy();
       expect(screen.queryByText(/Could not load the AI notice/)).toBeNull();
-      expect((screen.getByPlaceholderText("Ask anything...") as HTMLTextAreaElement).disabled).toBe(true);
+      expect(theBox().disabled).toBe(true);
     });
 
     it("says the notice could not be read again after a question refused for want of an acknowledgment, the box disabled and no short line", async () => {
@@ -1102,12 +1270,12 @@ describe("ChatScreen", () => {
 
       // While it is read again, the acknowledgment made before no longer lets a question be asked.
       await waitFor(() =>
-        expect((screen.getByPlaceholderText("Ask anything...") as HTMLTextAreaElement).disabled).toBe(true)
+        expect(theBox().disabled).toBe(true)
       );
       expect(screen.queryByText(isShortLine)).toBeNull();
       finishReading();
       expect(await screen.findByText("Could not load the AI notice, so no question can be asked yet.")).toBeTruthy();
-      expect((screen.getByPlaceholderText("Ask anything...") as HTMLTextAreaElement).disabled).toBe(true);
+      expect(theBox().disabled).toBe(true);
       expect(screen.queryByText(isShortLine)).toBeNull();
     });
 

@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from course_work.archived_hubs import is_archived
 from course_work.hub_acts import HubAct
 from course_work.models import Hub, HubMembership, HubRole, Page, User
-from course_work.services.ai.model_giver import Choice, ModelGiver, switched_off
+from course_work.services.ai.model_giver import NO_MODEL_REGISTERED, Choice, ModelGiver, switched_off
 from course_work.services.pages import DeletedPage, PageNotFound, Pages
 
 
@@ -87,6 +87,13 @@ class HubWithoutEmbeddingModel(HubAccessRefused):
 
     def __init__(self):
         super().__init__("The hub's search is unavailable: a system administrator can restore it")
+
+
+class NoModelRegistered(HubAccessRefused):
+    """A chat session started, or a question asked, while no model is registered (docs/adr/0027)."""
+
+    def __init__(self):
+        super().__init__(NO_MODEL_REGISTERED)
 
 
 class NotCreatorOrHubAdministrator(HubAccessRefused):
@@ -218,11 +225,13 @@ class HubAccess:
 
     @_act(HubAct.ask)
     async def ask(self, hub_id: UUID) -> Access:
-        """Start a chat session or ask a question: any member, in a hub that is not archived, then not without its
-        embedding model."""
+        """Start a chat session or ask a question: any member, in a hub that is not archived, while a model is
+        registered, then not without its embedding model."""
         access = await self._member(hub_id)
         if is_archived(access.hub):
             raise HubArchived()
+        if self._model_giver.no_model_registered():
+            raise NoModelRegistered()
         if await self.is_without_embedding_model(hub_id):
             raise HubWithoutEmbeddingModel()
         return access

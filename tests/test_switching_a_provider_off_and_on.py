@@ -1,6 +1,6 @@
 """A system administrator switches a cloud provider off and on (FR-17, docs/adr/0014).
 
-Whether a provider is switched off is kept in the database; no row means switched on. A model is permitted in a hub
+Whether a provider is switched off is kept in its row of the registry, in the database. A model is permitted in a hub
 only while its provider is switched on, and the module that gives a model reads that at every call. Switching a
 provider off gives the hubs that answer by it the installation's default answering model; a hub indexed by it keeps
 its embedding model and is without it while the provider is off. Switching it on changes no hub. The fake registry of tests/providers.toml has an on-premises
@@ -9,9 +9,9 @@ provider "local" and a cloud provider "cloud", whose fakes record every text the
 
 
 import pytest
-from sqlalchemy import delete
+from sqlalchemy import update
 
-from course_work.models import Hub, ModelPolicy, SwitchedOffProvider
+from course_work.models import Hub, ModelPolicy, RegisteredProvider
 from course_work.services.ai.factory import Use
 from course_work.services.ai.model_giver import ModelRefused
 from course_work.services.search_index import EMBEDDING_BATCH, SCAN_BATCH
@@ -60,14 +60,14 @@ async def test_the_module_refuses_a_model_of_a_switched_off_provider_from_the_ne
     assert (await providers.model_giver.model(hub.id, use)).provider == "cloud"
 
     async with sessions() as session:
-        session.add(SwitchedOffProvider(provider="cloud"))
+        await session.execute(update(RegisteredProvider).where(RegisteredProvider.name == "cloud").values(switched_on=False))
         await session.commit()
 
     with pytest.raises(ModelRefused, match="switched off"):
         await providers.model_giver.model(hub.id, use)
 
     async with sessions() as session:
-        await session.execute(delete(SwitchedOffProvider))
+        await session.execute(update(RegisteredProvider).values(switched_on=True))
         await session.commit()
     assert (await providers.model_giver.model(hub.id, use)).provider == "cloud"
 
@@ -96,7 +96,19 @@ async def _providers(client, headers) -> dict[str, dict]:
     return {provider["name"]: provider for provider in listed.json()}
 
 
-async def test_the_list_of_providers_shows_their_models_whether_switched_on_and_hubs_in_counts_only(client):
+def _model(name, purpose, *, dimensions=None, default=False, limit=None) -> dict:
+    return {
+        "name": name,
+        "purpose": purpose,
+        "dimensions": dimensions,
+        "default": default,
+        "limit": limit,
+        "takes_no_temperature": False,
+        "no_thinking": False,
+    }
+
+
+async def test_the_list_of_providers_shows_the_registry_whether_switched_on_and_hubs_in_counts_only(client):
     tea, _ = await _hubs_of_the_cloud(client)
 
     listed = await client.get("/admin/providers", headers=tea.admin)
@@ -105,10 +117,13 @@ async def test_the_list_of_providers_shows_their_models_whether_switched_on_and_
     assert listed.json() == [
         {
             "name": "local",
+            "kind": "ollama",
+            "address": "http://127.0.0.1:11434",
             "location": "on_premises",
+            "access_key_set": False,
             "models": [
-                {"name": "local-answering", "purpose": "answering"},
-                {"name": "fake-embedding", "purpose": "embedding"},
+                _model("local-answering", "answering", default=True),
+                _model("fake-embedding", "embedding", dimensions=16, default=True),
             ],
             "switched_on": True,
             # "Starter Hub"; "Starter Hub", "Coffee".
@@ -117,30 +132,36 @@ async def test_the_list_of_providers_shows_their_models_whether_switched_on_and_
         # The installation's reranking and checking models, which no hub chooses.
         {
             "name": "reranking",
+            "kind": "tei",
+            "address": "http://127.0.0.1:8081",
             "location": "on_premises",
-            "models": [{"name": "fake-reranking", "purpose": "reranking"}],
+            "access_key_set": False,
+            "models": [_model("fake-reranking", "reranking", default=True, limit=0.5)],
             "switched_on": True,
             "hubs": {"answering": 0, "embedding": 0},
         },
         {
             "name": "checking",
+            "kind": "tei",
+            "address": "http://127.0.0.1:8082",
             "location": "on_premises",
-            "models": [{"name": "fake-checking", "purpose": "verification"}],
+            "access_key_set": False,
+            "models": [_model("fake-checking", "verification", default=True, limit=0.5)],
             "switched_on": True,
             "hubs": {"answering": 0, "embedding": 0},
         },
         {
             "name": "cloud",
+            "kind": "openai",
+            "address": "https://cloud.example.test/v1",
             "location": "cloud",
-            "models": [
-                {"name": "cloud-answering", "purpose": "answering"},
-                {"name": "cloud-embedding", "purpose": "embedding"},
-            ],
+            "access_key_set": False,
+            "models": [_model("cloud-answering", "answering"), _model("cloud-embedding", "embedding", dimensions=16)],
             "switched_on": True,
             "hubs": {"answering": 2, "embedding": 1},
         },
     ]
-    for hidden in ("Tea", "Coffee", "Starter Hub", "Oolong", "key", "127.0.0.1", "example.test"):
+    for hidden in ("Tea", "Coffee", "Starter Hub", "Oolong"):
         assert hidden not in listed.text
 
 

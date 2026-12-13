@@ -37,7 +37,6 @@ models = [
 name = "{kind}"
 kind = "{kind}"
 location = "cloud"
-agreement = "DPA-2026-001"
 key_file = "the.key"
 models = [{{ name = "o3-mini", purpose = "answering"{flag} }}]
 """

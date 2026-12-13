@@ -5,7 +5,7 @@ from datetime import datetime
 from typing import Any
 
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import DDL, JSON, BigInteger, Boolean, CheckConstraint, DateTime, Enum, ForeignKey, Index, Integer, ScalarSelect, Select, String, Text, UniqueConstraint, Uuid, event, func, null, select, text, true
+from sqlalchemy import DDL, JSON, BigInteger, Boolean, CheckConstraint, DateTime, Enum, Float, ForeignKey, Index, Integer, ScalarSelect, Select, String, Text, UniqueConstraint, Uuid, event, func, null, select, text, true
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import Mapped, column_property, mapped_column, query_expression, relationship
@@ -44,6 +44,15 @@ class ModelPolicy(str, enum.Enum):
 class TwoStepSignInRequirement(str, enum.Enum):
     required = "required"
     optional = "optional"
+
+
+class MailTls(str, enum.Enum):
+    """How the wiki's connection to the mail server is encrypted: "none" sends in the clear, "starttls" upgrades the
+    connection after connecting (usually port 587), "tls" connects encrypted (usually port 465)."""
+
+    none = "none"
+    starttls = "starttls"
+    tls = "tls"
 
 
 # For how many days a browser is remembered until a system administrator sets another period.
@@ -132,6 +141,129 @@ class LinkLifetimes(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
     invitation_hours: Mapped[int] = mapped_column(Integer)
     reset_link_hours: Mapped[int] = mapped_column(Integer)
+
+
+class SessionTimes(Base):
+    """How long a session lasts without a request, in minutes, and at most, in hours, wiki-wide. One row at most, with
+    id 1; none means they were never set."""
+
+    __tablename__ = "session_times"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    idle_minutes: Mapped[int] = mapped_column(Integer)
+    lifetime_hours: Mapped[int] = mapped_column(Integer)
+
+
+class AttachmentSizeLimits(Base):
+    """The largest attachment and the largest an Office file may unpack to, in MB, wiki-wide. One row at most, with id
+    1; none means they were never set."""
+
+    __tablename__ = "attachment_limits"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    largest_attachment_mb: Mapped[int] = mapped_column(Integer)
+    largest_unpacked_attachment_mb: Mapped[int] = mapped_column(Integer)
+
+
+class IndexingSettings(Base):
+    """After how many minutes a delayed version is noticed, how many versions of a hub may wait, and the passage size
+    and overlap in tokens, wiki-wide. One row at most, with id 1; none means they were never set."""
+
+    __tablename__ = "indexing_settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    delay_notice_minutes: Mapped[int] = mapped_column(Integer)
+    most_waiting_versions: Mapped[int] = mapped_column(Integer)
+    passage_size_tokens: Mapped[int] = mapped_column(Integer)
+    passage_overlap_tokens: Mapped[int] = mapped_column(Integer)
+
+
+class AssistantSettings(Base):
+    """What the assistant is given and waits for, wiki-wide (`services.assistant_settings`). One row at most, with id
+    1; none means they were never set."""
+
+    __tablename__ = "assistant_settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    chat_exchanges_sent: Mapped[int] = mapped_column(Integer)
+    sentences_given: Mapped[int] = mapped_column(Integer)
+    prompt_max_tokens: Mapped[int] = mapped_column(Integer)
+    question_max_chars: Mapped[int] = mapped_column(Integer)
+    answer_first_token_wait_seconds: Mapped[int] = mapped_column(Integer)
+    answer_between_tokens_wait_seconds: Mapped[int] = mapped_column(Integer)
+
+
+class UsageLimits(Base):
+    """How much the assistant may be used, wiki-wide (`services.usage_limits`). One row at most, with id 1; none means
+    they were never set."""
+
+    __tablename__ = "usage_limits"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    questions_per_minute: Mapped[int] = mapped_column(Integer)
+    user_daily_tokens: Mapped[int] = mapped_column(Integer)
+    hub_daily_tokens: Mapped[int] = mapped_column(Integer)
+
+
+class LockoutSettings(Base):
+    """How many failed sign-ins in a row, inside how many minutes, close sign-in for an address, for how many minutes,
+    and how many unlock links one lockout allows, wiki-wide. One row at most, with id 1; none means they were never
+    set."""
+
+    __tablename__ = "lockout_settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    failed_sign_ins: Mapped[int] = mapped_column(Integer)
+    window_minutes: Mapped[int] = mapped_column(Integer)
+    lockout_minutes: Mapped[int] = mapped_column(Integer)
+    unlock_links_per_lockout: Mapped[int] = mapped_column(Integer)
+
+
+class PasswordRuleSettings(Base):
+    """The shortest and longest password that may be set, in characters, wiki-wide. One row at most, with id 1; none
+    means they were never set."""
+
+    __tablename__ = "password_rule_settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    shortest: Mapped[int] = mapped_column(Integer)
+    longest: Mapped[int] = mapped_column(Integer)
+
+
+class RequestLimit(Base):
+    """How many requests one network address may send a minute, wiki-wide. One row at most, with id 1; none means it
+    was never set."""
+
+    __tablename__ = "request_limit"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    per_minute: Mapped[int] = mapped_column(Integer)
+
+
+class LinkInterval(Base):
+    """The shortest time, in minutes, between two emailed links of a kind to one user, wiki-wide. One row at most,
+    with id 1; none means it was never set."""
+
+    __tablename__ = "link_interval"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    minutes: Mapped[int] = mapped_column(Integer)
+
+
+class MailSettings(Base):
+    """The mail server the wiki sends through, wiki-wide. One row at most, with id 1; none means it was never set. The
+    password is encrypted with the data keys, in base64."""
+
+    __tablename__ = "mail_settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    host: Mapped[str] = mapped_column(String(253))
+    port: Mapped[int] = mapped_column(Integer)
+    tls: Mapped[MailTls] = mapped_column(Enum(MailTls, native_enum=False, length=16))
+    username: Mapped[str | None] = mapped_column(String(254))
+    password: Mapped[str | None] = mapped_column(String(1000))
+    timeout_seconds: Mapped[int] = mapped_column(Integer)
+    sender: Mapped[str] = mapped_column(String(320))
 
 
 class FailedSignIns(Base):
@@ -227,10 +359,8 @@ class TwoStepSignInSettings(Base):
     __tablename__ = "two_step_sign_in_settings"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
-    # The two-step sign-in requirement, kept as text.
-    requirement: Mapped[TwoStepSignInRequirement] = mapped_column(
-        Enum(TwoStepSignInRequirement, native_enum=False, length=16)
-    )
+    # Whether two-step sign-in is required of every user: the requirement `required`, or `optional`.
+    required: Mapped[bool] = mapped_column(Boolean, server_default="false")
     # For how many days a browser is remembered; empty while remembering is switched off.
     remembered_browser_days: Mapped[int | None] = mapped_column(Integer, server_default=str(REMEMBERED_BROWSER_DAYS))
 
@@ -269,8 +399,52 @@ class Hub(TimestampMixin, Base):
     embedding_model: Mapped[str | None] = mapped_column(String(200))
 
 
+class RegisteredProvider(Base):
+    """A provider of the registry (FR-17, docs/adr/0027), in the order registered. Its kind and location never change;
+    its access key is kept encrypted with the data keys, bound to its name, in base64."""
+
+    __tablename__ = "providers"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(200), unique=True)
+    kind: Mapped[str] = mapped_column(String(40))
+    address: Mapped[str | None] = mapped_column(String(500))
+    location: Mapped[str] = mapped_column(String(20))
+    access_key_encrypted: Mapped[str | None] = mapped_column(Text)
+    switched_on: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    models: Mapped[list["RegisteredModel"]] = relationship(
+        order_by="RegisteredModel.id", cascade="all, delete-orphan", passive_deletes=True
+    )
+
+    __table_args__ = (CheckConstraint("location IN ('on_premises', 'cloud')", name="ck_providers_location"),)
+
+
+class RegisteredModel(Base):
+    """A model of a registered provider, in the order registered. One model of each purpose is the default at most."""
+
+    __tablename__ = "provider_models"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    provider_id: Mapped[int] = mapped_column(ForeignKey("providers.id", ondelete="CASCADE"))
+    name: Mapped[str] = mapped_column(String(200))
+    purpose: Mapped[str] = mapped_column(String(20))
+    # An embedding model's.
+    dimensions: Mapped[int | None] = mapped_column(Integer)
+    is_default: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    # The reranking model's relevance limit, the checking model's checking limit.
+    score_limit: Mapped[float | None] = mapped_column(Float)
+    takes_no_temperature: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    no_thinking: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+
+    __table_args__ = (
+        UniqueConstraint("provider_id", "name", "purpose", name="uq_provider_models_provider_name_purpose"),
+        Index("uq_provider_models_default_purpose", "purpose", unique=True, postgresql_where=text("is_default")),
+    )
+
+
 class SwitchedOffProvider(Base):
-    """A registered provider a system administrator switched off (FR-17). A provider with no row is switched on."""
+    """A provider switched off before the registry moved into the database: read only by the first-start import, which
+    carries it over to the provider's row (`RegisteredProvider.switched_on`)."""
 
     __tablename__ = "switched_off_providers"
 
@@ -996,6 +1170,15 @@ class SecurityEventType(str, enum.Enum):
 
     provider_switched_off = "provider_switched_off"
     provider_switched_on = "provider_switched_on"
+    # The registry changed on the administration page (docs/adr/0027).
+    provider_registered = "provider_registered"
+    provider_changed = "provider_changed"
+    provider_removed = "provider_removed"
+    model_added = "model_added"
+    model_removed = "model_removed"
+    # The installation's default answering or embedding model named, the relevance or checking limit set.
+    default_model_set = "default_model_set"
+    model_limit_set = "model_limit_set"
     # The answering model failed or did not answer in time.
     provider_error = "provider_error"
     # Signing in, lockouts and unlock links.
@@ -1047,6 +1230,18 @@ class SecurityEventType(str, enum.Enum):
     restoring_period_set = "restoring_period_set"
     question_records_period_set = "question_records_period_set"
     link_lifetimes_set = "link_lifetimes_set"
+    session_times_set = "session_times_set"
+    attachment_limits_set = "attachment_limits_set"
+    indexing_settings_set = "indexing_settings_set"
+    assistant_set = "assistant_set"
+    usage_limits_set = "usage_limits_set"
+    lockout_set = "lockout_set"
+    password_rule_set = "password_rule_set"
+    request_limit_set = "request_limit_set"
+    link_interval_set = "link_interval_set"
+    # The mail server's settings, and a test mail sent through them.
+    mail_settings_set = "mail_settings_set"
+    test_mail_sent = "test_mail_sent"
     # A hub administrator reading the hub's question records.
     question_records_viewed = "question_records_viewed"
     # A hub administrator downloading the hub's question records.

@@ -9,8 +9,8 @@ import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { ErrorBanner } from "@/components/ui/error-banner";
 import { PasswordToggle } from "@/components/ui/password-toggle";
-import { PasswordRequirements } from "@/components/ui/password-requirements";
-import { PASSWORD_REFUSALS, refusedRequirement } from "@/lib/password-rule";
+import { PasswordRequirements, usePasswordRule } from "@/components/ui/password-requirements";
+import { passwordRefusal, refusedRequirement } from "@/lib/password-rule";
 
 /**
  * Where an invitation link leads: <public address>/accept-invitation?token=<token>.
@@ -31,14 +31,15 @@ function AcceptInvitation() {
   const [fullName, setFullName] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+  const rule = usePasswordRule();
 
   const { notValid, submit, refused, onSubmit } = useEmailedLink({
     async use(token) {
       const name = fullName.trim();
       if (!name) throw new Error("Your name is required");
       // The invited address is not known here: the server judges that requirement.
-      const failed = refusedRequirement(password, { name });
-      if (failed) throw new Error(PASSWORD_REFUSALS[failed]);
+      const failed = refusedRequirement(password, { name }, rule);
+      if (failed) throw new Error(passwordRefusal(failed, rule));
       await acceptInvitation({ token, full_name: name, password });
     },
     password,
@@ -82,7 +83,7 @@ function AcceptInvitation() {
         />
 
         {/* The name is the one being typed; the invited address is not known here. */}
-        <PasswordRequirements password={password} name={fullName} refused={refused} />
+        <PasswordRequirements rule={rule} password={password} name={fullName} refused={refused} />
 
         <Button
           type="submit"

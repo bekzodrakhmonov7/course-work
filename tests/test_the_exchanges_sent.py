@@ -7,12 +7,11 @@ An exchange is a question together with the answer stored after it, a "not found
 from types import SimpleNamespace
 
 import pytest
-from pydantic import ValidationError
 
-from course_work.config import Settings, get_settings
 from course_work.services.rag.ai_retrieval import datamarked
 from tests.answers import NOT_FOUND_SENTENCE, ask_writing, below_the_relevance_limit, handbook
 from tests.api import WikiClient, auth_header
+from tests.assistant import in_force
 
 
 def sent(messages) -> list[tuple[str, str]]:
@@ -66,7 +65,7 @@ async def test_a_question_with_no_answer_stored_after_it_is_never_sent_again(cli
     ],
 )
 async def test_the_number_of_exchanges_sent_is_a_setting(client: WikiClient, monkeypatch, exchanges, expected):
-    monkeypatch.setattr(get_settings(), "chat_exchanges_sent", exchanges)
+    in_force(monkeypatch, chat_exchanges_sent=exchanges)
     token, _, session_id = await handbook(client)
     await ask_writing(client, token, session_id, "Q1", ["Aa [1]."])
     await ask_writing(client, token, session_id, "Q2", ["Ab [1]."])
@@ -76,22 +75,10 @@ async def test_the_number_of_exchanges_sent_is_a_setting(client: WikiClient, mon
     assert sent(messages) == expected
 
 
-def test_three_exchanges_are_sent_when_the_setting_is_unset():
-    assert Settings(_env_file=None).chat_exchanges_sent == 3
-
-
-@pytest.mark.parametrize("value", ["-1", "1.5", "three", ""])
-def test_the_wiki_refuses_to_start_when_the_setting_is_not_a_whole_number_of_zero_or_more(monkeypatch, value):
-    monkeypatch.setenv("WIKI_CHAT_EXCHANGES_SENT", value)
-
-    with pytest.raises(ValidationError, match="chat_exchanges_sent"):
-        Settings(_env_file=None)
-
-
 async def test_the_relevance_limit_counts_every_message_of_the_session_not_the_exchanges_sent(
     client: WikiClient, monkeypatch
 ):
-    monkeypatch.setattr(get_settings(), "chat_exchanges_sent", 0)
+    in_force(monkeypatch, chat_exchanges_sent=0)
     token, _, session_id = await handbook(client)
     await ask_writing(client, token, session_id, "handbook text", ["It is a handbook."])
     below_the_relevance_limit(client)

@@ -368,7 +368,7 @@ async def test_a_hub_following_the_default_answers_by_a_new_default_and_one_that
     chosen = await change_models(by_name, answering_model=LOCAL_ANSWERING)
     assert (chosen.status_code, chosen.json()["answering_model"]) == (200, LOCAL_ANSWERING_BY_NAME)
 
-    client.providers.make_default_answering_model("cloud", "cloud-answering")
+    await client.providers.make_default_answering_model("cloud", "cloud-answering")
     await ask_in_hub(client, following, "Following?")
     await ask_in_hub(client, by_name, "By name?")
 
@@ -389,7 +389,7 @@ async def test_choosing_the_installations_default_after_a_model_by_name_returns_
     returned = await change_models(hub, answering_model="installation_default")
 
     assert (returned.status_code, returned.json()["answering_model"]) == (200, DEFAULT_LOCAL_ANSWERING)
-    client.providers.make_default_answering_model("cloud", "cloud-answering")
+    await client.providers.make_default_answering_model("cloud", "cloud-answering")
     assert (await models_of(hub)).json()["answering_model"] == {**CLOUD_ANSWERING, "installation_default": True}
 
 
@@ -469,7 +469,7 @@ async def test_the_settings_offer_no_scans_model_and_refuse_one(client):
 async def _a_save_after_the_default_answering_model_is_replaced_becomes_current(client, hub: HubOverHttp) -> None:
     """The configuration's default answering model replaced by another and the wiki restarted: a new version is
     scanned by the new default and becomes current."""
-    client.providers.rename_default_answering_model("qwen3")
+    await client.providers.rename_default_answering_model("qwen3")
     await hub.save(hub.page_id, "Assam is steeped at 100 degrees")
     await run_the_worker(client)
 

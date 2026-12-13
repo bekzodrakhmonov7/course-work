@@ -1,7 +1,7 @@
 """Part two of the grounded answer measurement: a planted instruction changes nothing.
 
 Run by hand, with the models of part one (`right_passages`) and, as there, the relevance limit of the reranking
-model's entry in providers.toml (leave it out to have the answering model answer every question):
+model, as set on the providers page (leave it out to have the answering model answer every question):
 
     uv run python -m measurement.grounded_answer.planted_instructions 0.25
 

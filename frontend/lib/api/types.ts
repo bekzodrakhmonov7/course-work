@@ -20,6 +20,18 @@ export type UserBrief = S["UserBrief"];
 export type PeriodOfRestoring = S["PeriodOfRestoringPublic"];
 export type QuestionRecordsPeriod = S["QuestionRecordsPeriodPublic"];
 export type LinkLifetimes = S["LinkLifetimesPublic"];
+export type SessionTimes = S["SessionTimesPublic"];
+export type AttachmentLimits = S["AttachmentLimitsPublic"];
+export type IndexingSettings = S["IndexingSettingsPublic"];
+export type AssistantSettings = S["AssistantSettingsPublic"];
+export type UsageLimits = S["UsageLimitsPublic"];
+export type Lockout = S["LockoutPublic"];
+export type PasswordRule = S["PasswordRulePublic"];
+export type RequestLimit = S["RequestLimitPublic"];
+export type LinkInterval = S["LinkIntervalPublic"];
+export type MailSettings = S["MailSettingsPublic"];
+export type MailSettingsChange = S["MailSettingsChange"];
+export type MailTestOutcome = S["MailTestOutcome"];
 export type AiNotice = S["AiNoticePublic"];
 export type AiNoticeAcknowledgment = S["AiNoticeAcknowledgmentPublic"];
 export type TwoStepSignInSettings = S["TwoStepSignInSettingsPublic"];
@@ -81,6 +93,10 @@ export type HubMembershipPublic = S["HubMembershipPublic"];
 export type HubMemberPublic = S["HubMemberPublic"];
 export type HubsByUse = S["HubsByUse"];
 export type ProviderPublic = S["ProviderPublic"];
+export type ProviderRegistration = S["ProviderRegistration"];
+export type ProviderChange = S["ProviderChange"];
+export type ModelRegistration = S["ModelRegistration"];
+export type ModelSaved = S["ModelSaved"];
 
 /** A hub role for one user, named by id or by their exact email address: one of the two, which the document cannot
  * say. */

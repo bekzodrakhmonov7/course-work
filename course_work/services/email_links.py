@@ -16,15 +16,21 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from course_work.models import PasswordReset, UnlockLink, User
+from course_work.models import LinkInterval, PasswordReset, UnlockLink, User
 from course_work.security import hash_link_token, new_link_token
+from course_work.security_events import EventType
 from course_work.services.mail import Email, Mailer, MailError
+from course_work.services.wiki_wide_settings import WikiWideSetting
 
 logger = logging.getLogger(__name__)
 
-# A user is emailed at most one link of a kind in this time. Without it, whoever knows
-# an address could void each link before its owner opens it, and fill their inbox.
-LINK_INTERVAL = timedelta(minutes=1)
+# A user is emailed at most one link of a kind in this time, one minute until a system administrator sets another.
+# Without it, whoever knows an address could void each link before its owner opens it, and fill their inbox.
+LINK_INTERVAL_MINUTES = 1
+LINK_INTERVAL_MINUTES_AT_LEAST = 1
+LINK_INTERVAL_MINUTES_AT_MOST = 60
+
+LINK_INTERVAL = WikiWideSetting(LinkInterval, {"minutes": LINK_INTERVAL_MINUTES}, EventType.link_interval_set)
 
 Link = TypeVar("Link", PasswordReset, UnlockLink)
 
@@ -49,9 +55,12 @@ async def active_user_to_email(session: AsyncSession, email: str) -> User | None
     return user if user is not None and user.is_active else None
 
 
-def sent_recently(link: PasswordReset | UnlockLink | None, now: datetime) -> bool:
-    """Whether the link was emailed too short a while ago for another to be sent; it then stays the one that works."""
-    return link is not None and link.sent_at > now - LINK_INTERVAL
+async def sent_recently(session: AsyncSession, link: PasswordReset | UnlockLink | None, now: datetime) -> bool:
+    """Whether the link was emailed inside the link interval in force, too short a while ago for another to be sent;
+    it then stays the one that works."""
+    if link is None:
+        return False
+    return link.sent_at > now - timedelta(minutes=(await LINK_INTERVAL.get(session))["minutes"])
 
 
 async def store_link(session: AsyncSession, kind: type[Link], user_id: UUID, **fields) -> str:

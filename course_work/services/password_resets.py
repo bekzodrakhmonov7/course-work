@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from course_work import security_events
 from course_work.models import PasswordReset, User
-from course_work.password_rule import check_password
+from course_work.password_rule import PASSWORD_RULE, check_password
 from course_work.security import hash_password
 from course_work.security_events import EventType, ObjectType
 from course_work.services.email_links import (
@@ -79,7 +79,7 @@ class PasswordResets:
             if user is None:
                 return
             sent_at = self._now()
-            if sent_recently(await self._session.get(PasswordReset, user.id), sent_at):
+            if await sent_recently(self._session, await self._session.get(PasswordReset, user.id), sent_at):
                 return
             expires_at = sent_at + (await link_lifetimes(self._session)).reset_link
             token = await store_link(self._session, PasswordReset, user.id, sent_at=sent_at, expires_at=expires_at)
@@ -122,7 +122,7 @@ class PasswordResets:
         """
         password_reset, user = await redeem(self._session, PasswordReset, token, self._now(), ResetLinkNotValid)
 
-        check_password(password, email=user.email, name=user.full_name)
+        check_password(password, email=user.email, name=user.full_name, **await PASSWORD_RULE.get(self._session))
 
         user.password_hash = hash_password(password)
         await self._session.delete(password_reset)

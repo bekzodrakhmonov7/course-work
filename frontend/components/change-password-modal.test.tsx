@@ -69,6 +69,18 @@ describe("ChangePasswordModal", () => {
     expect(stateOf("Does not contain your email address")).toBe("unmet");
   });
 
+  it("judges the length by the password rule in force", async () => {
+    const { api, onClose } = await openDialog({ passwordRule: { shortest: 8, longest: 64 } });
+
+    fill("password", "river-gate");
+    expect(await screen.findByText("8 to 64 characters long")).toBeTruthy();
+    expect(stateOf("8 to 64 characters long")).toBe("met");
+    submit();
+
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(api.state.password).toBe("river-gate");
+  });
+
   it("shows the usual error on a wrong current password, and the lockout message without a button once the address is locked out", async () => {
     const lockedOut =
       "Too many sign-in attempts. Please try again in 15 minutes, or get an email with a link to sign in sooner.";

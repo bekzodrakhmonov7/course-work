@@ -66,8 +66,8 @@ def test_the_report_gives_every_question_then_the_shares_each_candidate_limit_en
         "  0.35  2/2 100%      0/1   0%      1/1 100%      0/1   0%",
         "  0.50  2/2 100%      0/1   0%      1/1 100%      1/1 100%",
         "",
-        "Highest limit that ends no question with an answer: limit = 0.4237, on the reranking model's entry in "
-        "providers.toml",
+        "Highest limit that ends no question with an answer: limit = 0.4237, as the relevance limit on the "
+        "providers page",
     ]
 
 

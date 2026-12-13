@@ -46,7 +46,7 @@ test("the core flows by keyboard alone, with the accessibility checks", async ({
     await audit.operate("Enter", "Chat", () => page.waitForURL(`**/hubs/${hubId}/chat`));
 
     const understand = page.getByRole("button", { name: "I understand" });
-    const box = page.getByPlaceholder("Ask anything...");
+    const box = page.getByRole("textbox", { name: "Question" });
     await expect(understand.or(page.locator("textarea:not([disabled])")).first()).toBeVisible();
     await audit.onPage("Chat");
     if (await understand.isVisible()) {

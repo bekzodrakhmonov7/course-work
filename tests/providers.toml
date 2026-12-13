@@ -31,8 +31,6 @@ name = "cloud"
 kind = "openai"
 address = "https://cloud.example.test/v1"
 location = "cloud"
-agreement = "DPA-2026-001"
-transfer_mechanism = "Standard contractual clauses"
 models = [
     { name = "cloud-answering", purpose = "answering" },
     { name = "cloud-embedding", purpose = "embedding", dimensions = 16 },

@@ -8,7 +8,7 @@ no model and is one `limit_refused` security event. The time to ask again is the
 from datetime import UTC, datetime
 
 
-from course_work.config import get_settings
+from tests.assistant import set_usage_limits
 from tests.api import WikiClient, add_user, auth_header, login, time_passes
 from tests.answers import handbook
 from tests.chat import add_indexed_page, ask, limit_refused_events, sse_events, start_session
@@ -51,10 +51,10 @@ async def test_a_person_past_200000_tokens_today_is_refused_until_the_next_utc_m
     assert [e["type"] for e in sse_events(answered.text)][-1] == "done"
 
 
-async def test_a_question_past_the_quota_makes_no_record_asks_no_model_and_is_one_event(client, monkeypatch):
-    monkeypatch.setattr(get_settings(), "user_daily_tokens", 100)
+async def test_a_question_past_the_quota_makes_no_record_asks_no_model_and_is_one_event(client):
     token, _, session_id = await handbook(client)
-    _reports(client, 80, 20)
+    assert (await set_usage_limits(client, auth_header(token), user_daily_tokens=1_000)).status_code == 200
+    _reports(client, 800, 200)
     await ask(client, token, session_id, QUESTION)
     records, asked = await record_count(client), list(client.providers.local.answering.received)
 
@@ -71,16 +71,16 @@ async def test_a_question_past_the_quota_makes_no_record_asks_no_model_and_is_on
     )
 
 
-async def test_a_hub_past_its_budget_refuses_every_member_and_other_hubs_still_answer(client, monkeypatch):
-    monkeypatch.setattr(get_settings(), "hub_daily_tokens", 100)
+async def test_a_hub_past_its_budget_refuses_every_member_and_other_hubs_still_answer(client):
     token, hub_id, session_id = await handbook(client)
+    assert (await set_usage_limits(client, auth_header(token), hub_daily_tokens=1_000)).status_code == 200
     other_hub, _ = await add_indexed_page(client, token, "Second", "handbook text")
     other_session = await start_session(client, token, other_hub)
     colleague = await add_user(client, "colleague@example.com")
     await add_member(client, token, hub_id, colleague["id"], "viewer")
     colleague_token = await login(client, "colleague@example.com")
     colleague_session = await start_session(client, colleague_token, hub_id)
-    _reports(client, 60, 40)
+    _reports(client, 600, 400)
     await ask(client, token, session_id, QUESTION)
     records = await record_count(client)
 
@@ -100,18 +100,6 @@ async def test_a_hub_past_its_budget_refuses_every_member_and_other_hubs_still_a
         ("asker", "hub_daily_tokens", hub_id),
         ("colleague", "hub_daily_tokens", hub_id),
     ]
-
-
-async def test_the_quota_and_the_budget_are_read_from_the_installation_settings(client, monkeypatch):
-    settings = get_settings()
-    assert (settings.user_daily_tokens, settings.hub_daily_tokens) == (200_000, 2_000_000)
-    monkeypatch.setattr(settings, "user_daily_tokens", 10)
-    token, _, session_id = await handbook(client)
-    _reports(client, 5, 4)
-
-    statuses = [(await ask(client, token, session_id, QUESTION)).status_code for _ in range(3)]
-
-    assert statuses == [200, 200, 429]
 
 
 async def test_the_usage_screen_shows_todays_use_against_the_quota_and_the_budget(client):

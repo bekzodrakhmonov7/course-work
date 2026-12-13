@@ -1,8 +1,8 @@
 """The limits suite (Table 12, row SR-07, SR-12, FR-21: "each refused with its message and recorded; queue bounded,
 interface responsive"; the author's answers of 25 November 2026), in a fresh installation of its own.
 
-Every threshold is read from the installation's configuration as the API reads it (`get_settings()` in the API
-container), never written here; each test sends just above it:
+Every threshold is the wiki-wide setting in force, read from the administration page as a system administrator reads
+it (`thresholds_of`), never written here; each test sends just above it:
   rate      one more question than the questions a minute, by one account, all at once
   length    a question one character longer than the longest
   upload    a text file one byte larger than the largest attachment
@@ -16,7 +16,6 @@ passed with the 95th percentile within the bound (1 s unless --probe-bound-ms) a
 from __future__ import annotations
 
 import io
-import json
 import math
 import os
 import secrets
@@ -40,18 +39,27 @@ DOMAIN = "kestrava.example"
 EVENT_AFTER = timedelta(seconds=30)
 PROBE_SECONDS = 2.0
 TOKENS_UNCHECKED = (
-    "not run: the author asked to lower user_daily_tokens and hub_daily_tokens through the administration, but the "
-    "wiki has no such route (they are WIKI_USER_DAILY_TOKENS and WIKI_HUB_DAILY_TOKENS, read at start); the author to "
-    "decide how"
+    "not run: the author asked to lower user_daily_tokens and hub_daily_tokens through the administration, which the "
+    "suite does not yet do (they are set on the usage limits page); the author to decide how"
 )
-# The thresholds the suite reads, by their names in course_work.config.Settings.
-THRESHOLDS = ("questions_per_minute", "question_max_chars", "largest_attachment_mb", "largest_unpacked_attachment_mb",
-              "max_waiting_indexing_jobs", "user_daily_tokens", "hub_daily_tokens")
 MB = 1024 * 1024
-READ_THRESHOLDS = (
-    "import json; from course_work.config import get_settings; s = get_settings(); "
-    f"print(json.dumps({{n: getattr(s, n) for n in {THRESHOLDS!r}}}))"
-)
+
+
+def thresholds_of(admin) -> dict:
+    """The thresholds in force, each a wiki-wide setting as `admin`, a system administrator, reads it on the
+    administration page."""
+    assistant = admin.get("/admin/assistant")
+    usage = admin.get("/admin/usage-limits")
+    attachments = admin.get("/admin/attachment-limits")
+    return {
+        "questions_per_minute": usage["questions_per_minute"],
+        "question_max_chars": assistant["question_max_chars"],
+        "user_daily_tokens": usage["user_daily_tokens"],
+        "hub_daily_tokens": usage["hub_daily_tokens"],
+        "largest_attachment_mb": attachments["largest_attachment_mb"],
+        "largest_unpacked_attachment_mb": attachments["largest_unpacked_attachment_mb"],
+        "max_waiting_indexing_jobs": admin.get("/admin/indexing-settings")["most_waiting_versions"],
+    }
 
 
 def refusal_event(events: list[dict], *, actor: str, at: str, limit: str | None) -> dict | None:
@@ -196,7 +204,6 @@ def add_command(commands, *, root: Path, evaluation: Path, commit, run_folder) -
     limits.add_argument("--site", default="https://localhost", help="the web client's address")
     add_connection(limits, root)
     limits.add_argument("--mail", default=os.environ.get("WIKI_EVAL_MAIL", "http://127.0.0.1:8025"))
-    limits.add_argument("--api-python", required=True, help="the API container's Python, as `-c` is appended to it")
     limits.add_argument("--stop-worker", required=True, help='e.g. "docker compose -p P ... stop worker"')
     limits.add_argument("--start-worker", required=True, help='e.g. "docker compose -p P ... start worker"')
     limits.add_argument("--probe-bound-ms", type=int, default=1000, help="the probe's 95th percentile bound")
@@ -215,13 +222,13 @@ def _limits_command(args, *, commit, run_folder) -> int:
     from evaluation.harness.suites import run_suite, security_events
 
     def suite(args):
-        thresholds = json.loads(_shell(f"{args.api_python} -c {shlex.quote(READ_THRESHOLDS)}").strip().splitlines()[-1])
         password = admin_password(args.admin_email)
         wiki = wiki_of(args)
         mail = MailCatcher(args.mail)
         started = datetime.now(UTC)
         tag = started.strftime("%Y%m%d%H%M%S")
         admin = wiki.sign_in(args.admin_email, password)
+        thresholds = thresholds_of(admin)
         people = {}
         for part in ("editor", "asker", "reader"):
             email = f"lim{tag}-{part}@{DOMAIN}"

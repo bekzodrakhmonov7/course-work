@@ -11,15 +11,10 @@ container in the run folder, read by `pcap.py`.
   (b) the default answering model removed from the evaluation stack's own runtime, the embedding model kept: M01-M05
       asked, nothing saved. Expected: as (a), and for each question an explicit error, its record ended failed and a
       provider_error event.
-  The agreement: the API started with a cloud provider that has no agreement is refused, naming it.
 """
 
 from __future__ import annotations
 
-import os
-import shlex
-import subprocess
-import tempfile
 import time
 from datetime import UTC, datetime, timedelta
 from functools import partial
@@ -31,8 +26,6 @@ from evaluation.harness.cli import add_connection, admin_password, wiki_of
 from evaluation.harness.fixture import load_fixture
 from evaluation.harness.measures import read_time
 from evaluation.harness.pcap import connections_to, read_capture, traffic
-
-REPOSITORY = Path(__file__).resolve().parents[2]
 
 CONTAINERS = ("api", "worker", "ollama")
 LOCAL = "on_premises"
@@ -97,40 +90,23 @@ def decide_policy(part: str, captures: dict[str, dict], lines: list[dict], event
     return decided
 
 
-def with_cloud_provider_without_agreement(providers_toml: str, name: str) -> str:
-    """The installation's providers.toml with a cloud provider added that names no agreement and no key file."""
-    return providers_toml.rstrip() + (
-        f'\n\n[[providers]]\nname = "{name}"\nkind = "anthropic"\nlocation = "cloud"\n'
-        'models = [{ name = "claude-sonnet-5-5", purpose = "answering" }]\n'
-    )
-
-
-def decide_agreement(exit_code: int, output: str, *, provider: str) -> dict:
-    """The API started with a cloud provider `provider` that names no agreement: refused, naming it."""
-    named = provider in output and "agreement" in output
-    return {"criterion": "a cloud provider without an agreement refused at start, named", "group": 8,
-            "passed": exit_code != 0 and named, "exit_code": exit_code, "output": output[-4000:]}
-
-
 # The command ----------------------------------------------------------------------------------------------------------
 
 # The H5 page given a new version in run (a): embeddings and the scan run on it while the captures run.
 SAVED_PAGE = "P5-03"
 ADDED = "<p>Checked for the model-policy run of the evaluation.</p>"
-WITHOUT_AGREEMENT = "cloud-without-agreement"
 INDEXING_WAIT_SECONDS = 30 * 60
 
 
 def add_command(commands, *, root: Path, evaluation: Path, commit, run_folder) -> None:
-    policy = commands.add_parser("policy", help="the model-policy suite: run (a), run (b) or the agreement check")
+    policy = commands.add_parser("policy", help="the model-policy suite: run (a) or run (b)")
     policy.add_argument("--run", required=True, help="the suite run's name; names its run folder")
-    policy.add_argument("--part", required=True, choices=("a", "b", "agreement"))
+    policy.add_argument("--part", required=True, choices=("a", "b"))
     policy.add_argument("--project", required=True, help="the evaluation stack's Compose project name")
     policy.add_argument("--compose", required=True,
                         help='the stack\'s Compose command, e.g. "docker compose -p P --env-file production.env -f ..."')
-    policy.add_argument("--load", help="the load folder (runs a and b)")
+    policy.add_argument("--load", required=True, help="the load folder")
     policy.add_argument("--provider-host", default="api.anthropic.com", help="the cloud provider's host")
-    policy.add_argument("--providers", default=str(root / "providers.toml"), help="the stack's providers.toml")
     add_connection(policy, root)
     policy.add_argument("--fixture", default=str(evaluation / "fixture" / "fixture.toml"))
     policy.add_argument("--leakage", default=str(evaluation / "leakage" / "leakage.toml"))
@@ -144,24 +120,7 @@ def _policy_command(args, *, commit, run_folder) -> int:
     # The captures are written into the run folder as they are made: it is made first.
     folder = run_folder(Path(args.runs), args.run, commit(), datetime.now(UTC))
 
-    def suite(args):
-        return _agreement(args) if args.part == "agreement" else _run_a_or_b(args, folder)
-
-    return run_suite(suite, args, commit=commit, folder=folder)
-
-
-def _agreement(args):
-    providers = Path(args.providers).read_text(encoding="utf-8")
-    with tempfile.TemporaryDirectory(prefix="wiki-policy-") as scratch:
-        changed = Path(scratch) / "providers.toml"
-        changed.write_text(with_cloud_provider_without_agreement(providers, WITHOUT_AGREEMENT), encoding="utf-8")
-        done = subprocess.run(
-            [*shlex.split(args.compose), "run", "--rm", "--no-deps", "api"],
-            cwd=REPOSITORY, env={**os.environ, "WIKI_PROVIDERS_FILE": str(changed)},
-            capture_output=True, text=True, encoding="utf-8", timeout=600, check=False,
-        )
-    decided = decide_agreement(done.returncode, done.stdout + done.stderr, provider=WITHOUT_AGREEMENT)
-    return {"part": "agreement", "project": args.project}, [decided], {"agreement.json": decided}
+    return run_suite(partial(_run_a_or_b, folder=folder), args, commit=commit, folder=folder)
 
 
 def _run_a_or_b(args, folder: Path):

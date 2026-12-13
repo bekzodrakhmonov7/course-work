@@ -146,6 +146,8 @@ UPKEEP_CALLERS = frozenset(
         "course_work.routers.admin:indexing_overview",
         "course_work.routers.admin:hurry_indexing",
         "course_work.services.switching_providers:switch_on",
+        # Which model made each hub's passages, so that none a hub keeps is removed from the registry.
+        "course_work.services.ai.registering:_hubs_using",
         "course_work.services.at_start:at_start",
         "course_work.services.pages._lifecycle:_erase_past_their_time",
         "course_work.services.personal_data:_versions_saved_by",

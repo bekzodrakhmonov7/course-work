@@ -24,7 +24,7 @@ import math
 import sys
 from itertools import repeat
 
-from course_work.config import get_settings
+from course_work.services.assistant_settings import SENTENCES_GIVEN
 from course_work.services.rag.ai_retrieval import below_the_relevance_limit
 from course_work.services.rag.quotes import sentences_given
 from measurement.not_found import Question, load_questions
@@ -70,8 +70,8 @@ def report(results: list[tuple[Question, float | None]], candidates: tuple[float
     limit = the_limit([best for question, best in results if question.kind == "answered"])
     lines += [
         "",
-        f"Highest limit that ends no question with an answer: limit = {limit:.4f}, on the reranking model's entry in "
-        "providers.toml",
+        f"Highest limit that ends no question with an answer: limit = {limit:.4f}, as the relevance limit on the "
+        "providers page",
     ]
     return "\n".join(lines)
 
@@ -79,7 +79,8 @@ def report(results: list[tuple[Question, float | None]], candidates: tuple[float
 async def _measure(model, questions: list[Question]) -> list[tuple[Question, float | None]]:
     """Each of `questions` with the best score of the sentences found for it, as for the first question of a chat
     session (`answer_question`); None when none was found."""
-    count = get_settings().sentences_given
+    # The wiki's default: the scratch database sets none.
+    count = SENTENCES_GIVEN
     async with indexed_corpus(model, SCRATCH_DATABASE) as (index, model_giver, _, hub, _):
         reranking = model_giver.reranking_model().model
         results = []

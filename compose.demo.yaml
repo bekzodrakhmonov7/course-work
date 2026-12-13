@@ -5,16 +5,10 @@
 #
 # Nothing else differs from production. Not for an installation: the mail catcher keeps every message for whoever
 # opens its screen.
+#
+# The wiki's mail goes to the mail catcher once a system administrator sets, on the Mail page under Settings, the host
+# mailpit, the port 1025, the TLS mode none and no user name or password: it asks for none and speaks no TLS.
 services:
-  # The wiki's mail goes to the mail catcher, which asks for no password and speaks no TLS. These win over the mail
-  # settings of production.env.
-  api:
-    environment:
-      WIKI_SMTP_HOST: mailpit
-      WIKI_SMTP_PORT: "1025"
-      WIKI_SMTP_TLS: none
-      WIKI_SMTP_USERNAME: ""
-
   # Takes mail on `internal`, port 1025, published nowhere. Its screen is published on the machine's own address
   # only. Docker publishes no port of a container that is on internal networks only, so the mail catcher is also on
   # a network of its own with a way out, which no other container is on.

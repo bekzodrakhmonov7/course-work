@@ -13,21 +13,22 @@ from slowapi.middleware import SlowAPIMiddleware
 from starlette.background import BackgroundTask
 
 from course_work import __version__, refused_access
-from course_work.config import get_settings, origin_of
+from course_work.config import get_settings, origin_of, warn_of_moved_settings
 from course_work.deps import get_current_user, get_now
 from course_work.database import AsyncSessionLocal, refuse_an_unbound_account
 from course_work.hub_access import HubAccessRefused, HubNotFound
 from course_work.limits import Limit, refusal
 from course_work.password_rule import PasswordRefused
-from course_work.rate_limit import limiter
-from course_work.routers import admin, ai_notice, attachments, auth, chat, deleted_pages, gap_report, invitations, needs_attention, pages, hubs, question_records, security_events, usage, users
+from course_work.rate_limit import limiter, with_the_request_limit
+from course_work.routers import admin, ai_notice, attachments, auth, chat, deleted_pages, gap_report, invitations, needs_attention, pages, hubs, mail_settings, question_records, security_events, usage, users
 from course_work.schemas import UserBrief
 from course_work.security_events import AccessRefusal, EventType, ObjectType, Outcome, record_alone, remember_source_address, source_address
 from course_work.services import ai_notice as ai_notice_rules
 from course_work.services import attachments as attachment_rules
 from course_work.services import invitations as invitation_rules
 from course_work.services.ai.model_giver import ModelGiver
-from course_work.services.ai.providers import installation_providers
+from course_work.services.ai.providers import providers_file, refuse_tracing
+from course_work.services.ai.registry import import_at_start
 from course_work.services.at_start import at_start, record_a_newer_data_key
 from course_work.services.email_links import LinkNotValid
 from course_work.services.indexing_queue import IndexingQueueFull
@@ -104,16 +105,21 @@ async def _record_limit_refused(sessions, session_token: str | None, now: dateti
 
 def create_app() -> FastAPI:
     settings = get_settings()
+    warn_of_moved_settings()
     # Without the data keys the API does not start, naming the setting of their file (ADR-0026).
     data_keys = settings.required_data_keys()
     # A normal installation with a setting for tests only refuses to start here, naming it.
     for_tests = settings_for_tests(settings)
-    model_giver = ModelGiver(installation_providers(), AsyncSessionLocal)
+    # Request tracing to an outside service would send every prompt past the model policy: the api does not start.
+    refuse_tracing()
+    model_giver = ModelGiver(AsyncSessionLocal, data_keys=data_keys)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         # Read from the state when the API starts: tests put their own database and fakes there.
         await refuse_an_unbound_account(app.state.sessions)
+        # The providers file, on the first start with an empty registry; ignored, with a warning, afterwards.
+        await import_at_start(app.state.sessions, providers_file(), app.state.data_keys)
         await at_start(app.state.sessions, app.state.model_giver, app.state.now)
         await record_a_newer_data_key(app.state.sessions, app.state.data_keys)
         yield
@@ -152,6 +158,8 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
     app.add_middleware(SlowAPIMiddleware)
+    # Outside the limiter's, so that it judges each request by the limit in force.
+    app.middleware("http")(with_the_request_limit)
     app.middleware("http")(remember_source_address)
 
     own_origins = settings.own_origins
@@ -366,6 +374,7 @@ def create_app() -> FastAPI:
     app.include_router(question_records.router)
     app.include_router(security_events.router)
     app.include_router(usage.router)
+    app.include_router(mail_settings.router)
 
     @app.get("/openapi.json", include_in_schema=False, dependencies=[Depends(get_current_user)])
     async def openapi_document() -> JSONResponse:

@@ -3,7 +3,8 @@
 Each source is read back through the system administrator's route, newest first, as `test_security_events` reads the
 first one. The sources tested elsewhere read it there: lockouts, unlock links and the two-step sign-in events in their
 own tests, the content scan's in `test_content_scan`, a hub's model changes in `test_a_hubs_model_policy` and
-`test_at_start`, a member removed in `test_removing_a_member`.
+`test_at_start`, a member removed in `test_removing_a_member`, a default model named and a limit set in
+`test_defaults_and_limits`.
 """
 
 import os
@@ -317,8 +318,8 @@ async def test_the_period_of_restoring_and_that_of_question_records_with_the_ai_
     assert (await client.put("/admin/question-records-period", json={"kept_days": 90}, headers=admin)).status_code == 200
 
     assert await _events(client) == [
-        _event("question_records_period_set", by="admin@example.com", days=90),
-        _event("restoring_period_set", by="admin@example.com", days=10),
+        _event("question_records_period_set", by="admin@example.com", days_before=365, days_after=90),
+        _event("restoring_period_set", by="admin@example.com", days_before=30, days_after=10),
     ]
 
 
@@ -461,6 +462,14 @@ async def test_a_newer_data_key_seen_at_the_apis_start_and_the_stored_data_re_en
     await re_encrypt(sessions_as(client.sessions, "api"), storage=FileStorage(tmp_path, keys), data_keys=keys)
 
     assert await _events(client) == [
-        _event("stored_data_re_encrypted", by_operator=True, key_number=2, attachment_files=1, authenticator_secrets=0),
+        _event(
+            "stored_data_re_encrypted",
+            by_operator=True,
+            key_number=2,
+            attachment_files=1,
+            authenticator_secrets=0,
+            access_keys=0,
+            setting_secrets=0,
+        ),
         _event("data_key_added", by_operator=True, key_number=2),
     ]

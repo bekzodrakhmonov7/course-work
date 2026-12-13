@@ -50,7 +50,7 @@ from sqlalchemy import text
 from course_work.config import get_settings
 from course_work.database import AsyncSessionLocal
 from course_work.services.ai.model_giver import ModelGiver
-from course_work.services.ai.providers import installation_providers
+from course_work.services.assistant_settings import ASSISTANT
 from course_work.services.rag.quotes import sentences_given
 from course_work.services.search_index import DoclingExtractor, SearchIndex
 from course_work.services.storage import get_storage_service
@@ -61,7 +61,9 @@ REQUESTS = json.loads(__REQUESTS__)
 
 async def main():
     settings = get_settings()
-    giver = ModelGiver(installation_providers(), AsyncSessionLocal)
+    # The registry as the database holds it (docs/adr/0027).
+    giver = ModelGiver(AsyncSessionLocal, data_keys=settings.required_data_keys())
+    await giver.refresh()
     index = SearchIndex(
         session_factory=AsyncSessionLocal,
         extractor=DoclingExtractor(),
@@ -71,6 +73,8 @@ async def main():
     )
     async with AsyncSessionLocal() as session:
         account = (await session.execute(text("SELECT current_user"))).scalar()
+        # As many as the wiki gives now (a wiki-wide setting).
+        count = (await ASSISTANT.get(session))["sentences_given"]
     rebuilt, errors = {}, {}
     for asked in REQUESTS:
         try:
@@ -83,7 +87,7 @@ async def main():
             )
             reranking = giver.reranking_model()
             ids = [str(p.id) for p in found]
-            given = await sentences_given(reranking.model, asked["question"], found, ids, settings.sentences_given)
+            given = await sentences_given(reranking.model, asked["question"], found, ids, count)
         except Exception as failed:
             errors[asked["key"]] = f"{type(failed).__name__}: {failed}"
             continue

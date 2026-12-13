@@ -66,7 +66,10 @@ def fake_wiki(monkeypatch, searched, *, count=2):
         ]
 
     class Giver:
-        def __init__(self, *args):
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def refresh(self):
             pass
 
         def reranking_model(self):
@@ -82,15 +85,20 @@ def fake_wiki(monkeypatch, searched, *, count=2):
         async def execute(self, statement):
             return types.SimpleNamespace(scalar=lambda: "wiki_api")
 
+    async def _in_force(session):
+        return {"sentences_given": count}
+
     for_tests = types.SimpleNamespace(names_on=list)
     modules = {
         "sqlalchemy": types.SimpleNamespace(text=lambda sql: sql),
-        "course_work.config": types.SimpleNamespace(get_settings=lambda: types.SimpleNamespace(sentences_given=count)),
+        "course_work.config": types.SimpleNamespace(get_settings=lambda: types.SimpleNamespace(required_data_keys=lambda: None)),
         "course_work.database": types.SimpleNamespace(AsyncSessionLocal=Session),
         "course_work.services.ai.model_giver": types.SimpleNamespace(ModelGiver=Giver),
-        "course_work.services.ai.providers": types.SimpleNamespace(installation_providers=lambda: None),
         "course_work.services.search_index": types.SimpleNamespace(DoclingExtractor=lambda: None, SearchIndex=Index),
         "course_work.services.rag.quotes": types.SimpleNamespace(sentences_given=sentences_given),
+        "course_work.services.assistant_settings": types.SimpleNamespace(
+            ASSISTANT=types.SimpleNamespace(get=_in_force)
+        ),
         "course_work.services.storage": types.SimpleNamespace(get_storage_service=lambda: None),
         "course_work.settings_for_tests": types.SimpleNamespace(settings_for_tests=lambda settings: for_tests),
     }

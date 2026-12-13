@@ -7,7 +7,7 @@ import importlib
 from functools import cache
 from typing import Any
 
-from course_work.config import get_settings
+from course_work.services.assistant_settings import PROMPT_MAX_TOKENS
 
 from .providers import KINDS, Provider
 from .tei import CheckingClient, RerankingClient
@@ -56,8 +56,8 @@ def build_client(provider: Provider, model: str, use: Use | InstallationUse) -> 
     if not class_path:
         raise ValueError(f"Provider {provider.name} has no client for {use.value}")
     kwargs: dict[str, Any] = {model_kwarg: model}
-    if key_kwarg and provider.key_file:
-        kwargs[key_kwarg] = provider.key_file.read_text(encoding="utf-8").strip()
+    if key_kwarg and provider.key:
+        kwargs[key_kwarg] = provider.key
     if base_url_kwarg and (address := provider.address or kind.default_base_url):
         kwargs[base_url_kwarg] = address
     # 0, so the same question over the same sources is answered, and the same passage judged, the same way each time;
@@ -75,5 +75,5 @@ def build_client(provider: Provider, model: str, use: Use | InstallationUse) -> 
     if use is not Use.embedding and kind.llm_asked_for_usage:
         kwargs["stream_usage"] = True
     if use is not Use.embedding and kind.llm_context_kwarg:
-        kwargs[kind.llm_context_kwarg] = get_settings().prompt_max_tokens + ANSWER_ROOM_TOKENS
+        kwargs[kind.llm_context_kwarg] = (provider.prompt_max_tokens or PROMPT_MAX_TOKENS) + ANSWER_ROOM_TOKENS
     return _resolve_class(class_path)(**kwargs)

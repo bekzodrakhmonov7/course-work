@@ -1,19 +1,18 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { ChatMessagePublic, ModelPolicy, ProviderLocation } from "@/lib/api";
-import { useAuth } from "@/components/auth-provider";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { Spinner } from "@/components/ui/spinner";
 import { ErrorBanner } from "@/components/ui/error-banner";
 import { MarkdownRenderer } from "@/components/markdown-renderer";
-import { WHERE_QUESTIONS_GO, modelLabel, whereTheQuestionWent } from "@/lib/models";
+import { WHERE_QUESTIONS_GO, whereTheQuestionWent, writtenBy } from "@/lib/models";
 import { isBusy, type ChatStatus } from "./chat-session";
-import { isAnswer, isUserMessage } from "./chat-messages";
+import { isUserMessage } from "./chat-messages";
 import { SourceLinks, sourceNumberLinks } from "./source-links";
 import { AnswerParts } from "./answer-parts";
-import { AiNoticePanel } from "./ai-notice";
+import { AiNoticeCard, AiNoticeModal } from "./ai-notice";
 import type { AiNoticeHandle } from "./use-ai-notice";
 
 /** From what tenths of the longest question the question box counts its characters: 1,800 of 2,000. */
@@ -32,44 +31,63 @@ export interface ChatPanelProps {
   errorLocation?: ProviderLocation | null;
   /** Sends a question; when it resolves `false` the question was not sent and goes back in the box. */
   onSend: (content: string) => void | Promise<boolean>;
+  /** The hub's name, which the empty chat invites questions about. */
+  hubName?: string;
   /** The hub is archived: the messages are shown, and in place of the question box it says so. */
   archived?: boolean;
   /** The hub is without its embedding model: as when archived, with a note that its search is unavailable and that
    * a system administrator can restore it. */
   withoutEmbeddingModel?: boolean;
   /**
-   * The user's AI notice: while it is due it is shown over the question box, which stays disabled until it is
-   * acknowledged. Without it the box takes questions.
+   * The user's AI notice: while it is due it is shown as a card in the conversation, after the last message, and the
+   * question box stays disabled, saying it is locked, until it is acknowledged. Without it the box takes questions.
    */
   aiNotice?: AiNoticeHandle;
   /** The longest question, in characters, as the installation sets it; null while it is not known, and then the box
    * blocks nothing. */
   questionMaxChars?: number | null;
-  /** The hub's model policy, said under the question box: whether its questions may leave the organisation. */
+  /** The hub's model policy, said in the question box: whether its questions may leave the organisation. */
   policy?: ModelPolicy;
 }
 
 /** Under an answer that names no passage, which has no sources. */
 const NAMES_NO_PASSAGE = "This answer names no passage of the hub, so it may not come from the hub's documentation.";
 
+/** The tallest the question box grows before it scrolls, in pixels. */
+const BOX_MAX_HEIGHT = 200;
+
 function AssistantAvatar() {
   return (
-    <div className="w-8 h-8 bg-accent rounded-lg flex items-center justify-center shrink-0">
-      <Icon name="auto_awesome" className="text-[16px] text-white" />
+    <div className="flex size-7 shrink-0 items-center justify-center rounded-md bg-accent-subtle text-accent">
+      <Icon name="auto_awesome" className="text-[16px]" />
     </div>
   );
 }
 
-function EmptyState() {
+/**
+ * Whether questions leave the organisation, said with its sign: a lock while they stay on its own servers, a cloud
+ * once they may not, so that the lock is never read off a question that left.
+ */
+function Where({ cloud, className = "gap-1", children }: { cloud: boolean; className?: string; children: ReactNode }) {
   return (
-    <div className="flex flex-col items-center justify-center h-full text-center">
-      <div className="w-16 h-16 bg-accent-subtle rounded-lg flex items-center justify-center mb-4">
-        <Icon name="auto_awesome" className="text-[28px] text-accent" />
+    <span className={`inline-flex min-w-0 items-center ${className}`}>
+      <Icon name={cloud ? "cloud" : "lock"} className="shrink-0 text-[14px]" />
+      {children}
+    </span>
+  );
+}
+
+/** The chat of a hub before its first question: what it answers from. */
+function EmptyState({ hubName }: { hubName?: string }) {
+  return (
+    <div className="m-auto flex max-w-lg flex-col items-center text-center">
+      <div className="mb-4 flex size-10 items-center justify-center rounded-lg bg-accent-subtle text-accent">
+        <Icon name="auto_awesome" className="text-[22px]" />
       </div>
-      <h2 className="text-xl font-semibold text-fg mb-2">How can I help you today?</h2>
-      <p className="text-sm text-fg-muted max-w-md">
-        Ask me anything about your knowledge base. I can search through your pages and attachments to find relevant
-        information.
+      <h2 className="mb-1.5 text-xl font-semibold text-fg">Ask about {hubName ?? "this hub"}</h2>
+      <p className="max-w-[480px] text-balance text-sm text-fg-muted">
+        Answers come only from this hub&apos;s documentation and quote the pages and attachments they rely on. When the
+        documentation does not cover a question, the answer says so.
       </p>
     </div>
   );
@@ -78,17 +96,17 @@ function EmptyState() {
 /** What a hub that takes no question shows where no chat session is open: nothing invites a question. */
 function ClosedEmptyState({ icon }: { icon: string }) {
   return (
-    <div className="flex flex-col items-center justify-center h-full text-center">
-      <div className="w-16 h-16 bg-surface-muted rounded-lg flex items-center justify-center mb-4">
-        <Icon name={icon} className="text-[28px] text-fg-muted" />
+    <div className="m-auto flex flex-col items-center text-center">
+      <div className="mb-4 flex size-10 items-center justify-center rounded-lg bg-surface-muted text-fg-muted">
+        <Icon name={icon} className="text-[22px]" />
       </div>
-      <p className="text-sm text-fg-muted max-w-md">Your earlier chats in this hub are still here to read.</p>
+      <p className="max-w-md text-sm text-fg-muted">Your earlier chats in this hub are still here to read.</p>
     </div>
   );
 }
 
 /**
- * An answer's bubble. An answer built from quotes shows each sentence with its quotes, and while it arrives a
+ * An answer's text. An answer built from quotes shows each sentence with its quotes, and while it arrives a
  * "checking" placeholder where the next sentence will be. The sentence of "not found" is plain text. An answer stored
  * before answers were built from quotes is markdown, with the passage numbers of an answer read for them as links to
  * its sources, its invented ones set apart.
@@ -97,14 +115,61 @@ function AnswerBody({ message, streaming }: { message: ChatMessagePublic; stream
   if (message.parts?.length || (streaming && !message.content)) {
     return <AnswerParts parts={message.parts ?? []} streaming={streaming} />;
   }
-  if (message.grounded == null || !message.sources) return <MarkdownRenderer content={message.content} />;
-  const { remarkPlugin, components } = sourceNumberLinks(message.sources);
-  return <MarkdownRenderer content={message.content} remarkPlugins={[remarkPlugin]} components={components} />;
+  const links = message.grounded != null && message.sources ? sourceNumberLinks(message.sources) : null;
+  return (
+    <div className="chat-markdown">
+      {links ? (
+        <MarkdownRenderer content={message.content} remarkPlugins={[links.remarkPlugin]} components={links.components} />
+      ) : (
+        <MarkdownRenderer content={message.content} />
+      )}
+    </div>
+  );
 }
 
 /**
- * The messages of one chat session, the sources each answer cited, the error banner
- * and the input. Presentational: the state comes from `useChatSession`.
+ * An answer beside the assistant's avatar, on the page like a document: its text, then its sources and notes, last
+ * its model label: which model wrote it, then whether the question left the organisation.
+ */
+function Answer({ message, streaming }: { message: ChatMessagePublic; streaming: boolean }) {
+  const sources = message.sources ?? [];
+  const written = message.model && writtenBy(message.model);
+  return (
+    <div className="flex gap-3">
+      <AssistantAvatar />
+      <div className="min-w-0 flex-1 pt-[3px] text-base text-fg">
+        <AnswerBody message={message} streaming={streaming} />
+        {sources.length > 0 && <SourceLinks sources={sources} />}
+        {(message.grounded === false || message.model) && (
+          <div className="mt-3.5 space-y-1 text-xs text-fg-muted">
+            {message.grounded === false && <p>{NAMES_NO_PASSAGE}</p>}
+            {message.model && (
+              <p className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                {written && <span>{written}</span>}
+                <Where cloud={message.model.location === "cloud"}>{whereTheQuestionWent(message.model.location)}</Where>
+              </p>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** A question the user asked, right of the answers. */
+function Question({ content }: { content: string }) {
+  return (
+    <div className="flex justify-end">
+      <div className="max-w-[80%] whitespace-pre-wrap break-words rounded-lg bg-surface-muted px-3.5 py-2.5 text-base text-fg">
+        {content}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The messages of one chat session, the sources each answer cited, the AI notice while it is due, the error banner
+ * and the question box. Presentational: the state comes from `useChatSession` and `useAiNotice`.
  */
 export function ChatPanel({
   messages,
@@ -113,6 +178,7 @@ export function ChatPanel({
   error,
   errorLocation = null,
   onSend,
+  hubName,
   archived = false,
   withoutEmbeddingModel = false,
   aiNotice,
@@ -125,19 +191,45 @@ export function ChatPanel({
     : withoutEmbeddingModel
       ? "This hub's search is unavailable, so no question can be asked in it now. A system administrator can restore it."
       : null;
-  const { user } = useAuth();
   const [input, setInput] = useState("");
   const [noticeReopened, setNoticeReopened] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const boxRef = useRef<HTMLTextAreaElement>(null);
+  const wasDue = useRef(false);
   const busy = isBusy(status);
   const mayAsk = aiNotice?.mayAsk ?? true;
+  // A hub that takes no question has no use for the notice.
+  const due = closedNote ? null : (aiNotice?.due ?? null);
   const length = charactersOf(input.trim());
   const tooLong = questionMaxChars !== null && length > questionMaxChars;
-  const initial = user?.full_name?.[0]?.toUpperCase() || user?.email?.[0]?.toUpperCase() || "U";
+  // Only while the notice's card is shown, which it is not while the session loads.
+  const locked = !!due && status !== "loading";
+  // A conversation is read at the width of a page's text; the notice and the invitation to ask are narrower, and
+  // the question box keeps to what is over it.
+  const column = messages.length === 0 && status !== "loading" ? "max-w-[640px]" : "max-w-[720px]";
+
+  // The line under the question box comes once the notice is read, and takes its height from the conversation: the
+  // newest message is brought back into view then too.
+  const lineShown = !aiNotice || !!aiNotice.notice?.acknowledged;
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages]);
+  }, [messages, due, lineShown]);
+
+  // "I understand" takes its card away with the focus on it: the focus goes to the question box, which now takes
+  // questions.
+  useEffect(() => {
+    if (wasDue.current && !due && mayAsk) boxRef.current?.focus();
+    wasDue.current = !!due;
+  }, [due, mayAsk]);
+
+  // The box grows with its question up to its tallest, then scrolls.
+  useLayoutEffect(() => {
+    const box = boxRef.current;
+    if (!box) return;
+    box.style.height = "auto";
+    box.style.height = `${Math.min(box.scrollHeight, BOX_MAX_HEIGHT)}px`;
+  }, [input]);
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -157,136 +249,156 @@ export function ChatPanel({
     }
   };
 
-  return (
-    <div className="flex flex-col h-full bg-surface-subtle">
-      <div className="flex-1 overflow-y-auto px-6 py-6">
-        {status === "loading" && (
-          <div className="flex items-center justify-center h-full">
-            <Spinner className="h-8 w-8" />
-          </div>
-        )}
-        {status !== "loading" &&
-          messages.length === 0 &&
-          (closedNote ? <ClosedEmptyState icon={archived ? "inventory_2" : "build"} /> : <EmptyState />)}
+  const noticeCard = due && aiNotice && (
+    <AiNoticeCard
+      notice={due}
+      onAcknowledge={() => void aiNotice.acknowledge()}
+      acknowledging={aiNotice.acknowledging}
+      error={aiNotice.error}
+    />
+  );
 
-        <div className="max-w-3xl mx-auto space-y-6">
-          {messages.map((msg) => (
-            <div key={msg.id} className={`flex gap-4 ${isUserMessage(msg) ? "justify-end" : "justify-start"}`}>
-              {isAnswer(msg) && <AssistantAvatar />}
-              <div className={`max-w-[80%] ${isUserMessage(msg) ? "" : "w-full"}`}>
-                <div
-                  className={`rounded-lg px-5 py-3 text-sm leading-relaxed ${
-                    isUserMessage(msg)
-                      ? "bg-accent text-white"
-                      : "bg-white border border-line text-fg chat-markdown"
-                  }`}
-                >
-                  {isAnswer(msg) ? <AnswerBody message={msg} streaming={msg.id === streamingId} /> : msg.content}
-                </div>
-                {isAnswer(msg) && msg.sources && msg.sources.length > 0 && <SourceLinks sources={msg.sources} />}
-                {isAnswer(msg) && msg.grounded === false && (
-                  <p className="text-xs text-fg-muted mt-2">{NAMES_NO_PASSAGE}</p>
-                )}
-                {isAnswer(msg) && msg.model && <p className="text-xs text-fg-muted mt-2">{modelLabel(msg.model)}</p>}
-              </div>
-              {isUserMessage(msg) && (
-                <div className="w-8 h-8 bg-surface-muted rounded-lg flex items-center justify-center shrink-0">
-                  <span className="text-xs font-semibold text-accent">{initial}</span>
-                </div>
+  return (
+    <div className="flex h-full flex-col bg-surface">
+      <div className="flex-1 overflow-y-auto px-6">
+        <div className={`mx-auto flex min-h-full flex-col py-8 ${column}`}>
+          {status === "loading" ? (
+            <Spinner className="m-auto h-8 w-8" />
+          ) : messages.length === 0 ? (
+            noticeCard ? (
+              <div className="my-auto w-full">{noticeCard}</div>
+            ) : closedNote ? (
+              <ClosedEmptyState icon={archived ? "inventory_2" : "build"} />
+            ) : (
+              <EmptyState hubName={hubName} />
+            )
+          ) : (
+            <div className="space-y-7">
+              {messages.map((msg) =>
+                isUserMessage(msg) ? (
+                  <Question key={msg.id} content={msg.content} />
+                ) : (
+                  <Answer key={msg.id} message={msg} streaming={msg.id === streamingId} />
+                )
               )}
+              {noticeCard && <div className="pt-2">{noticeCard}</div>}
             </div>
-          ))}
+          )}
           <div ref={messagesEndRef} />
         </div>
       </div>
 
-      {error && (
-        <div className="border-t border-line px-6 py-3 shrink-0">
-          <div className="max-w-3xl mx-auto">
-            <ErrorBanner message={error} />
-            {errorLocation && <p className="text-xs text-fg-muted mt-2">{whereTheQuestionWent(errorLocation)}</p>}
-          </div>
-        </div>
-      )}
-
-      <div className="bg-white border-t border-line px-6 py-4 shrink-0">
-        {closedNote ? (
-          <p role="status" className="max-w-3xl mx-auto text-sm text-fg-muted text-center">
-            {closedNote}
-          </p>
-        ) : (
-          <form onSubmit={handleSubmit} className="max-w-3xl mx-auto">
-            {aiNotice?.readFailed && (
-              <div role="alert" className="mb-3">
-                <ErrorBanner
-                  message="Could not load the AI notice, so no question can be asked yet."
-                  action={
-                    <Button size="sm" variant="secondary" type="button" onClick={aiNotice.reread}>
-                      Try again
-                    </Button>
-                  }
-                />
-              </div>
-            )}
-            {aiNotice?.due && (
-              <AiNoticePanel
-                notice={aiNotice.due}
-                onAcknowledge={() => void aiNotice.acknowledge()}
-                acknowledging={aiNotice.acknowledging}
-                error={aiNotice.error}
-              />
-            )}
-            {!aiNotice?.due && noticeReopened && aiNotice?.notice && (
-              <AiNoticePanel notice={aiNotice.notice} onClose={() => setNoticeReopened(false)} />
-            )}
-            <div className="relative">
-              <textarea
-                disabled={!mayAsk}
-                value={input}
-                onChange={(e) => setInput(e.target.value)}
-                onKeyDown={handleKeyDown}
-                placeholder="Ask anything..."
-                rows={1}
-                className="w-full bg-surface-subtle border border-line rounded-lg px-4 py-3 pr-12 text-sm text-fg placeholder:text-fg-subtle focus:outline-none focus:ring-2 focus:ring-accent/20 focus:border-accent resize-none disabled:cursor-not-allowed disabled:opacity-60"
-                style={{ minHeight: "48px", maxHeight: "200px" }}
-              />
-              <button
-                type="submit"
-                aria-label="Send"
-                disabled={!input.trim() || busy || !mayAsk || tooLong}
-                className="absolute right-2 bottom-2 p-2 bg-accent text-white rounded-lg hover:bg-accent-hover disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-              >
-                <Icon name="arrow_upward" className="text-[16px]" />
-              </button>
+      {/* The conversation fades out under the question box rather than being cut at its edge. */}
+      <div className="relative shrink-0 px-6 pb-4 pt-2 before:pointer-events-none before:absolute before:inset-x-0 before:-top-6 before:h-6 before:bg-linear-to-t before:from-surface before:to-transparent">
+        <div className={`mx-auto ${column}`}>
+          {error && (
+            <div className="mb-3">
+              <ErrorBanner message={error} />
+              {errorLocation && (
+                <p className="mt-1.5 text-xs text-fg-muted">
+                  <Where cloud={errorLocation === "cloud"}>{whereTheQuestionWent(errorLocation)}</Where>
+                </p>
+              )}
             </div>
-            {questionMaxChars !== null && length * 10 >= questionMaxChars * COUNTED_FROM_TENTHS && (
-              <p className={`text-xs mt-1 text-right ${tooLong ? "text-danger" : "text-fg-muted"}`}>
-                {tooLong && `A question can be at most ${questionMaxChars.toLocaleString("en-US")} characters long. `}
-                <span>{`${length.toLocaleString("en-US")} / ${questionMaxChars.toLocaleString("en-US")}`}</span>
+          )}
+          {closedNote ? (
+            <div className="flex items-center justify-center gap-2 rounded-lg border border-line bg-surface-subtle px-4 py-3 text-fg-muted">
+              <Icon name={archived ? "inventory_2" : "build"} className="text-[16px]" />
+              <p role="status" className="text-sm">
+                {closedNote}
               </p>
-            )}
-            {/* Only once the notice is known to be acknowledged: not while it is read, nor in place of it. */}
-            {(!aiNotice || aiNotice.notice?.acknowledged) && (
-              <p className="text-xs text-fg-muted mt-2 text-center">
-                AI answers may be wrong · Your questions are recorded
-                {policy && ` · ${WHERE_QUESTIONS_GO[policy]}`}
-                {aiNotice?.notice && (
-                  <>
-                    {" · "}
-                    <button
-                      type="button"
-                      onClick={() => setNoticeReopened(true)}
-                      className="font-medium text-accent hover:underline"
-                    >
-                      Details
-                    </button>
-                  </>
-                )}
-              </p>
-            )}
-          </form>
-        )}
+            </div>
+          ) : (
+            <form onSubmit={handleSubmit}>
+              {aiNotice?.readFailed && (
+                <div role="alert" className="mb-3">
+                  <ErrorBanner
+                    message="Could not load the AI notice, so no question can be asked yet."
+                    action={
+                      <Button size="sm" variant="secondary" type="button" onClick={aiNotice.reread}>
+                        Try again
+                      </Button>
+                    }
+                  />
+                </div>
+              )}
+              {/* One box: the question, and under it in the same border where it goes, its length and Send. */}
+              <div
+                className={
+                  mayAsk
+                    ? "rounded-lg border border-line-strong bg-surface transition-colors has-[textarea:focus]:border-accent has-[textarea:focus]:ring-3 has-[textarea:focus]:ring-accent/15"
+                    : "rounded-lg border border-line bg-surface-subtle"
+                }
+              >
+                <textarea
+                  ref={boxRef}
+                  aria-label="Question"
+                  disabled={!mayAsk}
+                  value={input}
+                  onChange={(e) => setInput(e.target.value)}
+                  onKeyDown={handleKeyDown}
+                  placeholder={locked ? "Read the notice above to start asking" : `Ask about ${hubName ?? "this hub"}`}
+                  rows={1}
+                  style={{ maxHeight: BOX_MAX_HEIGHT }}
+                  className="block min-h-[46px] w-full resize-none rounded-lg bg-transparent px-3.5 pb-0.5 pt-3 text-base text-fg placeholder:text-fg-subtle focus:outline-none disabled:cursor-not-allowed"
+                />
+                <div className="flex items-center gap-2 pb-2 pl-3.5 pr-2 pt-1">
+                  <p className={`flex min-w-0 flex-1 text-xs ${tooLong ? "text-danger" : "text-fg-muted"}`}>
+                    {tooLong ? (
+                      `A question can be at most ${questionMaxChars.toLocaleString("en-US")} characters long.`
+                    ) : locked ? (
+                      <Where cloud={false} className="gap-1.5">
+                        Locked until you have read the notice
+                      </Where>
+                    ) : (
+                      policy && (
+                        <Where cloud={policy === "any_configured_provider"} className="gap-1.5">
+                          {WHERE_QUESTIONS_GO[policy]}
+                        </Where>
+                      )
+                    )}
+                  </p>
+                  {questionMaxChars !== null && length * 10 >= questionMaxChars * COUNTED_FROM_TENTHS && (
+                    <span className={`shrink-0 text-xs tabular-nums ${tooLong ? "text-danger" : "text-fg-muted"}`}>
+                      {`${length.toLocaleString("en-US")} / ${questionMaxChars.toLocaleString("en-US")}`}
+                    </span>
+                  )}
+                  <button
+                    type="submit"
+                    aria-label="Send"
+                    disabled={!input.trim() || busy || !mayAsk || tooLong}
+                    className="flex size-8 shrink-0 items-center justify-center rounded-md bg-accent text-on-accent transition-colors hover:bg-accent-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:bg-surface-muted disabled:text-fg-subtle"
+                  >
+                    <Icon name="arrow_upward" className="text-[18px]" />
+                  </button>
+                </div>
+              </div>
+              {/* Only once the notice is known to be acknowledged: not while it is read, nor in place of it. */}
+              {lineShown && (
+                <p className="mt-2 text-center text-xs text-fg-muted">
+                  AI answers may be wrong · Your questions are recorded
+                  {aiNotice?.notice && (
+                    <>
+                      {" · "}
+                      <button
+                        type="button"
+                        onClick={() => setNoticeReopened(true)}
+                        className="rounded-sm text-accent hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                      >
+                        Details
+                      </button>
+                    </>
+                  )}
+                </p>
+              )}
+            </form>
+          )}
+        </div>
       </div>
+
+      {aiNotice?.notice && !aiNotice.due && (
+        <AiNoticeModal notice={aiNotice.notice} isOpen={noticeReopened} onClose={() => setNoticeReopened(false)} />
+      )}
     </div>
   );
 }

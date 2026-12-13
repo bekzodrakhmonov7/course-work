@@ -7,7 +7,6 @@ is a fake the test makes fail, and the clock is the one the test moves.
 
 from datetime import datetime, timedelta
 
-from course_work.config import get_settings
 from tests.api import (
     WikiClient,
     add_first_system_administrator,
@@ -22,6 +21,7 @@ from tests.api import (
 )
 from tests.fakes import FakeExtractor, UnreliableEmbedding
 from tests.hubs import STARTER_HUB, add_member, create_hub
+from tests.wiki_wide_settings import setting_set
 
 MODEL_DOWN = "embedding provider failed (ConnectionError)"
 NOTHING = {
@@ -185,7 +185,7 @@ async def test_everyone_but_system_administrators_is_refused_hub_administrators_
 
 
 async def test_the_notice_is_due_once_a_delay_is_older_than_the_threshold_and_goes_when_nothing_is_delayed(
-    sessions, monkeypatch
+    sessions,
 ):
     embedding = UnreliableEmbedding(size=16)
     async with wiki_client(sessions, embedding=embedding) as client:
@@ -207,10 +207,12 @@ async def test_the_notice_is_due_once_a_delay_is_older_than_the_threshold_and_go
         client.clock.pass_(seconds=1)
         assert await wiki.delayed_too_long()
 
-        # A setting of the installation.
-        monkeypatch.setattr(get_settings(), "indexing_delay_notice_minutes", 30)
+        # A wiki-wide setting: a change holds from the next reading.
+        await setting_set(client, "/admin/indexing-settings", delay_notice_minutes=30)
+        assert (await wiki.overview())["delay_notice_minutes"] == 30
         assert not await wiki.delayed_too_long()
-        monkeypatch.undo()
+        client.clock.pass_(minutes=15)
+        assert await wiki.delayed_too_long()
 
         embedding.fail = False
         await time_passes(client, hours=1)

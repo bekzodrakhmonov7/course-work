@@ -22,6 +22,13 @@ import { displayName, parseApiDate } from "@/lib/utils";
 const TYPES: Record<SecurityEventType, string> = {
   provider_switched_off: "Provider switched off",
   provider_switched_on: "Provider switched on",
+  provider_registered: "Provider registered",
+  provider_changed: "Provider changed",
+  provider_removed: "Provider removed",
+  model_added: "Model added",
+  model_removed: "Model removed",
+  default_model_set: "Default model named",
+  model_limit_set: "Model limit set",
   provider_error: "Provider error",
   sign_in_succeeded: "Signed in",
   sign_in_failed: "Sign-in failed",
@@ -62,6 +69,17 @@ const TYPES: Record<SecurityEventType, string> = {
   restoring_period_set: "Period of restoring set",
   question_records_period_set: "Period of question records set",
   link_lifetimes_set: "Link lifetimes set",
+  session_times_set: "Session times set",
+  attachment_limits_set: "Attachment limits set",
+  indexing_settings_set: "Indexing settings set",
+  assistant_set: "Assistant settings set",
+  usage_limits_set: "Usage limits set",
+  lockout_set: "Lockout set",
+  password_rule_set: "Password rule set",
+  request_limit_set: "Request limit set",
+  link_interval_set: "Link interval set",
+  mail_settings_set: "Mail settings set",
+  test_mail_sent: "Test mail sent",
   question_records_viewed: "Question records viewed",
   question_records_exported: "Question records exported",
   gap_report_viewed: "Gap report viewed",
@@ -209,7 +227,7 @@ export default function SecurityEventsPage() {
 }
 
 function EventRow({ event }: { event: SecurityEventPublic }) {
-  const details = Object.entries(event.details).map(([name, value]) => `${name.replaceAll("_", " ")}: ${value}`);
+  const details = Object.entries(event.details).map(([name, value]) => `${name.replaceAll("_", " ")}: ${value ?? "none"}`);
   return (
     <Tr>
       <Td className="text-sm text-fg-muted">

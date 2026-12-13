@@ -22,7 +22,6 @@ import anyio
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from course_work.config import get_settings
 from course_work.hub_access import HubAccess, HubAccessRefused, HubWithoutEmbeddingModel
 from course_work.models import (
     ChatMessage,
@@ -40,6 +39,7 @@ from course_work.security_events import record as record_event
 from course_work.services.ai.factory import Use
 from course_work.services.ai.model_giver import ModelGiver, ModelRefused
 from course_work.services.ai.tei import ModelUnreachable
+from course_work.services.assistant_settings import ASSISTANT
 from course_work.services.question_records import kept_days
 from course_work.services.search_index import QuestionNotEmbedded, SearchIndex
 
@@ -334,7 +334,7 @@ class _Asking:
     async def _built(self, passages, sources, history) -> AsyncIterator[Event]:
         """The answer's parts, built by the answering model from the sentences given, or replayed from answer memory.
         Raises `_Unrelated` before any answering model is asked."""
-        settings = get_settings()
+        settings = await ASSISTANT.get(self.session)
         # The relevance limit is the first question's only: the history holds just the question asked now. A later
         # one, such as "and how many days?", is scored without the earlier exchanges and would fit no sentence for
         # that alone (docs/adr/0022).
@@ -342,7 +342,7 @@ class _Asking:
         # The best sentences of the passages found by the reranking model, numbered as quote numbers; judged before
         # any answering model is asked.
         reranking = self.model_giver.reranking_model()
-        given = await sentences_given(reranking.model, self.question, passages, sources, settings.sentences_given)
+        given = await sentences_given(reranking.model, self.question, passages, sources, settings["sentences_given"])
         self.record.reranking_model = reranking.name
         self.record.reranking_scores = [s.score for s in given]
         if first_question and below_the_relevance_limit(given[0].score if given else None, reranking.limit):
@@ -364,8 +364,8 @@ class _Asking:
         sent, exchanges = within_prompt_limit(
             [s.text for s in given],
             history,
-            settings.chat_exchanges_sent,
-            settings.prompt_max_tokens,
+            settings["chat_exchanges_sent"],
+            settings["prompt_max_tokens"],
             self.datamarking,
         )
         checking = self.model_giver.checking_model()
@@ -399,8 +399,8 @@ class _Asking:
             history,
             exchanges,
             self.usage,
-            first_token_wait=settings.answer_first_token_wait_seconds,
-            between_tokens_wait=settings.answer_between_tokens_wait_seconds,
+            first_token_wait=settings["answer_first_token_wait_seconds"],
+            between_tokens_wait=settings["answer_between_tokens_wait_seconds"],
             datamarking=self.datamarking,
         ):
             self.record.answer += text

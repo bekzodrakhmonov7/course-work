@@ -26,6 +26,17 @@ import type {
   IndexStatusPublic,
   InvitationListed,
   LinkLifetimes,
+  SessionTimes,
+  AttachmentLimits,
+  IndexingSettings,
+  AssistantSettings,
+  UsageLimits,
+  Lockout,
+  PasswordRule,
+  RequestLimit,
+  LinkInterval,
+  MailSettings,
+  MailTestOutcome,
   Me,
   ModelChoice,
   ModelLabel,
@@ -100,8 +111,6 @@ export interface FakeApiState {
   messages: ChatMessagePublic[];
   /** Events the assistant streams back for every sent message. */
   chatReplies: ChatStreamEvent[];
-  /** The longest question, in characters, as the installation sets it. */
-  questionMaxChars: number;
   /** The password a change or a reset of password last sent; null until one does. */
   password: string | null;
   /** What a sign-in answers besides the session: the recovery codes left, the token of a browser remembered. */
@@ -122,6 +131,23 @@ export interface FakeApiState {
   questionRecordsKeptDays: number;
   /** How long an invitation link and a reset link work. */
   linkLifetimes: LinkLifetimes;
+  /** How long a session lasts unused and at most. */
+  sessionTimes: SessionTimes;
+  /** The largest attachment and the largest an Office file may unpack to. */
+  attachmentLimits: AttachmentLimits;
+  /** When a delay is noticed, how many versions a hub may have waiting, and the passage size and overlap. */
+  indexingSettings: IndexingSettings;
+  /** What the assistant is given and waits for. */
+  assistant: AssistantSettings;
+  /** The questions per minute, a person's daily token quota and a hub's daily token budget. */
+  usageLimits: UsageLimits;
+  lockout: Lockout;
+  passwordRule: PasswordRule;
+  requestLimit: RequestLimit;
+  linkInterval: LinkInterval;
+  /** The mail server in force, and what a test mail through it comes to. */
+  mailSettings: MailSettings;
+  testMail: MailTestOutcome;
   /** The ids of the users who have not acknowledged the AI notice as it is now; acknowledging takes a user off. */
   aiNoticeNotAcknowledgedBy: string[];
   /** What the indexing overview says of each hub, by the hub's id; what an entry leaves out is nothing. */
@@ -216,6 +242,39 @@ export function fakeInvitation(overrides: Partial<FakeInvitation> = {}): FakeInv
     created_at: now(),
     expired: false,
     invited_by: null,
+    ...overrides,
+  };
+}
+
+/** A registered provider as the registry lists it: on premises, switched on, no access key and no hub, unless given. */
+export function fakeProvider(overrides: Partial<ProviderPublic> = {}): ProviderPublic {
+  return {
+    name: "provider",
+    kind: "ollama",
+    address: null,
+    location: "on_premises",
+    access_key_set: false,
+    models: [],
+    switched_on: true,
+    hubs: { answering: 0, embedding: 0 },
+    ...overrides,
+  };
+}
+
+/** A model of a registered provider: no dimensions, limit or mark, unless given. */
+export function fakeProviderModel(
+  name: string,
+  purpose: ProviderPublic["models"][number]["purpose"],
+  overrides: Partial<ProviderPublic["models"][number]> = {}
+): ProviderPublic["models"][number] {
+  return {
+    name,
+    purpose,
+    dimensions: null,
+    default: false,
+    limit: null,
+    takes_no_temperature: false,
+    no_thinking: false,
     ...overrides,
   };
 }
@@ -439,7 +498,6 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     sessions: [],
     messages: [],
     chatReplies: quotedAnswer([["Hello.", [1], [fakeQuote(1, "Hello, newcomer.")]]]),
-    questionMaxChars: 2000,
     password: null,
     signInAnswer: {},
     authenticatorSecret: "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP",
@@ -450,6 +508,37 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     restorableDays: RESTORABLE_DAYS,
     questionRecordsKeptDays: 365,
     linkLifetimes: { invitation_hours: 72, reset_link_hours: 1 },
+    sessionTimes: { idle_minutes: 30, lifetime_hours: 12 },
+    attachmentLimits: { largest_attachment_mb: 25, largest_unpacked_attachment_mb: 100 },
+    indexingSettings: {
+      delay_notice_minutes: 15,
+      most_waiting_versions: 100,
+      passage_size_tokens: 500,
+      passage_overlap_tokens: 50,
+    },
+    assistant: {
+      chat_exchanges_sent: 3,
+      sentences_given: 10,
+      prompt_max_tokens: 16500,
+      question_max_chars: 2000,
+      answer_first_token_wait_seconds: 120,
+      answer_between_tokens_wait_seconds: 60,
+    },
+    usageLimits: { questions_per_minute: 20, user_daily_tokens: 200000, hub_daily_tokens: 2000000 },
+    lockout: { failed_sign_ins: 5, window_minutes: 15, lockout_minutes: 15, unlock_links_per_lockout: 3 },
+    passwordRule: { shortest: 12, longest: 128 },
+    requestLimit: { per_minute: 100 },
+    linkInterval: { minutes: 1 },
+    mailSettings: {
+      host: "127.0.0.1",
+      port: 1025,
+      tls: "none",
+      username: null,
+      password_set: false,
+      timeout_seconds: 10,
+      sender: "Wiki <wiki@localhost>",
+    },
+    testMail: { sent: true, error: null },
     aiNoticeNotAcknowledgedBy: [],
     indexing: {},
     delayedTooLong: false,
@@ -639,6 +728,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
       resetPassword: async ({ password }) => {
         state.password = password;
       },
+      passwordRule: async () => ({ ...state.passwordRule }),
     },
     hubs: {
       list: async () => [...state.hubs],
@@ -866,6 +956,33 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         provider.switched_on = true;
         return structuredClone(provider);
       },
+      register: async ({ access_key, ...provider }) => {
+        const registered = fakeProvider({ ...provider, address: provider.address ?? null, access_key_set: !!access_key });
+        state.providers.push(registered);
+        return structuredClone(registered);
+      },
+      change: async (name, change) => {
+        const provider = providerNamed(name);
+        if (change.address !== undefined) provider.address = change.address;
+        if (change.access_key !== undefined) provider.access_key_set = !!change.access_key;
+        return structuredClone(provider);
+      },
+      remove: async (name) => {
+        providerNamed(name);
+        state.providers = state.providers.filter((p) => p.name !== name);
+      },
+      addModel: async (name, { name: model, purpose, ...marks }) => {
+        const provider = providerNamed(name);
+        provider.models.push(fakeProviderModel(model, purpose, marks));
+        return { provider: structuredClone(provider), warning: null };
+      },
+      removeModel: async (name, model, purpose) => {
+        const provider = providerNamed(name);
+        provider.models = provider.models.filter((m) => m.name !== model || m.purpose !== purpose);
+      },
+      // Which model becomes the default, or holds the limit, is the server's rule: a test seeds the registry it answers.
+      nameDefault: async () => structuredClone(state.providers),
+      setLimit: async () => structuredClone(state.providers),
     },
     periodOfRestoring: {
       get: async () => ({ restorable_days: state.restorableDays }),
@@ -887,6 +1004,65 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         state.linkLifetimes = { ...lifetimes };
         return { ...state.linkLifetimes };
       },
+    },
+    sessionTimes: {
+      get: async () => ({ ...state.sessionTimes }),
+      set: async (times) => {
+        state.sessionTimes = { ...times };
+        return { ...state.sessionTimes };
+      },
+    },
+    attachmentLimits: {
+      get: async () => ({ ...state.attachmentLimits }),
+      set: async (limits) => {
+        state.attachmentLimits = { ...limits };
+        return { ...state.attachmentLimits };
+      },
+    },
+    indexingSettings: {
+      get: async () => ({ ...state.indexingSettings }),
+      set: async (settings) => {
+        state.indexingSettings = { ...settings };
+        return { ...state.indexingSettings };
+      },
+    },
+    assistant: {
+      get: async () => ({ ...state.assistant }),
+      set: async (settings) => {
+        state.assistant = { ...settings };
+        return { ...state.assistant };
+      },
+    },
+    usageLimits: {
+      get: async () => ({ ...state.usageLimits }),
+      set: async (limits) => {
+        state.usageLimits = { ...limits };
+        return { ...state.usageLimits };
+      },
+    },
+    lockout: {
+      get: async () => ({ ...state.lockout }),
+      set: async (lockout) => ({ ...(state.lockout = { ...lockout }) }),
+    },
+    passwordRule: {
+      get: async () => ({ ...state.passwordRule }),
+      set: async (rule) => ({ ...(state.passwordRule = { ...rule }) }),
+    },
+    requestLimit: {
+      get: async () => ({ ...state.requestLimit }),
+      set: async (limit) => ({ ...(state.requestLimit = { ...limit }) }),
+    },
+    linkInterval: {
+      get: async () => ({ ...state.linkInterval }),
+      set: async (interval) => ({ ...(state.linkInterval = { ...interval }) }),
+    },
+    mailSettings: {
+      get: async () => ({ ...state.mailSettings }),
+      // Whether a password is set after the change is the server's to say: a test seeds it.
+      set: async ({ password: _password, ...settings }) => ({
+        ...(state.mailSettings = { ...settings, password_set: state.mailSettings.password_set }),
+      }),
+      sendTestMail: async () => ({ ...state.testMail }),
     },
     securityEvents: {
       list: async () => ({
@@ -933,7 +1109,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
       },
     },
     chat: {
-      limits: async () => ({ question_max_chars: state.questionMaxChars }),
+      limits: async () => ({ question_max_chars: state.assistant.question_max_chars }),
       listSessions: async (hubId) => state.sessions.filter((s) => s.hub_id === hubId),
       createSession: async (payload) => {
         const session: ChatSessionPublic = {

@@ -12,7 +12,7 @@ import {
 } from "@/lib/permissions";
 
 /** The groups of the administration's sidebar, in their order. */
-export const ADMIN_GROUPS = ["People", "Security", "Content & AI"] as const;
+export const ADMIN_GROUPS = ["People", "Security", "Content & AI", "Settings"] as const;
 
 export interface AdminScreen {
   /** Its path below `/admin/`. */
@@ -26,13 +26,16 @@ export interface AdminScreen {
 export const ADMIN_SCREENS = [
   { segment: "users", title: "Users", icon: "group", group: "People" },
   { segment: "hubs", title: "Hub directory", icon: "grid_view", group: "People" },
-  { segment: "two-step-sign-in", title: "Two-step sign-in", icon: "key", group: "Security" },
   { segment: "security-events", title: "Security events", icon: "list_alt", group: "Security" },
-  { segment: "link-lifetimes", title: "Link lifetimes", icon: "link", group: "Security" },
   { segment: "indexing", title: "Indexing", icon: "database", group: "Content & AI" },
   { segment: "providers", title: "Providers", icon: "memory", group: "Content & AI" },
-  { segment: "period-of-restoring", title: "Period of restoring", icon: "restore_from_trash", group: "Content & AI" },
   { segment: "usage", title: "Usage", icon: "bar_chart", group: "Content & AI" },
+  // The wiki-wide settings, one screen per kind of them, each setting a section of its screen (GLOSSARY "Wiki-wide
+  // setting").
+  { segment: "sign-in-settings", title: "Sign-in & security", icon: "lock", group: "Settings" },
+  { segment: "mail-settings", title: "Mail & links", icon: "mail", group: "Settings" },
+  { segment: "content-settings", title: "Content & records", icon: "inventory_2", group: "Settings" },
+  { segment: "assistant-settings", title: "Assistant & indexing", icon: "smart_toy", group: "Settings" },
 ] as const satisfies readonly AdminScreen[];
 
 export type AdminSegment = (typeof ADMIN_SCREENS)[number]["segment"];

@@ -20,23 +20,26 @@ from course_work.services.question_records import keep_removing
 
 async def _run() -> None:
     # Imported here so that importing this module does not build the application's engine.
-    from course_work.config import get_settings
+    from course_work.config import get_settings, warn_of_moved_settings
     from course_work.database import refuse_an_unbound_account, sessions_of
     from course_work.services.ai.model_giver import ModelGiver
-    from course_work.services.ai.providers import installation_providers
+    from course_work.services.ai.providers import refuse_tracing
     from course_work.services.at_start import at_start
     from course_work.services.search_index import DoclingExtractor, SearchIndex
     from course_work.services.storage import get_storage_service
     from course_work.settings_for_tests import settings_for_tests
 
+    warn_of_moved_settings()
     # Without the data keys the worker does not start: it would meet data it cannot read (ADR-0026).
-    get_settings().required_data_keys()
+    data_keys = get_settings().required_data_keys()
+    refuse_tracing()
     # A normal installation with a setting for tests only refuses to start here, naming it.
     for_tests = settings_for_tests(get_settings())
 
     # Under the worker's database account; the removal of expired records under the expirer's (docs/adr/0021).
     sessions, expirer_sessions = sessions_of("worker"), sessions_of("expirer")
-    model_giver = ModelGiver(installation_providers(), sessions)
+    # The registry is read from the database, imported by the api on its first start (docs/adr/0027).
+    model_giver = ModelGiver(sessions, data_keys=data_keys)
     search_index = SearchIndex(
         session_factory=sessions,
         extractor=DoclingExtractor(),

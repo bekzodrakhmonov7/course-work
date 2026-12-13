@@ -106,6 +106,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/auth/password-rule": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Password Rule
+         * @description The shortest and the longest password that may be set, in force now. Open to anyone: the forms that set a
+         *     password, an invitation's and a reset link's among them, show it before a session exists.
+         */
+        get: operations["read_password_rule_auth_password_rule_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/me": {
         parameters: {
             query?: never;
@@ -837,7 +858,7 @@ export interface paths {
          *     are delayed and why, how far a rebuild has come, whether the hub is without its embedding model, and how many
          *     versions wait for it.
          *     Numbers and causes only, nothing of a hub's content (ADR 0008); and whether a version has been delayed for longer
-         *     than the installation's setting since its save.
+         *     than the wiki-wide setting since its save.
          */
         get: operations["indexing_overview_admin_indexing_get"];
         put?: never;
@@ -995,13 +1016,18 @@ export interface paths {
         };
         /**
          * List Providers
-         * @description The registered providers in the order of their configuration: location, models, whether switched on, and how
-         *     many hubs answer by each, scan by it and are indexed by it. Counts only, nothing of a hub (ADR 0008); no key, no
-         *     path.
+         * @description The registry, in the order registered: each provider's kind, address, location, whether it has an access key
+         *     (never the key), its models, whether switched on, and how many hubs answer by it, scan by it and are indexed by
+         *     it. Counts only, nothing of a hub (ADR 0008). Empty while no model is registered, when no question is answered.
          */
         get: operations["list_providers_admin_providers_get"];
         put?: never;
-        post?: never;
+        /**
+         * Register Provider
+         * @description Register a provider, with no models yet, under the rules of the registry (422 with the rule's sentence). Its
+         *     kind and location never change afterwards. The access key is kept encrypted and never shown again.
+         */
+        post: operations["register_provider_admin_providers_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1067,6 +1093,104 @@ export interface paths {
          *     in the hubs indexed by it is due at once.
          */
         post: operations["switch_provider_on_admin_providers__name__switch_on_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/providers/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove Provider
+         * @description Remove a provider with its models; refused with 409, naming the hubs, while a hub uses any of them, archived
+         *     hubs included.
+         */
+        delete: operations["remove_provider_admin_providers__name__delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Change Provider
+         * @description Change a provider's address, access key, or both; a null access key removes it. Its kind and location are
+         *     refused with 422, whatever they name, and so is the address of the reranking or checking model's provider.
+         */
+        patch: operations["change_provider_admin_providers__name__patch"];
+        trace?: never;
+    };
+    "/admin/providers/{name}/models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add Model
+         * @description Add a model to a provider under the rules of the registry (422 with the rule's sentence). The provider is asked
+         *     whether it serves the model: when it does not, or cannot be asked, the answer warns, and the model is saved all
+         *     the same.
+         */
+        post: operations["add_model_admin_providers__name__models_post"];
+        /**
+         * Remove Model
+         * @description Remove the model `model` of `purpose` from a provider; refused with 409, naming the hubs, while a hub uses it,
+         *     archived hubs included.
+         */
+        delete: operations["remove_model_admin_providers__name__models_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/default-models/{purpose}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Name Default Model
+         * @description Name the installation's default answering or embedding model, an on-premises model of that purpose; anything
+         *     else is refused with 422. Hubs that follow the default answering model answer by the new one from their next
+         *     question; a hub that chose one by name keeps it. Every hub keeps the embedding model it was created with, and only
+         *     hubs created afterwards start with the new default; nothing is rebuilt. A security event. The registry as listed.
+         */
+        put: operations["name_default_model_admin_default_models__purpose__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/limits/{which}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Model Limit
+         * @description Set the relevance limit or the checking limit, a number from 0 to 1. The reranking and checking models are
+         *     otherwise the operator's. It holds from the next question, the relevance limit for the first question of a chat
+         *     session. A security event. The registry as listed.
+         */
+        put: operations["set_model_limit_admin_limits__which__put"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1144,6 +1268,235 @@ export interface paths {
          *     They apply to links sent from now on, an invitation sent again included: a link sent before keeps its expiry.
          */
         put: operations["change_link_lifetimes_admin_link_lifetimes_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Session Times
+         * @description How long a session lasts without a request, in minutes, and at most, in hours.
+         */
+        get: operations["read_session_times_admin_sessions_get"];
+        /**
+         * Change Session Times
+         * @description Sets how long a session lasts without a request (1 to 1440 minutes) and at most (1 to 168 hours).
+         *
+         *     Every session already open is judged by them at its next request.
+         */
+        put: operations["change_session_times_admin_sessions_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/attachment-limits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Attachment Limits
+         * @description The largest attachment and the largest an Office file may unpack to, in MB.
+         */
+        get: operations["read_attachment_limits_admin_attachment_limits_get"];
+        /**
+         * Change Attachment Limits
+         * @description Sets the largest attachment (1 to 1024 MB) and the largest an Office file may unpack to (1 to 4096 MB).
+         *
+         *     They apply to uploads from now on: an attachment already uploaded stays as it is.
+         */
+        put: operations["change_attachment_limits_admin_attachment_limits_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/indexing-settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Indexing Settings
+         * @description After how many minutes a delayed version is noticed, how many versions of a hub may wait, and the passage size
+         *     and overlap in tokens.
+         */
+        get: operations["read_indexing_settings_admin_indexing_settings_get"];
+        /**
+         * Change Indexing Settings
+         * @description Sets after how many minutes a delayed version is noticed (1 to 1440), how many versions of a hub may wait (1 to
+         *     10000), and the passage size (100 to 1000 tokens) and overlap (0 to 500, smaller than the size).
+         *
+         *     The passage size and overlap apply to versions indexed from now on: passages already made stay, and nothing is
+         *     rebuilt.
+         */
+        put: operations["change_indexing_settings_admin_indexing_settings_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/assistant": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Assistant Settings
+         * @description What the assistant is given and waits for.
+         */
+        get: operations["read_assistant_settings_admin_assistant_get"];
+        /**
+         * Set Assistant Settings
+         * @description Sets what the assistant is given and waits for, each within its bounds; it holds from the next question.
+         */
+        put: operations["set_assistant_settings_admin_assistant_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/usage-limits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Usage Limits
+         * @description The questions per minute, a person's daily token quota and a hub's daily token budget.
+         */
+        get: operations["read_usage_limits_admin_usage_limits_get"];
+        /**
+         * Set Usage Limits
+         * @description Sets the questions per minute, a person's daily token quota and a hub's daily token budget, each within its
+         *     bounds; they hold from the next question.
+         */
+        put: operations["set_usage_limits_admin_usage_limits_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/lockout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Lockout
+         * @description How many failed sign-ins in a row, inside which window, close sign-in for an address, for how long, and how
+         *     many unlock links one lockout allows.
+         */
+        get: operations["read_lockout_admin_lockout_get"];
+        /**
+         * Change Lockout
+         * @description Sets the lockout: 3 to 20 failed sign-ins inside 1 to 1440 minutes close sign-in for 1 to 1440 minutes, with 1
+         *     to 10 unlock links. A lockout already started keeps its end.
+         */
+        put: operations["change_lockout_admin_lockout_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/password-rule": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Password Rule
+         * @description The shortest and the longest password that may be set, in characters.
+         */
+        get: operations["read_password_rule_admin_password_rule_get"];
+        /**
+         * Change Password Rule
+         * @description Sets the shortest (8 to 64 characters) and the longest (64 to 1024) password that may be set. They apply when a
+         *     password is set from now on: a password set before keeps signing in.
+         */
+        put: operations["change_password_rule_admin_password_rule_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/request-limit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Request Limit
+         * @description How many requests one network address may send a minute.
+         */
+        get: operations["read_request_limit_admin_request_limit_get"];
+        /**
+         * Change Request Limit
+         * @description Sets how many requests one network address may send a minute, 10 to 10000; it holds from the next request.
+         */
+        put: operations["change_request_limit_admin_request_limit_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/link-interval": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Link Interval
+         * @description The shortest time, in minutes, between two reset links or two unlock links emailed to one user.
+         */
+        get: operations["read_link_interval_admin_link_interval_get"];
+        /**
+         * Change Link Interval
+         * @description Sets the shortest time between two reset links or two unlock links emailed to one user, 1 to 60 minutes.
+         */
+        put: operations["change_link_interval_admin_link_interval_put"];
         post?: never;
         delete?: never;
         options?: never;
@@ -1332,7 +1685,7 @@ export interface paths {
         };
         /**
          * Read Chat Limits
-         * @description The limits the question box keeps to, as the installation sets them.
+         * @description The limits the question box keeps to, as a system administrator set them.
          */
         get: operations["read_chat_limits_chat_limits_get"];
         put?: never;
@@ -1589,6 +1942,52 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/mail": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Mail Settings
+         * @description The mail server in force; of its password only whether one is set.
+         */
+        get: operations["read_mail_settings_admin_mail_get"];
+        /**
+         * Change Mail Settings
+         * @description Sets the mail server, from the next mail sent. The password is set when given, cleared when given as null, and
+         *     kept when left out.
+         */
+        put: operations["change_mail_settings_admin_mail_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/mail/test-mail": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send Test Mail
+         * @description Sends a test mail to the caller's own address through the mail server in force, and answers whether the server
+         *     took it or the error it gave.
+         */
+        post: operations["send_test_mail_admin_mail_test_mail_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/health": {
         parameters: {
             query?: never;
@@ -1664,6 +2063,36 @@ export interface components {
             name: string;
             /** Installation Default */
             installation_default: boolean;
+        };
+        /**
+         * AssistantSettingsPublic
+         * @description What the assistant is given and waits for, as system administrators read and set them; each within its
+         *     bounds.
+         */
+        AssistantSettingsPublic: {
+            /** Chat Exchanges Sent */
+            chat_exchanges_sent: number;
+            /** Sentences Given */
+            sentences_given: number;
+            /** Prompt Max Tokens */
+            prompt_max_tokens: number;
+            /** Question Max Chars */
+            question_max_chars: number;
+            /** Answer First Token Wait Seconds */
+            answer_first_token_wait_seconds: number;
+            /** Answer Between Tokens Wait Seconds */
+            answer_between_tokens_wait_seconds: number;
+        };
+        /**
+         * AttachmentLimitsPublic
+         * @description The sizes no attachment uploaded from now on may exceed, as system administrators read and set them: the largest
+         *     attachment 1 to 1024 whole MB, the largest an Office file may unpack to 1 to 4096.
+         */
+        AttachmentLimitsPublic: {
+            /** Largest Attachment Mb */
+            largest_attachment_mb: number;
+            /** Largest Unpacked Attachment Mb */
+            largest_unpacked_attachment_mb: number;
         };
         /** AttachmentPublic */
         AttachmentPublic: {
@@ -2414,6 +2843,22 @@ export interface components {
             left: number;
         };
         /**
+         * IndexingSettingsPublic
+         * @description How indexing is tuned, as system administrators read and set it: after how many minutes a delayed version is
+         *     noticed (1 to 1440), how many versions of a hub may wait (1 to 10000), and the passage size (100 to 1000 tokens) and
+         *     overlap (0 to 500 tokens, smaller than the size).
+         */
+        IndexingSettingsPublic: {
+            /** Delay Notice Minutes */
+            delay_notice_minutes: number;
+            /** Most Waiting Versions */
+            most_waiting_versions: number;
+            /** Passage Size Tokens */
+            passage_size_tokens: number;
+            /** Passage Overlap Tokens */
+            passage_overlap_tokens: number;
+        };
+        /**
          * InvitationAccept
          * @description What the invited person sends: the token from the link, their name and the password they chose.
          */
@@ -2500,6 +2945,24 @@ export interface components {
          */
         InvitationStatus: "pending" | "accepted" | "revoked";
         /**
+         * LimitChange
+         * @description The relevance limit or the checking limit as a system administrator sets it: a number from 0 to 1, and nothing
+         *     else of the reranking or checking model, which are the operator's.
+         */
+        LimitChange: {
+            /** Limit */
+            limit: number;
+        };
+        /**
+         * LinkIntervalPublic
+         * @description The shortest time between two emailed links of a kind to one user, as system administrators read and set it:
+         *     1 to 60 whole minutes.
+         */
+        LinkIntervalPublic: {
+            /** Minutes */
+            minutes: number;
+        };
+        /**
          * LinkLifetimesPublic
          * @description How long an emailed link works, as system administrators read and set them: an invitation link 1 to 720 whole
          *     hours, a reset link 1 to 24.
@@ -2510,6 +2973,78 @@ export interface components {
             /** Reset Link Hours */
             reset_link_hours: number;
         };
+        /**
+         * LockoutPublic
+         * @description The lockout as system administrators read and set it: 3 to 20 failed sign-ins in a row inside a window of 1 to
+         *     1440 minutes close sign-in for 1 to 1440 minutes, and one lockout allows 1 to 10 unlock links.
+         */
+        LockoutPublic: {
+            /** Failed Sign Ins */
+            failed_sign_ins: number;
+            /** Window Minutes */
+            window_minutes: number;
+            /** Lockout Minutes */
+            lockout_minutes: number;
+            /** Unlock Links Per Lockout */
+            unlock_links_per_lockout: number;
+        };
+        /**
+         * MailSettingsChange
+         * @description A change of the mail settings: every one but the password, which is given to set it, given as null to clear it,
+         *     and left out to keep it.
+         */
+        MailSettingsChange: {
+            /** Host */
+            host: string;
+            /** Port */
+            port: number;
+            tls: components["schemas"]["MailTls"];
+            /** Username */
+            username: string | null;
+            /** Password */
+            password?: string | null;
+            /** Timeout Seconds */
+            timeout_seconds: number;
+            /** Sender */
+            sender: string;
+        };
+        /**
+         * MailSettingsPublic
+         * @description The mail server the wiki sends through, as system administrators read it: never the password, only whether one
+         *     is set.
+         */
+        MailSettingsPublic: {
+            /** Host */
+            host: string;
+            /** Port */
+            port: number;
+            tls: components["schemas"]["MailTls"];
+            /** Username */
+            username: string | null;
+            /** Password Set */
+            password_set: boolean;
+            /** Timeout Seconds */
+            timeout_seconds: number;
+            /** Sender */
+            sender: string;
+        };
+        /**
+         * MailTestOutcome
+         * @description Whether the mail server took the test mail, and if not, the error it gave.
+         */
+        MailTestOutcome: {
+            /** Sent */
+            sent: boolean;
+            /** Error */
+            error: string | null;
+        };
+        /**
+         * MailTls
+         * @description How the wiki's connection to the mail server is encrypted: "none" sends in the clear, "starttls" upgrades the
+         *     connection after connecting (usually port 587), "tls" connects encrypted (usually port 465).
+         * @enum {string}
+         */
+        MailTls: "none" | "starttls" | "tls";
         /**
          * Me
          * @description The signed-in user as "who am I" shows them: the user, and what their session and the wiki ask of them.
@@ -2580,6 +3115,41 @@ export interface components {
          * @enum {string}
          */
         ModelPolicy: "local_only" | "any_configured_provider";
+        /**
+         * ModelRegistration
+         * @description A model to add to a provider: an embedding model with its dimensions, an answering model with its marks.
+         */
+        ModelRegistration: {
+            /** Name */
+            name: string;
+            /**
+             * Purpose
+             * @enum {string}
+             */
+            purpose: "answering" | "embedding" | "reranking" | "verification";
+            /** Dimensions */
+            dimensions?: number | null;
+            /**
+             * Takes No Temperature
+             * @default false
+             */
+            takes_no_temperature?: boolean;
+            /**
+             * No Thinking
+             * @default false
+             */
+            no_thinking?: boolean;
+        };
+        /**
+         * ModelSaved
+         * @description The provider a model was added to, and a warning when the provider does not serve the model or could not be
+         *     asked; it was saved all the same.
+         */
+        ModelSaved: {
+            provider: components["schemas"]["ProviderPublic"];
+            /** Warning */
+            warning: string | null;
+        };
         /** MyHubRoleResponse */
         MyHubRoleResponse: {
             role: components["schemas"]["HubRole"];
@@ -2765,6 +3335,17 @@ export interface components {
             email: string;
         };
         /**
+         * PasswordRulePublic
+         * @description The password lengths as system administrators read and set them: the shortest 8 to 64 characters, the longest
+         *     64 to 1024.
+         */
+        PasswordRulePublic: {
+            /** Shortest */
+            shortest: number;
+            /** Longest */
+            longest: number;
+        };
+        /**
          * PeriodOfRestoringPublic
          * @description The period of restoring, as system administrators read and set it: 1 to 365 whole days, never empty.
          */
@@ -2798,7 +3379,25 @@ export interface components {
              */
             per_hub: components["schemas"]["HubUsage"][];
         };
-        /** ProviderModelPublic */
+        /**
+         * ProviderChange
+         * @description A change of a provider's address, access key, or both; what is left out stays. A null access key removes it.
+         *     A kind or location is refused, whatever it names.
+         */
+        ProviderChange: {
+            /** Address */
+            address?: string | null;
+            /** Access Key */
+            access_key?: string | null;
+            /** Kind */
+            kind?: string | null;
+            /** Location */
+            location?: string | null;
+        };
+        /**
+         * ProviderModelPublic
+         * @description A registered model: an embedding model's dimensions, the reranking or checking model's limit, and its marks.
+         */
         ProviderModelPublic: {
             /** Name */
             name: string;
@@ -2807,24 +3406,59 @@ export interface components {
              * @enum {string}
              */
             purpose: "answering" | "embedding" | "reranking" | "verification";
+            /** Dimensions */
+            dimensions: number | null;
+            /** Default */
+            default: boolean;
+            /** Limit */
+            limit: number | null;
+            /** Takes No Temperature */
+            takes_no_temperature: boolean;
+            /** No Thinking */
+            no_thinking: boolean;
         };
         /**
          * ProviderPublic
-         * @description A registered provider as system administrators see it: never its key, the path of its key file or its address.
+         * @description A registered provider as system administrators see it: whether it has an access key, never the key.
          */
         ProviderPublic: {
             /** Name */
             name: string;
+            /** Kind */
+            kind: string;
+            /** Address */
+            address: string | null;
             /**
              * Location
              * @enum {string}
              */
             location: "on_premises" | "cloud";
+            /** Access Key Set */
+            access_key_set: boolean;
             /** Models */
             models: components["schemas"]["ProviderModelPublic"][];
             /** Switched On */
             switched_on: boolean;
             hubs: components["schemas"]["HubsByUse"];
+        };
+        /**
+         * ProviderRegistration
+         * @description A provider to register: its kind and location never change afterwards. The access key is never given back.
+         */
+        ProviderRegistration: {
+            /** Name */
+            name: string;
+            /** Kind */
+            kind: string;
+            /** Address */
+            address?: string | null;
+            /**
+             * Location
+             * @enum {string}
+             */
+            location: "on_premises" | "cloud";
+            /** Access Key */
+            access_key?: string | null;
         };
         /**
          * QuestionEnd
@@ -3006,6 +3640,14 @@ export interface components {
             probability: number | null;
         };
         /**
+         * RequestLimitPublic
+         * @description The requests one network address may send a minute, as system administrators read and set it: 10 to 10000.
+         */
+        RequestLimitPublic: {
+            /** Per Minute */
+            per_minute: number;
+        };
+        /**
          * SecurityEventActor
          * @description Who acted, as the security events name them: their name, their email address when they have no name.
          */
@@ -3066,7 +3708,7 @@ export interface components {
             source_address: string | null;
             /** Details */
             details: {
-                [key: string]: string | number | boolean;
+                [key: string]: string | number | boolean | null;
             };
         };
         /**
@@ -3075,7 +3717,7 @@ export interface components {
          *     `course_work.security_events`.
          * @enum {string}
          */
-        SecurityEventType: "provider_switched_off" | "provider_switched_on" | "provider_error" | "sign_in_succeeded" | "sign_in_failed" | "lockout_started" | "unlock_link_sent" | "unlock_link_used" | "authenticator_set_up" | "authenticator_moved" | "authenticator_turned_off" | "authenticator_reset" | "recovery_code_used" | "recovery_codes_renewed" | "remembered_browsers_forgotten" | "two_step_sign_in_requirement_set" | "remembered_browsers_period_set" | "invitation_sent" | "invitation_resent" | "invitation_revoked" | "invitation_accepted" | "password_reset_link_sent" | "password_reset" | "password_changed" | "account_changed" | "account_pseudonymised" | "personal_data_exported" | "global_role_changed" | "hub_created" | "hub_archived" | "hub_brought_back" | "hub_role_given" | "member_removed" | "hub_model_changed" | "hub_access_refused" | "access_refused" | "content_flagged" | "held_version_approved" | "held_version_rejected" | "restoring_period_set" | "question_records_period_set" | "link_lifetimes_set" | "question_records_viewed" | "question_records_exported" | "gap_report_viewed" | "security_events_viewed" | "usage_viewed" | "attachment_downloaded" | "limit_refused" | "data_key_added" | "stored_data_re_encrypted";
+        SecurityEventType: "provider_switched_off" | "provider_switched_on" | "provider_registered" | "provider_changed" | "provider_removed" | "model_added" | "model_removed" | "default_model_set" | "model_limit_set" | "provider_error" | "sign_in_succeeded" | "sign_in_failed" | "lockout_started" | "unlock_link_sent" | "unlock_link_used" | "authenticator_set_up" | "authenticator_moved" | "authenticator_turned_off" | "authenticator_reset" | "recovery_code_used" | "recovery_codes_renewed" | "remembered_browsers_forgotten" | "two_step_sign_in_requirement_set" | "remembered_browsers_period_set" | "invitation_sent" | "invitation_resent" | "invitation_revoked" | "invitation_accepted" | "password_reset_link_sent" | "password_reset" | "password_changed" | "account_changed" | "account_pseudonymised" | "personal_data_exported" | "global_role_changed" | "hub_created" | "hub_archived" | "hub_brought_back" | "hub_role_given" | "member_removed" | "hub_model_changed" | "hub_access_refused" | "access_refused" | "content_flagged" | "held_version_approved" | "held_version_rejected" | "restoring_period_set" | "question_records_period_set" | "link_lifetimes_set" | "session_times_set" | "attachment_limits_set" | "indexing_settings_set" | "assistant_set" | "usage_limits_set" | "lockout_set" | "password_rule_set" | "request_limit_set" | "link_interval_set" | "mail_settings_set" | "test_mail_sent" | "question_records_viewed" | "question_records_exported" | "gap_report_viewed" | "security_events_viewed" | "usage_viewed" | "attachment_downloaded" | "limit_refused" | "data_key_added" | "stored_data_re_encrypted";
         /**
          * SecurityEventsPage
          * @description A page of the security events, newest first; `pages` is 0 when there are none.
@@ -3144,6 +3786,17 @@ export interface components {
         SessionOpened: {
             /** Set Up Due */
             set_up_due: boolean;
+        };
+        /**
+         * SessionTimesPublic
+         * @description How long a session lasts, as system administrators read and set them: idle 1 to 1440 whole minutes, at most 1 to
+         *     168 whole hours (7 days).
+         */
+        SessionTimesPublic: {
+            /** Idle Minutes */
+            idle_minutes: number;
+            /** Lifetime Hours */
+            lifetime_hours: number;
         };
         /**
          * SignInAnswer
@@ -3237,6 +3890,18 @@ export interface components {
             /** People */
             people: components["schemas"]["PersonUsage"][];
             today: components["schemas"]["UsageToday"];
+        };
+        /**
+         * UsageLimitsPublic
+         * @description How much the assistant may be used, as system administrators read and set them; each within its bounds.
+         */
+        UsageLimitsPublic: {
+            /** Questions Per Minute */
+            questions_per_minute: number;
+            /** User Daily Tokens */
+            user_daily_tokens: number;
+            /** Hub Daily Tokens */
+            hub_daily_tokens: number;
         };
         /**
          * UsageToday
@@ -3456,6 +4121,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_password_rule_auth_password_rule_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasswordRulePublic"];
                 };
             };
         };
@@ -4930,6 +5615,39 @@ export interface operations {
             };
         };
     };
+    register_provider_admin_providers_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProviderRegistration"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderPublic"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     what_switching_off_does_admin_providers__name__switching_off_get: {
         parameters: {
             query?: never;
@@ -5010,6 +5728,207 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProviderPublic"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_provider_admin_providers__name__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    change_provider_admin_providers__name__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProviderChange"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderPublic"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_model_admin_providers__name__models_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ModelRegistration"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelSaved"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_model_admin_providers__name__models_delete: {
+        parameters: {
+            query: {
+                model: string;
+                purpose: "answering" | "embedding" | "reranking" | "verification";
+            };
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    name_default_model_admin_default_models__purpose__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                purpose: "answering" | "embedding";
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ModelChoice"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderPublic"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_model_limit_admin_limits__which__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                which: "relevance" | "checking";
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LimitChange"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderPublic"][];
                 };
             };
             /** @description Validation Error */
@@ -5169,6 +6088,483 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LinkLifetimesPublic"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_session_times_admin_sessions_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionTimesPublic"];
+                };
+            };
+        };
+    };
+    change_session_times_admin_sessions_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SessionTimesPublic"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionTimesPublic"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_attachment_limits_admin_attachment_limits_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AttachmentLimitsPublic"];
+                };
+            };
+        };
+    };
+    change_attachment_limits_admin_attachment_limits_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AttachmentLimitsPublic"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AttachmentLimitsPublic"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_indexing_settings_admin_indexing_settings_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IndexingSettingsPublic"];
+                };
+            };
+        };
+    };
+    change_indexing_settings_admin_indexing_settings_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IndexingSettingsPublic"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IndexingSettingsPublic"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_assistant_settings_admin_assistant_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssistantSettingsPublic"];
+                };
+            };
+        };
+    };
+    set_assistant_settings_admin_assistant_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssistantSettingsPublic"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssistantSettingsPublic"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_usage_limits_admin_usage_limits_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UsageLimitsPublic"];
+                };
+            };
+        };
+    };
+    set_usage_limits_admin_usage_limits_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UsageLimitsPublic"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UsageLimitsPublic"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_lockout_admin_lockout_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LockoutPublic"];
+                };
+            };
+        };
+    };
+    change_lockout_admin_lockout_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LockoutPublic"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LockoutPublic"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_password_rule_admin_password_rule_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasswordRulePublic"];
+                };
+            };
+        };
+    };
+    change_password_rule_admin_password_rule_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasswordRulePublic"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasswordRulePublic"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_request_limit_admin_request_limit_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RequestLimitPublic"];
+                };
+            };
+        };
+    };
+    change_request_limit_admin_request_limit_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RequestLimitPublic"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RequestLimitPublic"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_link_interval_admin_link_interval_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LinkIntervalPublic"];
+                };
+            };
+        };
+    };
+    change_link_interval_admin_link_interval_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LinkIntervalPublic"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LinkIntervalPublic"];
                 };
             };
             /** @description Validation Error */
@@ -5972,6 +7368,79 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_mail_settings_admin_mail_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MailSettingsPublic"];
+                };
+            };
+        };
+    };
+    change_mail_settings_admin_mail_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MailSettingsChange"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MailSettingsPublic"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    send_test_mail_admin_mail_test_mail_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MailTestOutcome"];
                 };
             };
         };

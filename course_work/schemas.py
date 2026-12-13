@@ -1,15 +1,30 @@
 from collections.abc import Callable
+from email.utils import parseaddr
 from datetime import date, datetime
-from typing import Annotated, Literal, Self
+from typing import Annotated, Any, Literal, Self
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, StringConstraints, computed_field, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    EmailStr,
+    Field,
+    StringConstraints,
+    ValidationError,
+    WrapValidator,
+    computed_field,
+    model_validator,
+)
+from pydantic_core import PydanticCustomError
 
+from course_work import password_rule, rate_limit
 from course_work.models import (
     GlobalRole,
     HubMembership,
     HubRole,
     InvitationStatus,
+    MailTls,
     ModelPolicy,
     NotFoundReason,
     QuestionEnd,
@@ -22,8 +37,29 @@ from course_work.models import (
 from course_work.services.ai.factory import Use
 from course_work.services.ai.model_giver import INSTALLATION_DEFAULT
 from course_work.services.ai.providers import Location, Purpose
-from course_work.services.attachments import is_image, is_searchable
+from course_work.services.attachments import (
+    LARGEST_MB_AT_LEAST,
+    LARGEST_MB_AT_MOST,
+    LARGEST_UNPACKED_MB_AT_LEAST,
+    LARGEST_UNPACKED_MB_AT_MOST,
+    is_image,
+    is_searchable,
+)
+from course_work.services import assistant_settings as assistant
+from course_work.services import usage_limits
+from course_work.services import email_links, lockouts
 from course_work.services.indexing import IndexStatus
+from course_work.services.indexing_settings import (
+    DELAY_NOTICE_MINUTES_AT_LEAST,
+    DELAY_NOTICE_MINUTES_AT_MOST,
+    MOST_WAITING_VERSIONS_AT_LEAST,
+    MOST_WAITING_VERSIONS_AT_MOST,
+    PASSAGE_OVERLAP_TOKENS_AT_LEAST,
+    PASSAGE_OVERLAP_TOKENS_AT_MOST,
+    PASSAGE_SIZE_TOKENS_AT_LEAST,
+    PASSAGE_SIZE_TOKENS_AT_MOST,
+)
+from course_work.services import mail_settings
 from course_work.services.link_lifetimes import (
     INVITATION_HOURS_AT_LEAST,
     INVITATION_HOURS_AT_MOST,
@@ -38,6 +74,12 @@ from course_work.services.pages import (
     DeletedTree,
 )
 from course_work.services.question_records import KEPT_DAYS_AT_LEAST, KEPT_DAYS_AT_MOST
+from course_work.services.session_times import (
+    IDLE_MINUTES_AT_LEAST,
+    IDLE_MINUTES_AT_MOST,
+    LIFETIME_HOURS_AT_LEAST,
+    LIFETIME_HOURS_AT_MOST,
+)
 from course_work.services.two_step_sign_in import REMEMBERED_BROWSER_DAYS_AT_LEAST, REMEMBERED_BROWSER_DAYS_AT_MOST
 
 
@@ -47,6 +89,42 @@ class Schema(BaseModel):
     takes."""
 
     model_config = ConfigDict(json_schema_serialization_defaults_required=True)
+
+
+def whole_number(least: int, most: int, what: str) -> Any:
+    """A whole number from `least` to `most`, of a wiki-wide setting: anything else, empty or a fraction included, is
+    refused with one sentence naming `what` and the bounds."""
+
+    def within(value, handler):
+        try:
+            return handler(value)
+        except ValidationError:
+            raise PydanticCustomError(
+                "out_of_bounds", f"{what} must be a whole number from {least} to {most}."
+            ) from None
+
+    return Annotated[int, Field(strict=True, ge=least, le=most), WrapValidator(within)]
+
+
+def refused_as(kind: Any, sentence: str) -> Any:
+    """`kind`, a value of a wiki-wide setting: anything else is refused with `sentence`, which names the bounds."""
+
+    def within(value, handler):
+        try:
+            return handler(value)
+        except ValidationError:
+            raise PydanticCustomError("out_of_bounds", sentence) from None
+
+    return Annotated[kind, WrapValidator(within)]
+
+
+def _sender_address(value: str) -> str:
+    """An address mail can come from, with a name or without: "Wiki <wiki@example.com>"; one header line."""
+    _, address = parseaddr(value)
+    local, at, domain = address.rpartition("@")
+    if not (at and local and domain) or any(c in value for c in "\r\n"):
+        raise ValueError("not a sender address")
+    return value
 
 
 class SessionOpened(Schema):
@@ -189,21 +267,166 @@ class TwoStepSignInSettingsChange(Schema):
 class PeriodOfRestoringPublic(Schema):
     """The period of restoring, as system administrators read and set it: 1 to 365 whole days, never empty."""
 
-    restorable_days: int = Field(strict=True, ge=RESTORABLE_DAYS_AT_LEAST, le=RESTORABLE_DAYS_AT_MOST)
+    restorable_days: whole_number(
+        RESTORABLE_DAYS_AT_LEAST, RESTORABLE_DAYS_AT_MOST, "The days a deleted page can be restored"
+    )
 
 
 class QuestionRecordsPeriodPublic(Schema):
     """For how many days a question record is kept, as system administrators read and set it: 1 to 3650 whole days."""
 
-    kept_days: int = Field(strict=True, ge=KEPT_DAYS_AT_LEAST, le=KEPT_DAYS_AT_MOST)
+    kept_days: whole_number(KEPT_DAYS_AT_LEAST, KEPT_DAYS_AT_MOST, "The days a question record is kept")
 
 
 class LinkLifetimesPublic(Schema):
     """How long an emailed link works, as system administrators read and set them: an invitation link 1 to 720 whole
     hours, a reset link 1 to 24."""
 
-    invitation_hours: int = Field(strict=True, ge=INVITATION_HOURS_AT_LEAST, le=INVITATION_HOURS_AT_MOST)
-    reset_link_hours: int = Field(strict=True, ge=RESET_LINK_HOURS_AT_LEAST, le=RESET_LINK_HOURS_AT_MOST)
+    invitation_hours: whole_number(
+        INVITATION_HOURS_AT_LEAST, INVITATION_HOURS_AT_MOST, "The hours an invitation link works"
+    )
+    reset_link_hours: whole_number(RESET_LINK_HOURS_AT_LEAST, RESET_LINK_HOURS_AT_MOST, "The hours a reset link works")
+
+
+class SessionTimesPublic(Schema):
+    """How long a session lasts, as system administrators read and set them: idle 1 to 1440 whole minutes, at most 1 to
+    168 whole hours (7 days)."""
+
+    idle_minutes: whole_number(IDLE_MINUTES_AT_LEAST, IDLE_MINUTES_AT_MOST, "The minutes a session lasts unused")
+    lifetime_hours: whole_number(LIFETIME_HOURS_AT_LEAST, LIFETIME_HOURS_AT_MOST, "The hours a session lasts")
+
+
+class AttachmentLimitsPublic(Schema):
+    """The sizes no attachment uploaded from now on may exceed, as system administrators read and set them: the largest
+    attachment 1 to 1024 whole MB, the largest an Office file may unpack to 1 to 4096."""
+
+    largest_attachment_mb: whole_number(LARGEST_MB_AT_LEAST, LARGEST_MB_AT_MOST, "The MB an attachment may have")
+    largest_unpacked_attachment_mb: whole_number(
+        LARGEST_UNPACKED_MB_AT_LEAST, LARGEST_UNPACKED_MB_AT_MOST, "The MB an Office file may unpack to"
+    )
+
+
+class IndexingSettingsPublic(Schema):
+    """How indexing is tuned, as system administrators read and set it: after how many minutes a delayed version is
+    noticed (1 to 1440), how many versions of a hub may wait (1 to 10000), and the passage size (100 to 1000 tokens) and
+    overlap (0 to 500 tokens, smaller than the size)."""
+
+    delay_notice_minutes: whole_number(
+        DELAY_NOTICE_MINUTES_AT_LEAST, DELAY_NOTICE_MINUTES_AT_MOST, "The minutes before a delay is noticed"
+    )
+    most_waiting_versions: whole_number(
+        MOST_WAITING_VERSIONS_AT_LEAST, MOST_WAITING_VERSIONS_AT_MOST, "The versions a hub may have waiting"
+    )
+    passage_size_tokens: whole_number(
+        PASSAGE_SIZE_TOKENS_AT_LEAST, PASSAGE_SIZE_TOKENS_AT_MOST, "The tokens of a passage"
+    )
+    passage_overlap_tokens: whole_number(
+        PASSAGE_OVERLAP_TOKENS_AT_LEAST, PASSAGE_OVERLAP_TOKENS_AT_MOST, "The tokens of the overlap"
+    )
+
+    @model_validator(mode="after")
+    def _overlap_smaller_than_size(self) -> "IndexingSettingsPublic":
+        if self.passage_overlap_tokens >= self.passage_size_tokens:
+            raise PydanticCustomError("overlap_too_large", "The overlap must be smaller than the passage size.")
+        return self
+
+class AssistantSettingsPublic(Schema):
+    """What the assistant is given and waits for, as system administrators read and set them; each within its
+    bounds."""
+
+    chat_exchanges_sent: whole_number(
+        assistant.CHAT_EXCHANGES_SENT_AT_LEAST, assistant.CHAT_EXCHANGES_SENT_AT_MOST, "The exchanges sent with a question"
+    )
+    sentences_given: whole_number(
+        assistant.SENTENCES_GIVEN_AT_LEAST, assistant.SENTENCES_GIVEN_AT_MOST, "The sentences given"
+    )
+    prompt_max_tokens: whole_number(
+        assistant.PROMPT_MAX_TOKENS_AT_LEAST, assistant.PROMPT_MAX_TOKENS_AT_MOST, "The prompt's token budget"
+    )
+    question_max_chars: whole_number(
+        assistant.QUESTION_MAX_CHARS_AT_LEAST, assistant.QUESTION_MAX_CHARS_AT_MOST, "The longest question allowed"
+    )
+    answer_first_token_wait_seconds: whole_number(
+        assistant.ANSWER_FIRST_TOKEN_WAIT_SECONDS_AT_LEAST,
+        assistant.ANSWER_FIRST_TOKEN_WAIT_SECONDS_AT_MOST,
+        "The wait for the first token",
+    )
+    answer_between_tokens_wait_seconds: whole_number(
+        assistant.ANSWER_BETWEEN_TOKENS_WAIT_SECONDS_AT_LEAST,
+        assistant.ANSWER_BETWEEN_TOKENS_WAIT_SECONDS_AT_MOST,
+        "The wait between tokens",
+    )
+
+
+class UsageLimitsPublic(Schema):
+    """How much the assistant may be used, as system administrators read and set them; each within its bounds."""
+
+    questions_per_minute: whole_number(
+        usage_limits.QUESTIONS_PER_MINUTE_AT_LEAST, usage_limits.QUESTIONS_PER_MINUTE_AT_MOST, "The questions per minute"
+    )
+    user_daily_tokens: whole_number(
+        usage_limits.USER_DAILY_TOKENS_AT_LEAST, usage_limits.USER_DAILY_TOKENS_AT_MOST, "A person's daily tokens"
+    )
+    hub_daily_tokens: whole_number(
+        usage_limits.HUB_DAILY_TOKENS_AT_LEAST, usage_limits.HUB_DAILY_TOKENS_AT_MOST, "A hub's daily tokens"
+    )
+
+
+_TEXT = Annotated[str, StringConstraints(strict=True)]
+
+
+class MailSettingsPublic(Schema):
+    """The mail server the wiki sends through, as system administrators read it: never the password, only whether one
+    is set."""
+
+    host: str
+    port: int
+    tls: MailTls
+    username: str | None
+    password_set: bool
+    timeout_seconds: int
+    sender: str
+
+
+class MailSettingsChange(Schema):
+    """A change of the mail settings: every one but the password, which is given to set it, given as null to clear it,
+    and left out to keep it."""
+
+    host: refused_as(
+        Annotated[_TEXT, StringConstraints(min_length=1, max_length=mail_settings.HOST_LENGTH_AT_MOST)],
+        f"The mail server's host must be from 1 to {mail_settings.HOST_LENGTH_AT_MOST} characters.",
+    )
+    port: whole_number(mail_settings.PORT_AT_LEAST, mail_settings.PORT_AT_MOST, "The mail server's port")
+    tls: refused_as(MailTls, "The TLS mode must be one of none, starttls or tls.")
+    username: refused_as(
+        Annotated[_TEXT, StringConstraints(min_length=1, max_length=mail_settings.USERNAME_LENGTH_AT_MOST)] | None,
+        f"The user name must be from 1 to {mail_settings.USERNAME_LENGTH_AT_MOST} characters, or none.",
+    )
+    password: refused_as(
+        Annotated[_TEXT, StringConstraints(min_length=1, max_length=mail_settings.PASSWORD_LENGTH_AT_MOST)] | None,
+        f"The password must be from 1 to {mail_settings.PASSWORD_LENGTH_AT_MOST} characters; clear it to send "
+        "without one.",
+    ) = None
+    timeout_seconds: whole_number(
+        mail_settings.TIMEOUT_SECONDS_AT_LEAST,
+        mail_settings.TIMEOUT_SECONDS_AT_MOST,
+        "The seconds the mail server is waited for",
+    )
+    sender: refused_as(
+        Annotated[
+            _TEXT,
+            StringConstraints(min_length=3, max_length=mail_settings.SENDER_LENGTH_AT_MOST),
+            AfterValidator(_sender_address),
+        ],
+        "The sender address must be an email address, as in Wiki <wiki@example.com>.",
+    )
+
+
+class MailTestOutcome(Schema):
+    """Whether the mail server took the test mail, and if not, the error it gave."""
+
+    sent: bool
+    error: str | None
 
 
 class InvitationCreate(Schema):
@@ -337,18 +560,82 @@ class HubsByUse(Schema):
 
 
 class ProviderModelPublic(Schema):
+    """A registered model: an embedding model's dimensions, the reranking or checking model's limit, and its marks."""
+
     name: str
     purpose: Purpose
+    dimensions: int | None
+    default: bool
+    limit: float | None
+    takes_no_temperature: bool
+    no_thinking: bool
 
 
 class ProviderPublic(Schema):
-    """A registered provider as system administrators see it: never its key, the path of its key file or its address."""
+    """A registered provider as system administrators see it: whether it has an access key, never the key."""
 
     name: str
+    kind: str
+    address: str | None
     location: Location
+    access_key_set: bool
     models: list[ProviderModelPublic]
     switched_on: bool
     hubs: HubsByUse
+
+
+class ProviderRegistration(Schema):
+    """A provider to register: its kind and location never change afterwards. The access key is never given back."""
+
+    name: str = Field(min_length=1, max_length=200)
+    kind: str = Field(max_length=40)
+    address: str | None = Field(default=None, max_length=500)
+    location: Location
+    access_key: str | None = None
+
+
+class ProviderChange(Schema):
+    """A change of a provider's address, access key, or both; what is left out stays. A null access key removes it.
+    A kind or location is refused, whatever it names."""
+
+    address: str | None = Field(default=None, max_length=500)
+    access_key: str | None = None
+    kind: str | None = None
+    location: str | None = None
+
+
+class ModelRegistration(Schema):
+    """A model to add to a provider: an embedding model with its dimensions, an answering model with its marks."""
+
+    name: str = Field(min_length=1, max_length=200)
+    purpose: Purpose
+    dimensions: int | None = None
+    takes_no_temperature: bool = False
+    no_thinking: bool = False
+
+
+class ModelSaved(Schema):
+    """The provider a model was added to, and a warning when the provider does not serve the model or could not be
+    asked; it was saved all the same."""
+
+    provider: ProviderPublic
+    warning: str | None
+
+
+def _limit_from_0_to_1(value, handler):
+    try:
+        return handler(value)
+    except ValidationError:
+        raise PydanticCustomError("out_of_bounds", "The limit must be a number from 0 to 1.") from None
+
+
+class LimitChange(Schema):
+    """The relevance limit or the checking limit as a system administrator sets it: a number from 0 to 1, and nothing
+    else of the reranking or checking model, which are the operator's."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    limit: Annotated[float, Field(strict=True, ge=0, le=1), WrapValidator(_limit_from_0_to_1)]
 
 
 class HubDirectoryEntry(Schema):
@@ -794,7 +1081,7 @@ class ChatSessionPublic(Schema):
 
 
 class ChatMessageCreate(Schema):
-    # Its longest is the installation's `question_max_chars`, refused by the chat with its own sentence.
+    # Its longest is the wiki-wide `question_max_chars`, refused by the chat with its own sentence.
     content: str = Field(min_length=1)
 
 
@@ -1023,8 +1310,9 @@ class SecurityEventPublic(Schema):
     hub: SecurityEventHub | None
     outcome: SecurityEventOutcome
     source_address: str | None
-    # Short values of the event's type, never text a user wrote nor None; a time or an id as text.
-    details: dict[str, str | int | float | bool]
+    # Short values of the event's type, never text a user wrote; a time or an id as text. None only as the old or new
+    # value of a setting: not set, or switched off.
+    details: dict[str, str | int | float | bool | None]
 
 
 class SecurityEventsPage(Schema):
@@ -1084,3 +1372,50 @@ class Usage(Schema):
     hubs: list[HubUsage]
     people: list[PersonUsage]
     today: UsageToday
+
+
+class LockoutPublic(Schema):
+    """The lockout as system administrators read and set it: 3 to 20 failed sign-ins in a row inside a window of 1 to
+    1440 minutes close sign-in for 1 to 1440 minutes, and one lockout allows 1 to 10 unlock links."""
+
+    failed_sign_ins: whole_number(
+        lockouts.FAILED_SIGN_INS_AT_LEAST, lockouts.FAILED_SIGN_INS_AT_MOST, "The failed sign-ins for a lockout"
+    )
+    window_minutes: whole_number(
+        lockouts.MINUTES_AT_LEAST, lockouts.MINUTES_AT_MOST, "The minutes failed sign-ins are counted in"
+    )
+    lockout_minutes: whole_number(lockouts.MINUTES_AT_LEAST, lockouts.MINUTES_AT_MOST, "The minutes a lockout lasts")
+    unlock_links_per_lockout: whole_number(
+        lockouts.UNLOCK_LINKS_AT_LEAST, lockouts.UNLOCK_LINKS_AT_MOST, "The unlock links per lockout"
+    )
+
+
+class PasswordRulePublic(Schema):
+    """The password lengths as system administrators read and set them: the shortest 8 to 64 characters, the longest
+    64 to 1024."""
+
+    shortest: whole_number(
+        password_rule.SHORTEST_AT_LEAST, password_rule.SHORTEST_AT_MOST, "The shortest password"
+    )
+    longest: whole_number(password_rule.LONGEST_AT_LEAST, password_rule.LONGEST_AT_MOST, "The longest password")
+
+
+class RequestLimitPublic(Schema):
+    """The requests one network address may send a minute, as system administrators read and set it: 10 to 10000."""
+
+    per_minute: whole_number(
+        rate_limit.REQUESTS_PER_MINUTE_AT_LEAST,
+        rate_limit.REQUESTS_PER_MINUTE_AT_MOST,
+        "The requests per minute from one address",
+    )
+
+
+class LinkIntervalPublic(Schema):
+    """The shortest time between two emailed links of a kind to one user, as system administrators read and set it:
+    1 to 60 whole minutes."""
+
+    minutes: whole_number(
+        email_links.LINK_INTERVAL_MINUTES_AT_LEAST,
+        email_links.LINK_INTERVAL_MINUTES_AT_MOST,
+        "The minutes between two emailed links",
+    )

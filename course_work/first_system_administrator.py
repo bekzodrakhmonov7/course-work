@@ -28,12 +28,11 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from course_work.database import act_for
 from course_work.bootstrap import bootstrap_starter_hub
-from course_work.config import get_settings
 from course_work.deps import get_now
 from course_work.models import GlobalRole, User
-from course_work.password_rule import PasswordRefused, check_password
+from course_work.password_rule import PASSWORD_RULE, PasswordRefused, check_password
 from course_work.security import hash_password
-from course_work.services.attachments import AttachmentLimits, Attachments, Storage
+from course_work.services.attachments import Attachments, Storage
 from course_work.services.pages import Pages
 
 logger = logging.getLogger(__name__)
@@ -66,8 +65,10 @@ async def create_first_system_administrator(
     email = _email_address(ask("Email address: "))
     name = _name(ask("Name: "))
     password = ask_secret("Password: ")
+    async with sessions() as session:
+        lengths = await PASSWORD_RULE.get(session)
     try:
-        check_password(password, email=email, name=name)
+        check_password(password, email=email, name=name, **lengths)
     except PasswordRefused as refusal:
         raise Refused(str(refusal)) from None
     if ask_secret("Password again: ") != password:
@@ -100,7 +101,6 @@ async def create_first_system_administrator(
             session,
             storage=storage,
             defer=defer,
-            limits=AttachmentLimits.from_settings(get_settings()),
             now=get_now(),
         )
         pages = Pages(session, attachments=attachments, now=get_now())

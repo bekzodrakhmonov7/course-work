@@ -44,7 +44,7 @@ async def test_the_module_says_whether_a_hub_is_without_its_embedding_model(
 ):
     providers = FakeProviders(sessions)
     if unregistered:
-        providers.unregister(*unregistered)
+        await providers.unregister(*unregistered)
     hub = HubRow(
         model_policy=ModelPolicy.any_configured_provider, embedding_provider=embedding[0], embedding_model=embedding[1]
     )
@@ -77,9 +77,9 @@ async def test_with_its_provider_switched_off_the_hub_refuses_a_question_and_a_c
 async def test_with_its_model_no_longer_in_the_configuration_the_hub_refuses_a_question_until_it_is_back(client):
     hub = await tea_indexed_by_the_cloud(client)
 
-    client.providers.unregister("cloud", "cloud-embedding")
+    await client.providers.unregister("cloud", "cloud-embedding")
     refused = await refusals_of_a_viewer(hub)
-    client.providers.restore()
+    await client.providers.restore()
 
     assert refused == ((403, UNAVAILABLE), (403, UNAVAILABLE))
     assert [e["type"] for e in await ask_in_hub(client, hub, "Oolong?")] == ["sentence", "done"]
@@ -93,7 +93,7 @@ async def test_every_member_reads_on_the_hub_whether_it_is_without_its_embedding
     assert await _said(hub) == [True, True, True]
     await switch_cloud_provider(hub, "on")
     assert await _said(hub) == [False, False, False]
-    client.providers.unregister("cloud", "cloud-embedding")
+    await client.providers.unregister("cloud", "cloud-embedding")
     assert await _said(hub) == [True, True, True]
 
 
@@ -198,12 +198,12 @@ async def test_once_its_provider_is_switched_on_the_waiting_passages_are_indexed
 
 async def test_once_its_model_is_back_in_the_configuration_the_waiting_passages_are_indexed(client):
     hub = await tea_indexed_by_the_cloud(client)
-    client.providers.unregister("cloud", "cloud-embedding")
+    await client.providers.unregister("cloud", "cloud-embedding")
     await hub.save(hub.page_id, "Sencha is steeped at 70 degrees")
     await run_the_worker(client)
     assert (await hub.page(hub.page_id, hub.viewer))["content"] == "Oolong is steeped at 90 degrees"
 
-    client.providers.restore()
+    await client.providers.restore()
     await time_passes(client, hours=2)
     await run_the_worker(client)
 
@@ -270,12 +270,12 @@ async def test_the_indexing_overview_counts_the_versions_saved_meanwhile_as_dela
 async def test_a_page_saved_meanwhile_answers_from_its_previous_version_until_the_new_one_is_indexed(client):
     """No gap with neither version (FR-08): once the model is back, questions are taken before the worker has run."""
     hub = await tea_indexed_by_the_cloud(client)
-    client.providers.unregister("cloud", "cloud-embedding")
+    await client.providers.unregister("cloud", "cloud-embedding")
     await hub.save(hub.page_id, "Sencha is steeped at 70 degrees")
     await run_the_worker(client)
     assert (await hub.page(hub.page_id, hub.viewer))["content"] == "Oolong is steeped at 90 degrees"
 
-    client.providers.restore()
+    await client.providers.restore()
     await ask_in_hub(client, hub, "How hot is it steeped?")
 
     prompt = unmarked("\n".join(client.providers.local.answering.received))

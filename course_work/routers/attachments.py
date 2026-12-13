@@ -22,7 +22,7 @@ from fastapi.routing import APIRoute
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from course_work import security_events
-from course_work.deps import attachment_limits, get_attachments, get_current_user, get_db, get_hub_access, get_now
+from course_work.deps import get_attachments, get_current_user, get_db, get_hub_access, get_now
 from course_work.hub_access import HubAccess
 from course_work.models import Attachment, User
 from course_work.rate_limit import limiter
@@ -35,6 +35,7 @@ from course_work.services.attachments import (
     ListedVersion,
     PageNotFound,
     TooLarge,
+    attachment_limits,
     is_image,
 )
 from course_work.services.indexing import (
@@ -51,7 +52,7 @@ _FORM_MARGIN = 1 * MB
 
 class _SizeGuardedRoute(APIRoute):
     """A route that refuses a request declaring a body no attachment could need,
-    by the largest attachment the configuration sets.
+    by the largest attachment in force.
 
     FastAPI parses a multipart body, spooling the file to a temporary file on
     disk, before it resolves any dependency, the sign-in check included
@@ -64,9 +65,11 @@ class _SizeGuardedRoute(APIRoute):
 
         async def guarded(request: Request) -> Response:
             declared = request.headers.get("content-length", "")
-            limits = attachment_limits()
-            if declared.isdecimal() and int(declared) > limits.largest_bytes + _FORM_MARGIN:
-                raise TooLarge(limits.largest_mb)
+            if declared.isdecimal():
+                async with request.app.state.sessions() as session:
+                    limits = await attachment_limits(session)
+                if int(declared) > limits.largest_bytes + _FORM_MARGIN:
+                    raise TooLarge(limits.largest_mb)
             return await handle(request)
 
         return guarded
@@ -119,7 +122,7 @@ async def upload_attachment(
     await hub_access.change(hub_id)
     # One byte past the limit is enough for `Attachments` to refuse the file as
     # too large, whatever length the request declared, or none.
-    data = await file.read(attachment_limits().largest_bytes + 1)
+    data = await file.read((await attachment_limits(session)).largest_bytes + 1)
     # The Content-Type the upload declares is not passed on: the file name tells what the file is.
     [added] = await _for_editors(session, [await attachments.add(hub_id, page_id, current_user, file.filename, data)])
     return added

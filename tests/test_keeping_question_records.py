@@ -47,7 +47,12 @@ async def test_a_period_outside_1_to_3650_whole_days_or_an_empty_one_is_refused(
     await add_first_system_administrator(client, "root@example.com")
     root = await login(client, "root@example.com")
 
-    assert (await _set_period(client, root, days)).status_code == 422
+    refused = await _set_period(client, root, days)
+
+    assert refused.status_code == 422
+    assert [error["msg"] for error in refused.json()["detail"]] == [
+        "The days a question record is kept must be a whole number from 1 to 3650."
+    ]
     assert (await client.get(PERIOD, headers=auth_header(root))).json() == {"kept_days": 365}
 
 

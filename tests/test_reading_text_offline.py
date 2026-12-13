@@ -46,7 +46,7 @@ def test_a_pdf_is_read_offline_with_ocr_switched_off():
 def test_a_tokenizer_that_was_not_fetched_is_the_wikis_failure_and_not_the_pages(monkeypatch):
     # Not an ExtractionError, which ends the version as unreadable: the version waits and is tried again (ADR 0013).
     monkeypatch.setattr(get_settings(), "ai_chunk_tokenizer", "nobody/a-tokenizer-never-fetched")
-    monkeypatch.setattr(_extractor, "_chunker", None)
+    monkeypatch.setattr(_extractor, "_chunkers", {})
 
     with pytest.raises(Exception) as failure:
         DoclingExtractor().html("<p>The backup tapes are rotated every Friday.</p>")

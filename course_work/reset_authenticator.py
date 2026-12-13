@@ -80,16 +80,20 @@ async def _run(email: str) -> str:
     # Imported here so that importing this module does not build the application's engine.
     from course_work.config import get_settings
     from course_work.database import AsyncSessionLocal, engine
-    from course_work.deps import get_mailer
+    from course_work.services.mail import SmtpMailer
+    from course_work.services.mail_settings import mail_server
 
     try:
         settings = get_settings()
+        data_keys = settings.required_data_keys()
+        async with AsyncSessionLocal() as session:
+            server = await mail_server(session, data_keys)
         return await reset_authenticator(
             AsyncSessionLocal,
             email,
-            mailer=get_mailer(),
+            mailer=SmtpMailer(server),
             wiki_name=settings.app_name,
-            data_keys=settings.required_data_keys(),
+            data_keys=data_keys,
         )
     finally:
         await engine.dispose()

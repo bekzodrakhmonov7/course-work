@@ -230,7 +230,7 @@ export function WikiSidebar() {
                     href={adminHref(screen)}
                     title={screen.title}
                     icon={screen.icon}
-                    active={pathname.startsWith(adminHref(screen))}
+                    active={pathname === adminHref(screen) || pathname.startsWith(`${adminHref(screen)}/`)}
                     collapsed={collapsed}
                   >
                     {screen.title}

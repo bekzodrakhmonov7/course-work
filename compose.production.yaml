@@ -109,12 +109,11 @@ services:
     environment:
       <<: [*backend-environment, *data-keys]
       WIKI_DATABASE_URL_FILE: /run/secrets/database_url_api
-      WIKI_SMTP_PASSWORD_FILE: /run/secrets/smtp_password
       # The address a request came from is the one the reverse proxy reports, and only the reverse proxy is
       # believed: a request from another container's address counts as that container's, whatever it says of
       # itself. Sign-in lockout and the limits of requests count by this address.
       FORWARDED_ALLOW_IPS: &proxy-subnet ${PROXY_SUBNET:-192.168.255.248/29}
-    secrets: [data_keys, database_url_api, smtp_password, provider_keys]
+    secrets: [data_keys, database_url_api, provider_keys]
     volumes:
       - *providers-file
       - attachments:/var/lib/wiki/attachments
@@ -464,8 +463,6 @@ secrets:
   postgres_password:
     file: ./secrets/postgres_password
   # The mail server's password; empty when the mail server asks for none.
-  smtp_password:
-    file: ./secrets/smtp_password
   # A folder: the access key files of the providers, named in providers.toml as /run/secrets/provider_keys/<file>.
   provider_keys:
     file: ./secrets/provider_keys

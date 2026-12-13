@@ -71,8 +71,8 @@ def test_the_report_gives_every_pair_then_per_language_the_distortions_each_limi
         "  0.30  1/2  50%      0/1   0%      1/1 100%      0/1   0%",
         "  0.50  2/2 100%      0/1   0%      1/1 100%      1/1 100%",
         "",
-        "Highest limit that loses no correct sentence: en 0.9700, lt 0.3500; both: limit = 0.3500, on the checking "
-        "model's entry in providers.toml",
+        "Highest limit that loses no correct sentence: en 0.9700, lt 0.3500; both: limit = 0.3500, as the checking "
+        "limit on the providers page",
     ]
 
 

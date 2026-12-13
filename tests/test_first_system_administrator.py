@@ -11,6 +11,7 @@ from sqlalchemy import func, select
 from course_work.deps import get_db, get_now, get_search_index, get_storage
 from course_work.first_system_administrator import Refused, create_first_system_administrator, main
 from course_work.main import create_app
+from course_work.services.ai.model_giver import ModelGiver
 from course_work.models import Hub, User
 from course_work.services.indexing import IndexingWorker
 from tests.api import OWN_ORIGIN, auth_header, session_token_in
@@ -76,6 +77,9 @@ async def client(sessions, search_index, storage):
     app.dependency_overrides[get_db] = override_get_db
     app.dependency_overrides[get_search_index] = lambda: search_index
     app.dependency_overrides[get_storage] = lambda: storage
+    # The registry of the test's database.
+    app.state.model_giver = ModelGiver(sessions)
+    app.state.sessions = sessions
     app.state.limiter.reset()
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test", headers=OWN_ORIGIN) as test_client:
         yield test_client
