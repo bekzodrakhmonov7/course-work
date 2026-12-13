@@ -196,7 +196,7 @@ def comparison(candidate: list[Path], accepted: list[Path], baseline: list[Path]
         + ("" if one_model else "**The three runs are not of one answering model.**\n\n")
         + "Every figure is taken over every repetition. A difference no larger than the baseline's spread of the same "
         "figure, for the same set, category or guarding group, is no change, for a gain as for a loss: to rise or to "
-        "fall is to differ by more.\n\n"
+        "fall is to differ by more. Differences and spreads are in percentage points (pp).\n\n"
         '## The conditions of "kept"\n\n| Condition | |\n|---|---|\n'
         + "".join(f"| {condition} | {'met' if met else 'not met'} |\n" for condition, met in conditions.items())
         + ("\nEvery condition is met." if not not_met else f"\n{not_met} of {len(conditions)} conditions not met.")

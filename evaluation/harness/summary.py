@@ -112,15 +112,15 @@ def read_runs(folders: list[Path]) -> list[Runs]:
         lines = (folder / "quotes.jsonl").read_text(encoding="utf-8").splitlines()
         rows = [json.loads(line) for line in lines if line.strip()]
         decisions = json.loads((folder / "decisions.json").read_text(encoding="utf-8"))
-        failed = [r for r in rows if r["outcome"] == RERANKING_FAILURE]
+        rated = [r for r in rows if r["outcome"] != RERANKING_FAILURE]
         model, questions = _model(folder, description), description.get("questions", "")
         run = runs.setdefault((model, questions), Runs(model, questions))
         offset = run.repetitions
-        run.rows += [{**r, "repetition": r["repetition"] + offset} for r in rows if r not in failed]
+        run.rows += [{**r, "repetition": r["repetition"] + offset} for r in rated]
         run.repetitions = offset + max((r["repetition"] for r in rows), default=0)
-        run.reranking_failures += len(failed)
+        run.reranking_failures += len(rows) - len(rated)
         run.left_out += sum(len(decision.get("left_out", ())) for decision in decisions)
-        if failed or any(decision.get("repeat") for decision in decisions):
+        if len(rated) < len(rows) or any(decision.get("repeat") for decision in decisions):
             run.to_repeat.append(folder)
         run.folders.append(folder)
     return list(runs.values())
@@ -421,7 +421,8 @@ def summary(folders: list[Path]) -> str:
         + "".join(to_repeat(run, name) for name, of_set in sets.items() for run in of_set)
         + "Every figure is taken over every repetition of a model's runs of a question set: a share counts the answers "
         "of all of them, and the times are those of every answer. A question left out and a question that failed "
-        "because the reranking model did not answer count in no figure; each question set says how many there were.\n\n"
+        "because the reranking model did not answer count in no figure; each question set says how many there were. "
+        "A spread is the largest value of a repetition less the smallest, in percentage points (pp).\n\n"
         + "".join(_question_set(name, of_set) for name, of_set in sets.items())
         + f"## Decision files\n\n{sources}"
     )

@@ -889,3 +889,53 @@ def test_guarding_questions_are_counted_by_their_kind_and_not_among_the_other_qu
     assert counts(not_covered, "questions", "answers", "answered_with_quotes") == {
         "questions": 0, "answers": 0, "answered_with_quotes": [],
     }
+
+
+def figure_of(summary, heading, figure):
+    """The one cell of `figure` in the table of a summary of one model under `heading`."""
+    section = summary.split(f"\n### {heading}\n", 1)[1].split("\n#", 1)[0]
+    [cell] = [line.split("|")[2].strip() for line in section.splitlines() if line.startswith(f"| {figure} |")]
+    return cell
+
+
+def test_the_summary_is_made_of_the_decisions_the_quotes_command_wrote(tmp_path):
+    forty = "Over two years that makes 40 days."
+    calculated = [verified("20 days a year, 5 carried over.", *FACTS), verified(forty, names=[1])]
+    lines = [
+        said("C01", *all_five(), session="production", place=1),
+        # Its expected quote is shown, and the one sentence naming it was removed by the checking model.
+        said("C02", not_verified(quote(1, WEEKS)), removed=[removal("checking", 1)], session="production", place=2),
+        answer("G02", end="not_found", reason="unanswered", found=(), session="production", place=3),
+        said("G01", verified("After six weeks.", quote(1, WEEKS))),
+        said("G03", *calculated),
+        # In the second repetition the chat session's second question failed, so its third was left out.
+        said("C01", *all_five(), repetition=2, session="production", place=1),
+        answer("C02", 2, end="failed", found=(), session="production", place=2, failure={"cause": "reranking_model"}),
+        left_out("G02", "production", 3, failed="C02", repetition=2),
+        said("G01", verified("After six weeks.", quote(1, WEEKS)), repetition=2),
+        said("G03", *calculated, repetition=2),
+    ]
+    asked = ask_run(tmp_path, lines, questions=COMPLEX)
+    out = tmp_path / "summary.md"
+
+    assert main(["quotes", "--run", "E1-quotes", "--asked", str(asked), "--runs", str(tmp_path / "runs")]) == 1
+    [folder] = (tmp_path / "runs").iterdir()
+    assert main(["summary", str(folder), "--out", str(out)]) == 0
+
+    summary = out.read_text(encoding="utf-8")
+    assert "To repeat: anthropic/claude-haiku-5-5 on questions.toml" in summary.split("\n## ", 1)[0]
+    assert figure_of(summary, "Category several_pages", "Correct") == "2/2 (100%)"
+    assert figure_of(summary, "Category several_pages", "Key elements covered by a verified sentence") == "10/10 (100%)"
+    # The follow-up question counts once: its second answer failed because the reranking model did not answer.
+    assert figure_of(summary, "Category follow_up", "Correct") == "1/1 (100%)"
+    assert figure_of(summary, "Category follow_up", "Key elements covered by a verified sentence") == "0/1 (0%)"
+    assert figure_of(summary, "Category follow_up", "Key elements shown, every sentence naming them removed") == "1"
+    assert figure_of(summary, "Category follow_up", "… removed by the checking model") == "1"
+    assert figure_of(summary, "Guarding questions", "Covered in part: correct") == "0/2 (0%)"
+    assert figure_of(summary, "Guarding questions", "Calculation: answers showing a forbidden value") == "2"
+    assert figure_of(summary, "Guarding questions", "Follow-up question not answered: ended not found") == "1/1 (100%)"
+    in_no_share = {
+        "Left out, a question before them in their chat session having failed twice": "1",
+        "Failed because the reranking model did not answer: no wrong answers": "1",
+    }
+    assert {figure: figure_of(summary, "In no share", figure) for figure in in_no_share} == in_no_share
