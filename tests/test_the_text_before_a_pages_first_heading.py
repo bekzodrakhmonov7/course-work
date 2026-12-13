@@ -6,8 +6,6 @@ import html
 import re
 from pathlib import Path
 
-from docling.datamodel.base_models import FormatToExtensions, InputFormat
-
 from course_work.services.attachments import ATTACHMENT_TYPES
 from course_work.services.indexing_settings import PassageSize
 from course_work.services.rag.sentences import sentences
@@ -135,6 +133,8 @@ def test_the_row_of_a_table_a_fixtures_page_opens_with_is_a_sentence_of_its_pass
 
 
 def test_no_attachment_is_read_as_a_page_is(monkeypatch):
+    from docling.datamodel.base_models import FormatToExtensions, InputFormat
+
     # Docling stands aside and keeps the suffix each file was handed to it under: it reads a file by its suffix.
     handed = []
     monkeypatch.setattr(
