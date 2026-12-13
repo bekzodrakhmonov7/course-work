@@ -144,6 +144,10 @@ _Avoid_: moderation model, classifier, guard model
 
 ### Chat
 
+**Assistant**:
+What a member of a hub talks to in a chat session: the search of the hub's content, the choice of the sentences given, the answering model and the checks of its answer, taken together. It is no model itself; the answering model is one part of it.
+_Avoid_: agent, chatbot, bot
+
 **Answer**:
 The assistant's message in reply to a user message: its verified sentences, each with the quotes it names, and the quotes of its removed sentences standing alone. It arrives a sentence at a time, each shown only once checked.
 _Avoid_: response, completion, reply
