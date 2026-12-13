@@ -57,32 +57,35 @@ describe("AssistantSection", () => {
     });
   });
 
-  it("shows the neighbours to each side beside the sentences given, with their unit and bounds, and saves a change", async () => {
-    const { api } = signedInFakeApi({ currentUser: systemAdministrator() });
-    renderWithApi(<AssistantSection />, api);
+  it(
+    "shows the neighbours to each side beside the sentences given, with their unit and bounds, and saves a change",
+    async () => {
+      const { api } = signedInFakeApi({ currentUser: systemAdministrator() });
+      renderWithApi(<AssistantSection />, api);
 
-    const neighbours = await field("Neighbours to each side");
-    const labels = screen.getAllByRole("textbox").map((box) => (box as HTMLInputElement).labels![0].textContent);
-    expect(labels.indexOf("Neighbours to each side")).toBe(labels.indexOf("Sentences given") + 1);
-    const about = neighbours
-      .getAttribute("aria-describedby")!
-      .split(" ")
-      .map((id) => document.getElementById(id)!.textContent);
-    expect(about.slice(0, 2)).toEqual(["sentences", "0 to 3"]);
-    expect(neighbours.value).toBe("0");
+      const neighbours = await field("Neighbours to each side");
+      const labels = screen.getAllByRole("textbox").map((box) => (box as HTMLInputElement).labels![0].textContent);
+      expect(labels.indexOf("Neighbours to each side")).toBe(labels.indexOf("Sentences given") + 1);
+      const about = neighbours
+        .getAttribute("aria-describedby")!
+        .split(" ")
+        .map((id) => document.getElementById(id)!.textContent);
+      expect(about.slice(0, 2)).toEqual(["sentences", "0 to 3"]);
+      expect(neighbours.value).toBe("0");
 
-    fireEvent.change(neighbours, { target: { value: "2" } });
-    save();
+      fireEvent.change(neighbours, { target: { value: "2" } });
+      save();
 
-    expect(await screen.findByText("Saved.")).toBeTruthy();
-    expect(screen.getByRole("status").textContent).toBe(
-      "Saved. With a question of up to 2000 characters the answering model is given 10 sentences, each with 2 " +
-        "neighbours to each side, and the last 3 exchanges, within 16500 tokens. Its first token is waited for 120 " +
-        "seconds, each one after 60 seconds."
-    );
-    expect(api.state.assistant.neighbours_each_side).toBe(2);
-    expect(api.state.assistant.sentences_given).toBe(10);
-  });
+      expect(await screen.findByText("Saved.")).toBeTruthy();
+      expect(screen.getByRole("status").textContent).toBe(
+        "Saved. With a question of up to 2000 characters the answering model is given 10 sentences, each with 2 " +
+          "neighbours to each side, and the last 3 exchanges, within 16500 tokens. Its first token is waited for 120 " +
+          "seconds, each one after 60 seconds."
+      );
+      expect(api.state.assistant.neighbours_each_side).toBe(2);
+      expect(api.state.assistant.sentences_given).toBe(10);
+    },
+  );
 
   it("shows the server's sentence when it refuses the neighbours to each side out of their bounds", async () => {
     const { api } = signedInFakeApi({ currentUser: systemAdministrator() });

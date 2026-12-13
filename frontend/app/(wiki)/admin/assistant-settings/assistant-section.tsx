@@ -51,6 +51,11 @@ const FIELDS: WholeNumberField<keyof AssistantSettings>[] = [
  * What the assistant is given and waits for, for system administrators: one set for the whole wiki, holding from the
  * next question. The bounds are the server's: a value outside them is refused with its sentence.
  */
+/** The neighbours given with each chosen sentence, as the sentence in effect says them. */
+function neighbours(eachSide: number): string {
+  return eachSide === 0 ? "no neighbour" : `${howMany(eachSide, "neighbour")} to each side`;
+}
+
 export function AssistantSection() {
   const settingsRes = useResource((api) => api.assistant.get(), [], {
     fallback: "Failed to load the assistant's settings",
@@ -66,7 +71,7 @@ export function AssistantSection() {
           sentence={(a) =>
             `With a question of up to ${a.question_max_chars} characters the answering model is given ` +
             `${howMany(a.sentences_given, "sentence")}, each with ` +
-            `${a.neighbours_each_side === 0 ? "no neighbour" : `${howMany(a.neighbours_each_side, "neighbour")} to each side`}, and ` +
+            `${neighbours(a.neighbours_each_side)}, and ` +
             `${a.chat_exchanges_sent === 0 ? "no earlier exchange" : `the last ${howMany(a.chat_exchanges_sent, "exchange")}`}, ` +
             `within ${a.prompt_max_tokens} tokens. Its first token is waited for ` +
             `${howMany(a.answer_first_token_wait_seconds, "second")}, each one after ` +
