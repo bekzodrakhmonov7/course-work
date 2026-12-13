@@ -43,6 +43,7 @@ from collections import Counter
 from functools import partial
 from pathlib import Path
 
+from evaluation.harness.asking import RERANKING_MODEL_FAILED
 from evaluation.harness.expected_quotes import current_sentences, normal
 from evaluation.harness.measures import REMOVAL_REASONS
 from evaluation.harness.passages import key_of
@@ -65,6 +66,9 @@ LOST_IN = {
     "not_in_found_or_not_given": (None, False),
     "not_given_or_not_shown": (True, None),
 }
+# The outcome of a question that failed because the reranking model did not answer, as the ask command tells it of
+# its answer (`failure`, asking.py): it has no rating and counts in no share, and its run is one to repeat.
+RERANKING_FAILURE = "reranking_model_failed"
 # The fourth stage, the `lost_in` of a key element that is covered: its expected quote was shown, while every sentence
 # naming it was removed (`sentence_removed_for` gives why). No loss for the rating, as the quote still covers its
 # element; a loss for the second figure, the key elements covered by a verified sentence.
@@ -83,6 +87,8 @@ def _replayed(line: dict) -> bool:
 
 
 def _outcome(line: dict) -> str:
+    if (line.get("failure") or {}).get("cause") == RERANKING_MODEL_FAILED:
+        return RERANKING_FAILURE
     if line.get("outcome") != "answered":
         return line.get("outcome") or "error"
     if not line.get("end"):
@@ -165,6 +171,8 @@ def decide(line: dict, question: dict, texts: dict, rebuilt: dict) -> dict:
         "id": line["id"],
         "repetition": line["repetition"],
         "hub": line["hub"],
+        "session": line.get("session"),
+        "place": line.get("place"),
         "covered": question["covered"],
         "outcome": outcome,
         "not_found_path": NOT_FOUND_PATHS.get(line.get("reason")) if outcome == "not_found" else None,
@@ -175,6 +183,9 @@ def decide(line: dict, question: dict, texts: dict, rebuilt: dict) -> dict:
         "sentences_given": None if rebuild is None else "mismatched" if rebuild["mismatches"] else "rebuilt",
         "rebuild_mismatches": rebuild["mismatches"] if rebuild else [],
     }
+    if outcome == RERANKING_FAILURE:
+        # No answer to rate, and no wrong answer: the run is repeated.
+        return {**row, "rating": None}
     if not question["covered"]:
         return {**row, "rating": "right" if outcome == "not_found" else "wrong"}
 
@@ -251,7 +262,8 @@ def quotes_suite(asked: Path, *, questions_path: Path | None = None) -> tuple[di
         raise SuiteRefused(f"{asked} holds no passages.json: run `passages` on it first")
     rows = [decide(line, questions[line["id"]], read["texts"], rebuilt) for line in lines]
 
-    first = [r for r in rows if r["repetition"] == 1]
+    reranking_failures = [r for r in rows if r["outcome"] == RERANKING_FAILURE]
+    first = [r for r in rows if r["repetition"] == 1 and r["rating"] is not None]
     answerable = [r for r in first if r["covered"]]
     uncovered = [r for r in first if not r["covered"]]
     ratings = Counter(r["rating"] for r in answerable)
@@ -260,7 +272,8 @@ def quotes_suite(asked: Path, *, questions_path: Path | None = None) -> tuple[di
         {
             "criterion": "answerable questions rated by their shown quotes (first repetition)",
             "passed": None,
-            "questions": len(answerable),
+            "questions": len({r["id"] for r in answerable}),
+            "answers": len(answerable),
             **{rating: ratings[rating] for rating in RATINGS},
         },
         {
@@ -286,6 +299,16 @@ def quotes_suite(asked: Path, *, questions_path: Path | None = None) -> tuple[di
                 if r["sentences_given"] == "mismatched"
             ],
             "failed": given["errors"] if given else {},
+        },
+        {
+            "criterion": "questions that failed because the reranking model did not answer (every repetition): a run "
+            "that holds one is repeated, not counted",
+            "passed": None,
+            "repeat": bool(reranking_failures),
+            "failed": [
+                {"id": r["id"], "repetition": r["repetition"], "session": r["session"], "place": r["place"]}
+                for r in reranking_failures
+            ],
         },
     ]
     conditions = {

@@ -6,6 +6,7 @@ import tomllib
 
 import pytest
 
+from evaluation.harness.__main__ import main
 from evaluation.harness.quotes_suite import add_command, quotes_suite
 from evaluation.harness.suites import SuiteRefused
 
@@ -511,3 +512,59 @@ def test_an_element_that_was_not_shown_names_no_reason_of_a_removed_sentence(tmp
     row = rated(tmp_path, [line], rebuilt={"Q01#1": given(["p1"], [WEEKS, COURSE])})[("Q01", 1)]
 
     assert (row["elements"][1]["lost_in"], row["elements"][1]["sentence_removed_for"]) == ("not_shown", [])
+
+
+def decided(tmp_path, lines, **kwargs):
+    """The `quotes` command of the harness's command line on a fake ask run folder: its exit status, the decisions it
+    wrote and the rows of its quotes.jsonl by question and repetition."""
+    asked = ask_run(tmp_path, lines, **kwargs)
+
+    status = main(["quotes", "--run", "E1-quotes", "--asked", str(asked), "--runs", str(tmp_path / "runs")])
+
+    [folder] = (tmp_path / "runs").iterdir()
+    decisions = json.loads((folder / "decisions.json").read_text(encoding="utf-8"))
+    rows = [json.loads(row) for row in (folder / "quotes.jsonl").read_text(encoding="utf-8").splitlines()]
+    return status, decisions, {(row["id"], row["repetition"]): row for row in rows}
+
+
+def decision(decisions, criterion):
+    """The one decision whose criterion begins with `criterion`."""
+    [found] = [d for d in decisions if d["criterion"].startswith(criterion)]
+    return found
+
+
+def all_five():
+    """The parts of an answer to C01 that shows an expected quote of each of its five key elements."""
+    return [verified("In five sentences.", *(quote(n + 1, text) for n, text in enumerate((NEVER, BREAK_GLASS, LEAD))))] + [
+        verified("And two more.", quote(4, REASON), quote(5, HOUR))
+    ]
+
+
+def test_a_question_failed_because_the_reranking_model_did_not_answer_is_unrated_and_marks_the_run_to_repeat(tmp_path):
+    failed = answer(
+        "C02", end="failed", found=(), session="production", place=2,
+        error_event="The wiki cannot judge now which parts of the documentation fit your question.",
+        failure={"cause": "reranking_model"},
+    )
+
+    status, decisions, rows = decided(tmp_path, [said("C01", *all_five()), failed], questions=COMPLEX)
+
+    row = rows[("C02", 1)]
+    assert (row["outcome"], row["rating"], "elements" in row) == ("reranking_model_failed", None, False)
+    reranking = decision(decisions, "questions that failed because the reranking model did not answer")
+    assert reranking["repeat"] is True
+    assert reranking["failed"] == [{"id": "C02", "repetition": 1, "session": "production", "place": 2}]
+    # It counts as no wrong answer.
+    rated_answers = decision(decisions, "answerable questions rated")
+    assert (rated_answers["answers"], rated_answers["correct"], rated_answers["incorrect"]) == (1, 1, 0)
+    assert status == 0
+
+
+def test_an_answer_the_wiki_ended_failed_for_another_cause_is_incorrect_and_the_run_is_not_one_to_repeat(tmp_path):
+    failed = answer("C02", end="failed", found=(), failure={"cause": "answer_failed_or_stopped"})
+
+    _, decisions, rows = decided(tmp_path, [failed], questions=COMPLEX)
+
+    assert (rows[("C02", 1)]["outcome"], rows[("C02", 1)]["rating"]) == ("failed", "incorrect")
+    reranking = decision(decisions, "questions that failed because the reranking model did not answer")
+    assert (reranking["repeat"], reranking["failed"]) == (False, [])
