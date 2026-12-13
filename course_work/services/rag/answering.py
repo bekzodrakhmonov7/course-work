@@ -394,6 +394,7 @@ class _Asking:
                 (answering.provider, answering.name, reranking.name, checking.name),
                 PROMPT_VERSION,
                 self.record.found,
+                [(sentence.passage.id, sentence.text) for sentence in given.sentences],
                 search.numbers.neighbours_each_side,
             )
             self.replayed = await answer_memory.remembered(self.session, self.memory_key)

@@ -377,3 +377,67 @@ async def test_answer_memory_replays_a_first_question_while_the_neighbours_are_u
     assert [len(r.given_as) for r in kept] == [1, 1, 3, 3, 3]
     # Each asked with the instructions as they are worded for groups.
     assert {r.prompt_version for r in kept} == {5}
+
+
+async def test_answer_memory_answers_a_first_question_anew_once_other_sentences_of_the_same_passages_are_given(
+    client: WikiClient,
+):
+    token, hub_id, _ = await leave_and_lunch(client, sentences_given=1)
+    ranked(client, "The canteen is on floor two.", "Lunch is at noon.")
+
+    async def first_question() -> bool:
+        """Whether the answering model was asked when the question was asked first in a chat session of its own."""
+        session = await start_session(client, token, hub_id)
+        _, asked = await ask_writing_keeping_the_model(client, token, session, "Where is lunch?", ["Upstairs [1]."])
+        return bool(asked)
+
+    one_chosen = [await first_question(), await first_question()]
+    # A second chosen sentence of the same passage stands before the first in the order of reading: the passage kept
+    # and the neighbours are as before, quote number 1 is another sentence.
+    await set_assistant(client, auth_header(token), sentences_given=2)
+    two_chosen = [await first_question(), await first_question()]
+
+    assert (one_chosen, two_chosen) == ([True, False], [True, False])
+    kept = await records(client)
+    assert [(r.from_memory, len(r.found), r.reranking_scores) for r in kept] == [
+        (False, 1, [1.0]),
+        (True, 1, [1.0]),
+        (False, 1, [0.99, 1.0]),
+        (True, 1, [0.99, 1.0]),
+    ]
+    # A replayed answer's quote numbers name the sentences that stand at them among those given now.
+    assert [[(q["number"], q["text"]) for q in r.quotes] for r in kept] == [
+        [(1, "The canteen is on floor two.")],
+        [(1, "The canteen is on floor two.")],
+        [(1, "Lunch is at noon.")],
+        [(1, "Lunch is at noon.")],
+    ]
+
+
+async def test_answer_memory_answers_a_first_question_anew_once_a_changed_passage_overlap_changes_its_neighbours(
+    client: WikiClient,
+):
+    token, hub_id, _ = await leave_and_lunch(client, sentences_given=1, neighbours_each_side=1)
+    # The chosen sentence is the second of its page's later passage.
+    ranked(client, "Carrying days over needs approval.")
+
+    async def first_question() -> tuple[bool, list]:
+        """Whether the answering model was asked when the question was asked first in a chat session of its own, and
+        the quotes the asker was shown."""
+        session = await start_session(client, token, hub_id)
+        events, asked = await ask_writing_keeping_the_model(
+            client, token, session, "Carrying leave over?", ["It lapses [1]."]
+        )
+        return bool(asked), shown(events)[0][-1]
+
+    overlapping = [await first_question(), await first_question()]
+    # No passage is made again: the passage kept and the number of neighbours are as before, and the first sentence of
+    # the later passage is now a neighbour, so quote number 1 is another sentence.
+    await setting_set(client, "/admin/indexing-settings", passage_overlap_tokens=0)
+    apart = [await first_question(), await first_question()]
+
+    assert overlapping == [
+        (True, [(1, "Carrying days over needs approval.")]),
+        (False, [(1, "Carrying days over needs approval.")]),
+    ]
+    assert apart == [(True, [(1, "Unused leave lapses in March.")]), (False, [(1, "Unused leave lapses in March.")])]
