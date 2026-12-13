@@ -41,6 +41,7 @@ from course_work.services.ai.factory import Use
 from course_work.services.ai.model_giver import ModelGiver, ModelRefused
 from course_work.services.ai.tei import ModelUnreachable
 from course_work.services.assistant_settings import ASSISTANT
+from course_work.services.indexing_settings import INDEXING_SETTINGS
 from course_work.services.question_records import kept_days
 from course_work.services.search_index import QuestionNotEmbedded, SearchIndex
 
@@ -251,7 +252,8 @@ class _Asking:
         hub_name = await self.session.scalar(select(Hub.name).where(Hub.id == self.hub_id))
 
         settings = await ASSISTANT.get(self.session)
-        search, sources = await self._retrieved(history, Numbers.of(settings))
+        numbers = Numbers.of(settings, await INDEXING_SETTINGS.get(self.session))
+        search, sources = await self._retrieved(history, numbers)
         if stopped := await self.hub_access.answer_stopped_by(self.hub_id):
             yield self._stopped(stopped)
             return
@@ -348,12 +350,13 @@ class _Asking:
         # one, such as "and how many days?", is scored without the earlier exchanges and would fit no sentence for
         # that alone (docs/adr/0022).
         first_question = len(history) == 1
-        # The best sentences of the passages found by the reranking model, numbered as quote numbers; judged before
-        # any answering model is asked.
+        # The best sentences of the passages found by the reranking model, each with its neighbours, numbered as quote
+        # numbers in the order of reading; judged, by the best score of all it scored, before any answering model is
+        # asked.
         reranking = self.model_giver.reranking_model()
         given = await search.given(reranking.model)
         self.record.reranking_model = reranking.name
-        self.record.reranking_scores = given.scores
+        self.record.reranking_scores, self.record.given_as = given.scores, given.given_as
         if first_question and below_the_relevance_limit(given.best_score, reranking.limit):
             raise _Unrelated
         # Asked immediately before the request; a model that is not given or fails is never replaced by another.
@@ -368,11 +371,11 @@ class _Asking:
         self.record.provider, self.record.model = answering.provider, answering.name
         self.record.location = answering.location
         self.record.prompt_version = PROMPT_VERSION
-        # A prompt over its limit loses earlier exchanges, then the worst sentences: how many survive is the prompt's
-        # to say, and what they then are is `given`'s, so a sentence's number is the same to the model, to the asker
-        # and in the record.
-        surviving, exchanges = within_prompt_limit(
-            [s.text for s in given.sentences],
+        # A prompt over its limit loses earlier exchanges, then the worst chosen sentences, each with the neighbours no
+        # other needs: whether it fits is the prompt's to say, and what is then given, numbered after the cut, is
+        # `given`'s, so a sentence's number is the same to the model, to the asker and in the record.
+        given, exchanges = within_prompt_limit(
+            given,
             history,
             settings["chat_exchanges_sent"],
             settings["prompt_max_tokens"],
@@ -380,8 +383,7 @@ class _Asking:
         )
         checking = self.model_giver.checking_model()
         self.record.checking_model = checking.name
-        given = given.within(len(surviving))
-        self.record.reranking_scores = given.scores
+        self.record.reranking_scores, self.record.given_as = given.scores, given.given_as
         # The record keeps the passages whose sentences were given, best first.
         self.record.found = [passage.recorded() for passage in given.passages_kept]
         if first_question:
@@ -392,6 +394,7 @@ class _Asking:
                 (answering.provider, answering.name, reranking.name, checking.name),
                 PROMPT_VERSION,
                 self.record.found,
+                search.numbers.neighbours_each_side,
             )
             self.replayed = await answer_memory.remembered(self.session, self.memory_key)
 
@@ -407,7 +410,7 @@ class _Asking:
         self.built = Answer(quoted, checking=checking.model, checking_limit=checking.limit)
         async for text in stream_answer(
             answering.model,
-            [s.text for s in given.sentences],
+            given.sentences,
             history,
             exchanges,
             self.usage,

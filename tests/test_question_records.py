@@ -173,19 +173,25 @@ async def test_what_was_found_is_kept_as_the_version_each_passage_came_from_with
     sources = sources_of(sse_events(resp.text))
     [record] = await records(client)
     page, attachment = (page_version["id"], None), (None, attachment_version["id"])
-    # Among 300 notes the two zebra passages lie too far by meaning to be among its best: found by words alone.
-    assert [
-        (s["content"], (p["page_version_id"], p["attachment_version_id"]), p["meaning_place"], p["word_place"])
-        for s, p in zip(sources, record.found, strict=True)
-    ] == [
-        (sources[0]["content"], page, 1, None),
+    quoted = {s["chunk_id"]: s["content"] for s in sources}
+
+    def kept_of(passage: dict) -> tuple:
+        text = quoted[passage["passage_id"]]
+        version = (passage["page_version_id"], passage["attachment_version_id"])
+        text = text if text.startswith("zebra") else "a note"
+        return text, version, passage["meaning_place"], passage["word_place"]
+
+    # The passages are kept best first. Among 300 notes the two zebra passages lie too far by meaning to be among
+    # its best: found by words alone.
+    assert [kept_of(passage) for passage in record.found] == [
+        ("a note", page, 1, None),
         ("zebra crossing", page, None, 1),
-        (sources[2]["content"], page, 2, None),
+        ("a note", page, 2, None),
         ("zebra stripes", attachment, None, 2),
-        (sources[4]["content"], page, 3, None),
-        (sources[5]["content"], page, 4, None),
-        (sources[6]["content"], page, 5, None),
-        (sources[7]["content"], page, 6, None),
+        ("a note", page, 3, None),
+        ("a note", page, 4, None),
+        ("a note", page, 5, None),
+        ("a note", page, 6, None),
     ]
     distances = [p["distance"] for p in record.found]
     assert distances[1] is None and distances[3] is None
@@ -195,9 +201,13 @@ async def test_what_was_found_is_kept_as_the_version_each_passage_came_from_with
     kept = {"passage_id", "position", "page_version_id", "attachment_version_id", "distance", "meaning_place", "word_place"}
     assert all(set(p) == kept for p in record.found)
     # Which passage it was and its place in its page text or attachment, the same as the asker's source.
-    assert [(p["passage_id"], p["position"]) for p in record.found] == [
+    assert sorted((p["passage_id"], p["position"]) for p in record.found) == sorted(
         (s["chunk_id"], s["chunk_index"]) for s in sources
-    ]
+    )
+    # The asker's quotes stand in the order of reading: the page's passages as they follow one another, then the
+    # attachment's.
+    read_in = [(s["attachment_id"] is not None, s["chunk_index"]) for s in sources]
+    assert read_in == sorted(read_in) and read_in[0] == (False, 0) and read_in[-1] == (True, 1)
 
 
 async def test_a_question_whose_search_fails_ends_failed_and_the_asker_sees_the_same_error(client: WikiClient):

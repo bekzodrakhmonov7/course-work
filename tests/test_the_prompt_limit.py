@@ -1,8 +1,9 @@
 """The prompt sent to the answering model is at most so many tokens, estimated (SR-12): over it, the oldest earlier
-exchanges are left out first, then the worst sentences given; the system prompt and the question asked now always
-stay, and nothing is refused. The sentences left out are never quoted, their passages are not in the question record,
-and a number past those given is invented. An Ollama model is told to hold the longest prompt and room for its answer, so it cuts
-nothing of it.
+exchanges are left out first, then the worst of the chosen sentences given, each with its neighbours (those are in
+tests/test_sentences_given_with_their_neighbours.py); the system prompt and the question asked now always stay, and
+nothing is refused. The sentences left out are never quoted, their passages are not in the question record, and a
+number past those given, which are numbered after the cut, is invented. An Ollama model is told to hold the longest
+prompt and room for its answer, so it cuts nothing of it.
 """
 
 import re
@@ -34,7 +35,7 @@ def tokens_of(received: list[str]) -> int:
     return sum(estimated_tokens(text) for text in received)
 
 
-async def test_long_sentences_are_left_out_from_the_worst_and_the_quotes_keep_their_numbers(
+async def test_long_sentences_are_left_out_from_the_worst_and_those_left_are_numbered_as_the_quotes_are(
     client: WikiClient, monkeypatch
 ):
     await add_first_system_administrator(client, "prompt-limit@test.com")
@@ -45,7 +46,7 @@ async def test_long_sentences_are_left_out_from_the_worst_and_the_quotes_keep_th
     found = await client.search_index.search(question, [UUID(hub_id)])
     best_first = [p.text for p in found]
     # Room for the system prompt, the question and about three and a half passages.
-    limit = estimated_tokens(SYSTEM_PROMPT_TEMPLATE + question) + int(3.5 * estimated_tokens(best_first[0]))
+    limit = estimated_tokens(SYSTEM_PROMPT_TEMPLATE + question) + int(3.5 * estimated_tokens(datamarked(best_first[0])))
     in_force(monkeypatch, prompt_max_tokens=limit)
     model = client.providers.local.answering
     model.answer = NAMING_EVERY_PASSAGE
@@ -59,16 +60,18 @@ async def test_long_sentences_are_left_out_from_the_worst_and_the_quotes_keep_th
     assert asked == question
     given = numbered(prompt)
     count = len(given)
-    assert len(best_first) == 8 and 1 <= count < 8
-    # The best sentences (each passage here is one), numbered from 1 as the quotes are.
-    assert given == [(str(i), datamarked(text)) for i, text in enumerate(best_first[:count], 1)]
+    assert len(best_first) == 8 and count == 3
+    # The best sentences (each passage here is one), numbered from 1 in the order of reading, as the quotes are:
+    # "note 0" is the page's first passage.
+    as_read = sorted(best_first[:count], key=lambda note: int(note.split()[1]))
+    assert given == [(str(i), datamarked(text)) for i, text in enumerate(as_read, 1)]
     assert tokens_of(model.received) <= limit
-    next_passage = f'\n<sentence id="{count + 1}">\n{datamarked(best_first[count])}\n</sentence>'
+    next_passage = f'\n<passage>\n<sentence id="{count + 1}">\n{datamarked(best_first[count])}\n</sentence>\n</passage>'
     assert tokens_of(model.received) + estimated_tokens(next_passage) > limit
     # Nothing is refused: the answer arrives, its quotes the sentences given, in their numbers.
     events = sse_events(resp.text)
     assert [e["type"] for e in events] == ["sentence", "done"]
-    assert [(s["number"], s["content"]) for s in sources_of(events)] == list(enumerate(best_first[:count], 1))
+    assert [(s["number"], s["content"]) for s in sources_of(events)] == list(enumerate(as_read, 1))
     # The record keeps the passages whose sentences were given; a number past them names no sentence.
     [record] = await records(client)
     assert [p["passage_id"] for p in record.found] == [str(p.id) for p in found[:count]]

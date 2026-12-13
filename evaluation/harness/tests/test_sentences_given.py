@@ -69,8 +69,8 @@ def fake_wiki(monkeypatch, searched, *, count=2):
 
     class Numbers:
         @staticmethod
-        def of(settings):
-            return ("the numbers of", settings)
+        def of(assistant, indexing):
+            return ("the numbers of", assistant, indexing)
 
     class Giver:
         def __init__(self, *args, **kwargs):
@@ -95,6 +95,9 @@ def fake_wiki(monkeypatch, searched, *, count=2):
     async def _in_force(session):
         return {"sentences_given": count}
 
+    async def _indexing_in_force(session):
+        return {"passage_overlap_tokens": 50}
+
     for_tests = types.SimpleNamespace(names_on=list)
     modules = {
         "sqlalchemy": types.SimpleNamespace(text=lambda sql: sql),
@@ -105,6 +108,9 @@ def fake_wiki(monkeypatch, searched, *, count=2):
         "course_work.services.rag.given": types.SimpleNamespace(Numbers=Numbers, given_for=given_for),
         "course_work.services.assistant_settings": types.SimpleNamespace(
             ASSISTANT=types.SimpleNamespace(get=_in_force)
+        ),
+        "course_work.services.indexing_settings": types.SimpleNamespace(
+            INDEXING_SETTINGS=types.SimpleNamespace(get=_indexing_in_force)
         ),
         "course_work.services.storage": types.SimpleNamespace(get_storage_service=lambda: None),
         "course_work.settings_for_tests": types.SimpleNamespace(settings_for_tests=lambda settings: for_tests),
@@ -125,7 +131,7 @@ def test_the_script_asks_the_assistants_own_module_as_the_wiki_did_with_the_numb
 
     exec(compile(script(requests), "sentences-given", "exec"), {"__name__": "__main__"})
 
-    numbers = ("the numbers of", {"sentences_given": 2})
+    numbers = ("the numbers of", {"sentences_given": 2}, {"passage_overlap_tokens": 50})
     assert searched[1] == (
         True, True, 'Weeks "of" ą?', [], uuid.UUID(HUB), uuid.UUID(ASKER), uuid.UUID(SESSION), numbers, None
     )

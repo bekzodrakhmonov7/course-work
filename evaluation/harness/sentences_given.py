@@ -6,8 +6,9 @@ and once the answering model was asked, its `found` keeps only the passages that
 passage found that gave none is in no list of it. So a script given to Python in the API container, as the candidates
 script is (candidates.py), asks the assistant's own module of what the answering model is given
 (`course_work.services.rag.given`) again for the answer's question, as its asker in its own chat session, with the
-installation's search index and reranking model and the numbers in force there, the assistant's wiki-wide settings:
-the run folder keeps none of them, so they are those of the answer only while unchanged since the run.
+installation's search index and reranking model and the numbers in force there, the assistant's wiki-wide settings
+and, of indexing's, the passage overlap: the run folder keeps none of them, so they are those of the answer only while
+unchanged since the run.
 The module searches, cuts, deduplicates, reranks and numbers as it did for the answer, and the script repeats none of
 its steps (spec "complex questions", "One place that knows what the answering model is given"). What the module
 cannot know again, how many sentences survived the cut of the prompt's limit, is taken from the record: as many as it
@@ -58,6 +59,7 @@ from course_work.config import get_settings
 from course_work.database import AsyncSessionLocal
 from course_work.services.ai.model_giver import ModelGiver
 from course_work.services.assistant_settings import ASSISTANT
+from course_work.services.indexing_settings import INDEXING_SETTINGS
 from course_work.services.rag.given import Numbers, given_for
 from course_work.services.search_index import DoclingExtractor, SearchIndex
 from course_work.services.storage import get_storage_service
@@ -80,8 +82,9 @@ async def main():
     )
     async with AsyncSessionLocal() as session:
         account = (await session.execute(text("SELECT current_user"))).scalar()
-        # The numbers in force now, as the wiki fills them for an answer: the assistant's wiki-wide settings.
-        numbers = Numbers.of(await ASSISTANT.get(session))
+        # The numbers in force now, as the wiki fills them for an answer: the assistant's wiki-wide settings and,
+        # for the passage overlap, those of indexing.
+        numbers = Numbers.of(await ASSISTANT.get(session), await INDEXING_SETTINGS.get(session))
     rebuilt, errors = {}, {}
     for asked in REQUESTS:
         try:

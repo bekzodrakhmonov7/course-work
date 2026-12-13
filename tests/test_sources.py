@@ -173,8 +173,9 @@ async def test_the_streamed_sources_are_outdated_and_gone_as_they_are_once_the_a
         removed = await client.delete(f"{page_url}/attachments/{uploaded.json()['id']}", headers=auth_header(token))
         assert removed.status_code == 204, removed.text
 
-    # Both happen while the answer arrives, after its passages were found.
-    client.providers.local.answering.answer = ["Zebras ", change_the_page_and_delete_the_attachment, "[1][2]"]
+    # Both happen while the answer arrives, after its passages were found. The page's sentence is quote number 1; in
+    # the order of reading the attachment's first passage, the file's first line, is 2 and "zebra stripes" is 3.
+    client.providers.local.answering.answer = ["Zebras ", change_the_page_and_delete_the_attachment, "[1][3]"]
     resp = await ask(client, token, session_id, "zebra crossing stripes")
 
     streamed = {s["content"]: (s["outdated"], s["gone"]) for s in sources_of(sse_events(resp.text))}

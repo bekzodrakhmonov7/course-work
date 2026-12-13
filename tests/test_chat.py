@@ -248,7 +248,9 @@ async def test_the_database_refuses_a_chat_session_without_a_hub(client: AsyncCl
             await db.commit()
 
 
-async def test_an_answer_in_a_hub_of_more_than_eight_passages_comes_from_the_eight_best_first(client: AsyncClient):
+async def test_an_answer_in_a_hub_of_more_than_eight_passages_comes_from_the_eight_best_as_they_stand_in_the_page(
+    client: AsyncClient,
+):
     await add_first_system_administrator(client, "chat-eight@test.com")
     token = await login(client, "chat-eight@test.com")
     hub_id, _ = await add_indexed_page(client, token, "Notes", "|".join(f"note {i}" for i in range(12)))
@@ -264,16 +266,18 @@ async def test_an_answer_in_a_hub_of_more_than_eight_passages_comes_from_the_eig
     )
 
     assert len(best_first) == 8 and best_first[0] == "note 7"
+    # The eight found, each one sentence, numbered in the order of reading: "note 0" is the page's first passage.
+    as_read = sorted(best_first, key=lambda note: int(note.removeprefix("note ")))
     events = sse_events(resp.text)
     assert [e["type"] for e in events] == ["sentence", "done"]
-    assert [s["content"] for s in sources_of(events)] == best_first
+    assert [s["content"] for s in sources_of(events)] == as_read
     # The system message first, then the question.
     prompt, asked = client.providers.local.answering.received
     assert asked == question
     numbered = re.findall(r'<sentence id="(\d+)">\n(.*?)\n</sentence>', prompt, flags=re.DOTALL)
-    assert numbered == [(str(i), datamarked(text)) for i, text in enumerate(best_first, 1)]
+    assert numbered == [(str(i), datamarked(text)) for i, text in enumerate(as_read, 1)]
     kept = (await client.get(f"/chat/sessions/{session_id}", headers=auth_header(token))).json()["messages"]
-    assert [s["content"] for part in kept[-1]["parts"] for s in part["quotes"]] == best_first
+    assert [s["content"] for part in kept[-1]["parts"] for s in part["quotes"]] == as_read
 
 
 async def test_a_failing_embedding_model_ends_the_question_with_an_error_and_keeps_no_answer(client: AsyncClient):

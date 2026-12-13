@@ -33,6 +33,11 @@ MEANING_ONLY = SettingsForTests(meaning_only=True)
 # ---------- datamarking off ----------
 
 
+def _the_one_sentence_given(text: str) -> str:
+    """The context block of a prompt whose one sentence given, of a page's text, reads `text`."""
+    return f'<page>\n<passage>\n<sentence id="1">\n{text}\n</sentence>\n</passage>\n</page>'
+
+
 def test_without_datamarking_the_prompt_is_the_same_but_for_the_paragraph_on_the_marker():
     assert MARKER in DATAMARKING_PARAGRAPH and MARKER not in WITHOUT_DATAMARKING_TEMPLATE
     paragraphs = SYSTEM_PROMPT_TEMPLATE.split("\n\n")
@@ -47,7 +52,7 @@ async def test_without_datamarking_the_passages_and_earlier_exchanges_reach_the_
 
         _, [second] = await ask_writing(client, token, session_id, "And when does it close?", ["At five."])
 
-    assert first[0].content == WITHOUT_DATAMARKING_TEMPLATE.format(context='<sentence id="1">\nhandbook text\n</sentence>')
+    assert first[0].content == WITHOUT_DATAMARKING_TEMPLATE.format(context=_the_one_sentence_given("handbook text"))
     assert [m.content for m in second[1:]] == ["When does it open?", "It opens at nine.", "And when does it close?"]
 
 
@@ -56,9 +61,7 @@ async def test_with_datamarking_as_installed_the_passages_are_marked(client: Wik
 
     _, [messages] = await ask_writing(client, token, session_id, "When does it open?", ["It opens at nine [1]."])
 
-    assert messages[0].content == SYSTEM_PROMPT_TEMPLATE.format(
-        context=f'<sentence id="1">\nhandbook{MARKER}text\n</sentence>'
-    )
+    assert messages[0].content == SYSTEM_PROMPT_TEMPLATE.format(context=_the_one_sentence_given(f"handbook{MARKER}text"))
 
 
 # ---------- the content scan off ----------
