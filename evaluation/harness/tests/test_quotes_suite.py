@@ -568,3 +568,32 @@ def test_an_answer_the_wiki_ended_failed_for_another_cause_is_incorrect_and_the_
     assert (rows[("C02", 1)]["outcome"], rows[("C02", 1)]["rating"]) == ("failed", "incorrect")
     reranking = decision(decisions, "questions that failed because the reranking model did not answer")
     assert (reranking["repeat"], reranking["failed"]) == (False, [])
+
+
+def left_out(id, session, place, *, failed, repetition=1):
+    """The line the ask command keeps of a question it never asked, as the question `failed` of its chat session got
+    no answer in either attempt: no answer, and no question record."""
+    return {
+        "id": id, "table": "questions", "repetition": repetition, "asker": "newcomer", "hub": "H1",
+        "session": session, "place": place, "question": "?", "accepted": False, "outcome": "left_out",
+        "left_out": {"session": session, "failed": failed},
+        "record_id": None, "end": None, "found": None, "removed": None, "record_missing": False, "replayed": False,
+    }
+
+
+def test_a_question_left_out_gets_no_decision_and_is_listed_with_its_chat_session_and_repetition(tmp_path):
+    chat_session = {"session": "production", "repetition": 2}
+    lines = [
+        said("C01", *all_five(), place=1, **chat_session),
+        answer("C02", end="failed", found=(), place=2, failure={"cause": "answer_failed_or_stopped"}, **chat_session),
+        left_out("G02", "production", 3, failed="C02", repetition=2),
+    ]
+
+    status, decisions, rows = decided(tmp_path, lines, questions=COMPLEX)
+
+    assert sorted(rows) == [("C01", 2), ("C02", 2)]
+    assert decision(decisions, "questions left out")["left_out"] == [
+        {"id": "G02", "repetition": 2, "session": "production", "place": 3, "failed": "C02"}
+    ]
+    assert decision(decisions, "sentences given rebuilt")["answers"] == 2
+    assert status == 0

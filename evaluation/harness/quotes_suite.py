@@ -69,6 +69,8 @@ LOST_IN = {
 # The outcome of a question that failed because the reranking model did not answer, as the ask command tells it of
 # its answer (`failure`, asking.py): it has no rating and counts in no share, and its run is one to repeat.
 RERANKING_FAILURE = "reranking_model_failed"
+# The outcome the ask command keeps of a question it never asked (asking.py).
+LEFT_OUT = "left_out"
 # The fourth stage, the `lost_in` of a key element that is covered: its expected quote was shown, while every sentence
 # naming it was removed (`sentence_removed_for` gives why). No loss for the rating, as the quote still covers its
 # element; a loss for the second figure, the key elements covered by a verified sentence.
@@ -260,6 +262,9 @@ def quotes_suite(asked: Path, *, questions_path: Path | None = None) -> tuple[di
         line.get("found") and questions[line["id"]]["covered"] and not _usable(rebuilt, line) for line in lines
     ):
         raise SuiteRefused(f"{asked} holds no passages.json: run `passages` on it first")
+    # A question left out, as a question before it in its chat session failed twice, was never asked: no decision.
+    left_out = [line for line in lines if line.get("outcome") == LEFT_OUT]
+    lines = [line for line in lines if line.get("outcome") != LEFT_OUT]
     rows = [decide(line, questions[line["id"]], read["texts"], rebuilt) for line in lines]
 
     reranking_failures = [r for r in rows if r["outcome"] == RERANKING_FAILURE]
@@ -308,6 +313,21 @@ def quotes_suite(asked: Path, *, questions_path: Path | None = None) -> tuple[di
             "failed": [
                 {"id": r["id"], "repetition": r["repetition"], "session": r["session"], "place": r["place"]}
                 for r in reranking_failures
+            ],
+        },
+        {
+            "criterion": "questions left out, a question before them in their chat session having failed twice "
+            "(every repetition): rated nowhere",
+            "passed": None,
+            "left_out": [
+                {
+                    "id": line["id"],
+                    "repetition": line["repetition"],
+                    "session": line.get("session"),
+                    "place": line.get("place"),
+                    "failed": (line.get("left_out") or {}).get("failed"),
+                }
+                for line in left_out
             ],
         },
     ]
