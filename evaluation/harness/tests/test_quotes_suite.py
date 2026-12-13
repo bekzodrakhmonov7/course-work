@@ -323,6 +323,8 @@ hub = "H1"
 language = "en"
 covered = true
 category = "several_pages"
+session = "production"
+place = 1
 sources = ["P1-03", "A1-02"]
 question = "How do I get write access to production during an incident?"
 key_elements = ["never by default", "break-glass", "the on-call lead", "the incident number", "one hour"]
@@ -597,3 +599,30 @@ def test_a_question_left_out_gets_no_decision_and_is_listed_with_its_chat_sessio
     ]
     assert decision(decisions, "sentences given rebuilt")["answers"] == 2
     assert status == 0
+
+
+def test_each_decision_carries_its_category_or_guarding_kind_its_chat_session_and_its_place(tmp_path):
+    chat_session = {"session": "production"}
+    lines = [
+        said("C01", *all_five(), place=1, **chat_session),
+        said("C02", verified("After six weeks.", quote(1, WEEKS)), place=2, **chat_session),
+        answer("G02", end="not_found", reason="unanswered", found=(), place=3, **chat_session),
+        said("G01", verified("After six weeks.", quote(1, WEEKS))),
+    ]
+
+    rows = rated(tmp_path, lines, questions=COMPLEX)
+
+    carried = {id: (r["category"], r["guarding_kind"], r["session"], r["place"]) for (id, _), r in rows.items()}
+    assert carried == {
+        "C01": ("several_pages", None, "production", 1),
+        "C02": ("follow_up", None, "production", 2),
+        # A guarding question is marked by its kind and belongs to no category.
+        "G02": (None, "follow_up_not_answered", "production", 3),
+        "G01": (None, "covered_in_part", None, None),
+    }
+
+
+def test_a_question_of_the_frozen_set_has_no_category_no_guarding_kind_and_no_chat_session_of_the_file(tmp_path):
+    row = rated(tmp_path, [answer(quotes=[quote(1, WEEKS)])])[("Q01", 1)]
+
+    assert (row["category"], row["guarding_kind"], row["session"], row["place"]) == (None, None, None, None)

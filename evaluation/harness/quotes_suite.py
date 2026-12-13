@@ -169,10 +169,14 @@ def decide(line: dict, question: dict, texts: dict, rebuilt: dict) -> dict:
     rebuild = rebuilt.get(key_of(line))
     shown = [{"number": q["number"], "text": q["content"]} for q in line.get("references") or []]
     removed = Counter(r["reason"] for r in line.get("removed") or [])
+    guarding = question.get("guarding_kind")
     row = {
         "id": line["id"],
         "repetition": line["repetition"],
         "hub": line["hub"],
+        # A guarding question has a guarding kind and belongs to no category.
+        "category": None if guarding else question.get("category"),
+        "guarding_kind": guarding,
         "session": line.get("session"),
         "place": line.get("place"),
         "covered": question["covered"],
