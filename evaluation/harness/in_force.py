@@ -59,8 +59,8 @@ MODEL_OF_LIMIT = {"relevance": "reranking", "checking": "verification"}
 KEPT = ("in_force_at", "named_settings", "named_settings_before", "wiki_wide_settings", "limits")
 # What the file is told once the settings are in force, by the command that did it, and `ask --in-force` keeps too
 # where the file holds it: that the search index was rebuilt and when the rebuild's work was done
-# (search_index_rebuild.py).
-ALSO_KEPT = ("rebuild",)
+# (search_index_rebuild.py), and the result of the check of the expected quotes made after it (expected_quotes.py).
+ALSO_KEPT = ("rebuild", "expected_quotes_check")
 # What of it must be in force still when a run is gone on with (`ask --resume`).
 COMPARED = ("wiki_wide_settings", "limits")
 

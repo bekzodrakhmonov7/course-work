@@ -551,7 +551,37 @@ def test_a_run_sets_its_settings_and_limits_and_its_folder_holds_them_the_commit
     assert containers.statements() == ["DELETE FROM answer_memory"] * 2
 
 
-def test_a_run_with_a_rebuild_keeps_the_passage_overlap_before_and_after_and_when_the_rebuilds_work_was_done(
+RELEASES = "00000000-0000-0000-0000-000000000001"
+# A question file whose one answerable question has two expected quotes for its key element, and the passages the
+# installation stores of the page it names once they are cut anew: one of the two is a sentence of them still.
+CHECKED = """
+[[questions]]
+id = "Q01"
+covered = true
+source = "P1-01"
+key_elements = ["every two weeks"]
+evidence = ["every two weeks"]
+expected_quotes = [["We release every two weeks.", "Releases: We release every two weeks."]]
+"""
+CUT_ANEW = [{"item": "P1-01", "texts": ["Welcome. We release every two weeks.", "Ask the release manager."]}]
+
+
+def expected_quotes_checked(tmp_path, set_for_the_run, stored: list[dict] = CUT_ANEW) -> int:
+    """The check of the expected quotes of `CHECKED` against the passages `stored`, read by an invented psql, told
+    to the file `settings --out` wrote: its exit code."""
+    load = tmp_path / "load-checked"
+    load.mkdir()
+    (load / "identifiers.json").write_text(json.dumps({"items": {"P1-01": {"page_id": RELEASES}}}), encoding="utf-8")
+    (tmp_path / "checked.toml").write_text(CHECKED, encoding="utf-8")
+    psql = tmp_path / "passages.py"
+    psql.write_text(f"print({json.dumps(stored)!r})\n", encoding="utf-8")
+    return harness.main(
+        ["expected-quotes", "--load", str(load), "--questions", str(tmp_path / "checked.toml"), "--check",
+         "--in-force", str(set_for_the_run), "--psql", f'"{sys.executable}" "{psql}"']
+    )
+
+
+def test_a_run_with_a_rebuild_keeps_the_overlap_before_and_after_when_the_rebuilds_work_was_done_and_the_check(
     tmp_path, installation
 ):
     set_for_the_run = tmp_path / "in_force.json"
@@ -561,9 +591,10 @@ def test_a_run_with_a_rebuild_keeps_the_passage_overlap_before_and_after_and_whe
          "--out", str(set_for_the_run)]
     )
     rebuilt_code = harness.main(["rebuild-search-index", "--in-force", str(set_for_the_run)])
+    checked_code = expected_quotes_checked(tmp_path, set_for_the_run)
     code, run = asked(tmp_path, Containers(tmp_path), "--in-force", str(set_for_the_run))
 
-    assert (set_code, rebuilt_code, code) == (0, 0, 0)
+    assert (set_code, rebuilt_code, checked_code, code) == (0, 0, 0, 0)
     # The rebuild was started with the run's passage overlap in force, and before any question of the run.
     assert installation.rebuilds == [{**INDEXING, "passage_overlap_tokens": 0}]
     assert len(installation.records) == 2
@@ -573,6 +604,34 @@ def test_a_run_with_a_rebuild_keeps_the_passage_overlap_before_and_after_and_whe
     assert set(run["rebuild"]) == {"started_at", "versions", "work_done_at"}
     assert run["rebuild"]["versions"] == 412
     assert run["in_force_at"] <= run["rebuild"]["started_at"] <= run["rebuild"]["work_done_at"] <= run["started"]
+    check = run["expected_quotes_check"]
+    assert (check["passed"], check["refused"]) == (True, [])
+    assert check["questions"] == str(tmp_path / "checked.toml")
+    assert check["noted"] == [
+        "Q01: 'Releases: We release every two weeks.' is no sentence of the current version of P1-01"
+    ]
+    assert run["rebuild"]["work_done_at"] <= check["checked_at"] <= run["started"]
+
+
+def test_the_check_of_the_expected_quotes_fails_after_a_rebuild_that_cut_their_sentences_otherwise(
+    tmp_path, installation, capsys
+):
+    set_for_the_run = tmp_path / "in_force.json"
+    harness.main(["settings", "--relevance-limit", "0.31", "--checking-limit", "0.62", "--out", str(set_for_the_run)])
+    harness.main(["rebuild-search-index", "--in-force", str(set_for_the_run)])
+    capsys.readouterr()
+
+    code = expected_quotes_checked(
+        tmp_path, set_for_the_run, [{"item": "P1-01", "texts": ["Welcome. We release", "every two weeks."]}]
+    )
+
+    # The command of a run stops at a check that ends so; what the check found is listed.
+    assert code == 1
+    assert capsys.readouterr().err.splitlines() == [
+        "Q01: none of the expected quotes of key element 1 ('every two weeks') is a sentence of the current version "
+        "of P1-01: 'We release every two weeks.', 'Releases: We release every two weeks.'"
+    ]
+    assert json.loads(set_for_the_run.read_text(encoding="utf-8"))["expected_quotes_check"]["passed"] is False
 
 
 def test_a_run_that_names_no_file_of_what_is_in_force_is_asked_as_before_and_still_says_where_its_models_ran(

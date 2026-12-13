@@ -55,7 +55,7 @@ class FakePsql:
         return json.dumps([{"item": item, "texts": self.stored[item]} for item in asked], indent=1) + "\n"
 
 
-def command(tmp_path, *, check=False, questions=QUESTIONS, psql=None):
+def command(tmp_path, *, check=False, questions=QUESTIONS, psql=None, in_force=None):
     (tmp_path / "load").mkdir(exist_ok=True)
     (tmp_path / "load" / "identifiers.json").write_text(json.dumps(IDENTIFIERS), encoding="utf-8")
     (tmp_path / "questions.toml").write_text(questions, encoding="utf-8")
@@ -65,6 +65,7 @@ def command(tmp_path, *, check=False, questions=QUESTIONS, psql=None):
         out=str(tmp_path / "proposal"),
         check=check,
         psql="psql -c",
+        in_force=in_force and str(in_force),
     )
     return run_command(args, run=psql or FakePsql())
 
@@ -279,6 +280,58 @@ def test_the_check_refuses_a_file_whose_expected_quotes_are_of_the_wrong_shape(t
 
     assert command(tmp_path, check=True, questions=wrong) == 1
     assert "Q30: 0 expected_quotes entries for 1 key elements" in capsys.readouterr().err
+
+
+# The result of the check, for the run folder -------------------------------------------------------------------------
+
+
+def told(tmp_path, questions: str) -> tuple[int, dict]:
+    """The check of `questions` given the file `settings --out` wrote for a run: its exit code, and what the file
+    says afterwards."""
+    file = tmp_path / "in_force.json"
+    file.write_text(json.dumps({"limits": {"relevance": {"limit": 0.31}}}), encoding="utf-8")
+
+    code = command(tmp_path, check=True, questions=questions, in_force=file)
+
+    return code, json.loads(file.read_text(encoding="utf-8"))
+
+
+def test_the_check_tells_the_file_of_what_is_in_force_that_it_passed_and_what_it_noted(tmp_path):
+    approved = APPROVED.replace(
+        "KV-340, Lifetime  = 15 years.", "KV-340, Lifetime = 15 years. KV-340, Battery = lithium."
+    )
+
+    code, written = told(tmp_path, approved)
+
+    assert code == 0
+    check = written["expected_quotes_check"]
+    assert set(check) == {"checked_at", "questions", "passed", "refused", "noted"}
+    assert (check["passed"], check["refused"]) == (True, [])
+    assert check["noted"] == ["Q01: 'Ask Ana' is no sentence of the current version of P1-03"]
+    assert check["questions"] == str((tmp_path / "questions.toml").resolve())
+    # The file says all it said before.
+    assert written["limits"] == {"relevance": {"limit": 0.31}}
+
+
+def test_the_check_tells_the_file_every_key_element_it_refused(tmp_path):
+    code, written = told(tmp_path, APPROVED)
+
+    assert code == 1
+    assert written["expected_quotes_check"]["passed"] is False
+    assert written["expected_quotes_check"]["refused"] == [
+        "Q30: none of the expected quotes of key element 1 ('15 years') is a sentence of the current version of "
+        "A3-01: 'KV-340, Lifetime  = 15 years.'"
+    ]
+
+
+def test_the_check_tells_the_file_of_expected_quotes_of_the_wrong_shape_as_refused(tmp_path):
+    wrong = APPROVED.replace('expected_quotes = [["KV-340, Lifetime  = 15 years."]]', "expected_quotes = []")
+
+    code, written = told(tmp_path, wrong)
+
+    assert code == 1
+    assert written["expected_quotes_check"]["passed"] is False
+    assert written["expected_quotes_check"]["refused"] == ["Q30: 0 expected_quotes entries for 1 key elements"]
 
 
 def test_evidence_in_one_sentence_makes_that_sentence_the_expected_quote():
