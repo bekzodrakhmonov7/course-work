@@ -53,7 +53,12 @@ class IndexFinding:
 
 LEAVE = passage(0, "Leave is 25 days a year. Ask your lead.")
 LUNCH = passage(1, "Ask your lead. Lunch is at noon. The office opens at nine.")
-SCORES = {"Lunch is at noon.": 0.9, "Leave is 25 days a year.": 0.7, "Ask your lead.": 0.4, "The office opens at nine.": 0.2}
+SCORES = {
+    "Lunch is at noon.": 0.9,
+    "Leave is 25 days a year.": 0.7,
+    "Ask your lead.": 0.4,
+    "The office opens at nine.": 0.2,
+}
 
 
 async def test_the_sentences_given_are_the_best_of_the_passages_found_each_with_its_quote_number_passage_and_score():
@@ -189,38 +194,100 @@ async def test_asked_again_with_what_a_question_record_keeps_the_module_gives_wh
     assert numbered == [(q["number"], q["text"]) for q in record.quotes]
     # The search looks in the chat session's hub alone, whatever hub it is asked of, and finds nothing for nobody.
     elsewhere = await given_for(index, reranking, **asked, hub=uuid.UUID(other_hub_id), chat_session=record.session_id)
-    nobody = await given_for(index, reranking, question=question, earlier_questions=[], numbers=numbers, hub=record.hub_id)
+    nobody = await given_for(
+        index, reranking, question=question, earlier_questions=[], numbers=numbers, hub=record.hub_id
+    )
     assert (list(elsewhere.found), list(nobody.found)) == ([], [])
+
+
+async def test_an_answer_is_given_as_many_sentences_as_the_assistants_wiki_wide_setting_says(client: WikiClient):
+    """Over the HTTP API, with room in the prompt for every sentence found: the number set by a system administrator
+    is the number given, not the wiki's default."""
+    await add_first_system_administrator(client, "number@test.com")
+    token = await login(client, "number@test.com")
+    hub_id, _ = await add_indexed_page(client, token, "Notes", "|".join(f"note {i} of the office" for i in range(4)))
+    session_id = await start_session(client, token, hub_id)
+    found = await client.search_index.search("note", [uuid.UUID(hub_id)])
+    best_first = [p.text for p in reversed(found)]
+    ranked(client, *best_first)
+    await set_assistant(client, auth_header(token), sentences_given=2)
+    client.providers.local.answering.answer = NAMING_EVERY_PASSAGE
+
+    answered = await client.post(
+        f"/chat/sessions/{session_id}/messages", headers=auth_header(token), json={"content": "note"}
+    )
+
+    assert answered.status_code == 200, answered.text
+    assert len(found) == 4
+    # Of the four sentences found the two best are given: the prompt holds them, and the record keeps their scores.
+    prompt, _ = client.providers.local.answering.received
+    assert [(int(n), unmarked(text)) for n, text in SENTENCE_IN_THE_PROMPT.findall(prompt)] == [
+        (1, best_first[0]),
+        (2, best_first[1]),
+    ]
+    [record] = await records(client)
+    assert record.reranking_scores == [1.0, 0.99]
+    assert [(q["number"], q["text"]) for q in record.quotes] == [(1, best_first[0]), (2, best_first[1])]
 
 
 # ---------- the script that measures the relevance limit asks it ----------
 
 
-async def test_the_script_that_measures_the_relevance_limit_reads_each_questions_best_score_of_the_module(monkeypatch):
-    """The script's corpus stands in: its search index finds what the test says, and no model is called."""
-    index, reranking = IndexFinding(LEAVE, LUNCH), FakeRerankingModel(SCORES)
-    nothing = IndexFinding()
-    used = iter([index, nothing])
+def test_the_script_that_measures_the_relevance_limit_prints_each_questions_best_score_as_the_module_gives_it(
+    monkeypatch, capsys
+):
+    """The script run as from the terminal. Its corpus, its questions and its embedding model stand in: the search
+    index finds what the test says for each question in turn, and no model is called."""
+    lunch = not_found.Question("answered", "en", "When is lunch?")
+    moons = not_found.Question("unrelated", "en", "How many moons does Jupiter have?")
+    vpn = not_found.Question("unanswered", "en", "Which VPN client do I install?")
+    reranking = FakeRerankingModel(SCORES)
+    indexes = [IndexFinding(LEAVE, LUNCH), IndexFinding(), IndexFinding(passage(2, "The office opens at nine."))]
+    loaded = []
 
     @asynccontextmanager
     async def corpus(model, database):
+        loaded.append((model, database))
         giver = SimpleNamespace(reranking_model=lambda: SimpleNamespace(model=reranking))
-        yield _Searching(used), giver, None, SimpleNamespace(id=HUB), None
+        yield _Searching(iter(indexes)), giver, None, SimpleNamespace(id=HUB), None
 
     monkeypatch.setattr(relevance_limit, "indexed_corpus", corpus)
-    lunch = not_found.Question("answered", "en", "When is lunch?")
-    moons = not_found.Question("unrelated", "en", "How many moons does Jupiter have?")
+    monkeypatch.setattr(relevance_limit, "embedding_model", lambda: "the embedding model")
+    monkeypatch.setattr(relevance_limit, "load_questions", lambda: [lunch, moons, vpn])
 
-    results = await relevance_limit._measure("the embedding model", [lunch, moons])
+    status = relevance_limit.main()
 
-    # The best score as the relevance limit reads it; none where the passages found hold no sentence.
-    assert results == [(lunch, 0.9), (moons, None)]
+    # The best score as the relevance limit reads it, none where the passages found hold no sentence; then the limit.
+    assert (status, capsys.readouterr().out.splitlines()) == (
+        0,
+        [
+            "Reranking model: BAAI/bge-reranker-v2-m3 of reranking at http://127.0.0.1:8081",
+            "kind        lang    best  question",
+            "answered    en    0.9000  When is lunch?",
+            "unrelated   en         -  How many moons does Jupiter have?",
+            "unanswered  en    0.2000  Which VPN client do I install?",
+            "",
+            "Questions each candidate limit ends, rightly (no answer in the corpus) and wrongly (an answer in it):",
+            " limit  en rightly    en wrongly    lt rightly    lt wrongly",
+            # A limit of 0.2 or less ends only the question that found no sentence; none ends the one with an answer.
+            *(f"  {limit}  1/2  50%      0/1   0%      -             -" for limit in ("0.01", "0.02", "0.05")),
+            *(f"  {limit}  1/2  50%      0/1   0%      -             -" for limit in ("0.10", "0.20")),
+            *(f"  {limit}  2/2 100%      0/1   0%      -             -" for limit in ("0.30", "0.40", "0.50", "0.60")),
+            *(f"  {limit}  2/2 100%      0/1   0%      -             -" for limit in ("0.70", "0.80", "0.90")),
+            "",
+            "Highest limit that ends no question with an answer: limit = 0.9000, as the relevance limit on the "
+            "providers page",
+        ],
+    )
+    assert loaded == [("the embedding model", "relevance_limit_measurement")]
     # Each question as it was asked, of the corpus's hub, for nobody and in no chat session.
-    assert index.searched == [("When is lunch?", [HUB], None, None)]
-    assert nothing.searched == [("How many moons does Jupiter have?", [HUB], None, None)]
-    assert reranking.asked == [
-        ("When is lunch?", ["Leave is 25 days a year.", "Ask your lead.", "Lunch is at noon.", "The office opens at nine."])
+    assert [index.searched for index in indexes] == [
+        [("When is lunch?", [HUB], None, None)],
+        [("How many moons does Jupiter have?", [HUB], None, None)],
+        [("Which VPN client do I install?", [HUB], None, None)],
     ]
+    cut = ["Leave is 25 days a year.", "Ask your lead.", "Lunch is at noon.", "The office opens at nine."]
+    assert reranking.asked == [("When is lunch?", cut), ("Which VPN client do I install?", cut[-1:])]
 
 
 class _Searching:
