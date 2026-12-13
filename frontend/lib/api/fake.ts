@@ -519,6 +519,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     assistant: {
       chat_exchanges_sent: 3,
       sentences_given: 10,
+      neighbours_each_side: 0,
       prompt_max_tokens: 16500,
       question_max_chars: 2000,
       answer_first_token_wait_seconds: 120,

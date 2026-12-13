@@ -20,6 +20,13 @@ const FIELDS: WholeNumberField<keyof AssistantSettings>[] = [
     unit: "sentences",
   },
   {
+    name: "neighbours_each_side",
+    label: "Neighbours to each side",
+    description: "The sentences next to each of them in its passage, given with it; 0 for none.",
+    unit: "sentences",
+    bounds: "0 to 3",
+  },
+  {
     name: "prompt_max_tokens",
     label: "Prompt token budget",
     description: "Over it the oldest exchanges, then the worst sentences, are left out.",
@@ -58,7 +65,8 @@ export function AssistantSection() {
           save={(api, values) => api.assistant.set(values)}
           sentence={(a) =>
             `With a question of up to ${a.question_max_chars} characters the answering model is given ` +
-            `${howMany(a.sentences_given, "sentence")} and ` +
+            `${howMany(a.sentences_given, "sentence")}, each with ` +
+            `${a.neighbours_each_side === 0 ? "no neighbour" : `${howMany(a.neighbours_each_side, "neighbour")} to each side`}, and ` +
             `${a.chat_exchanges_sent === 0 ? "no earlier exchange" : `the last ${howMany(a.chat_exchanges_sent, "exchange")}`}, ` +
             `within ${a.prompt_max_tokens} tokens. Its first token is waited for ` +
             `${howMany(a.answer_first_token_wait_seconds, "second")}, each one after ` +
