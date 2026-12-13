@@ -104,6 +104,17 @@ def test_the_dry_run_prints_the_chain_of_a_run_with_the_cloud_model_in_order_and
     assert lines[12].startswith(f"{HARNESS} summary <B1local-quotes> <B1cloud-quotes> --out {tmp_path / 'runs'}")
 
 
+def test_a_run_names_the_neighbours_to_each_side_as_any_wiki_wide_setting_of_the_run(tmp_path):
+    lines = chain(tmp_path, "--setting", "neighbours_each_side=1")
+
+    settings = lines[3]
+    assert link(settings) == "settings"
+    assert "--setting passage_overlap_tokens=0 --setting neighbours_each_side=1" in settings
+    # The file its settings are written to is the one every asking keeps in its run folder, read by the rebuild.
+    in_force = settings.split("--out ")[1].split()[0]
+    assert f"--in-force {in_force}" in lines[4] and link(lines[6]) == "sentences-given"
+
+
 def test_without_the_cloud_model_the_run_asks_the_local_model_alone_and_needs_no_anthropic_key(tmp_path):
     lines = chain(tmp_path, "--repetitions", "3")
 
