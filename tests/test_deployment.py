@@ -28,12 +28,19 @@ DEVELOPMENT = "compose.development.yaml"
 DEMONSTRATION = "compose.demo.yaml"
 # An overlay on the demonstration: the test build, whose API and worker take the settings for tests only.
 TEST_BUILD = "compose.test.yaml"
+# An overlay on the production or the development file: the machine's GPUs to the local model runtime and to the
+# reranking and checking services.
+GPU_TO_ALL_THREE = "compose.gpu.yaml"
+# An overlay on either too: the GPUs to the local model runtime alone, with its settings for a GPU of 8 GB.
+GPU_TO_THE_RUNTIME = "compose.gpu-runtime.yaml"
 
 # Every project the rules are asked of: its name here, and the files Docker Compose is given, in order.
 PROJECTS: dict[str, tuple[str, ...]] = {
     "production": (PRODUCTION,),
     "demonstration": (PRODUCTION, DEMONSTRATION),
     "test build": (PRODUCTION, DEMONSTRATION, TEST_BUILD),
+    "the GPU to all three": (PRODUCTION, GPU_TO_ALL_THREE),
+    "the GPU to the runtime alone": (PRODUCTION, GPU_TO_THE_RUNTIME),
 }
 
 # The ports reachable from outside a container, by project and service: (the machine's address, the port). An empty
@@ -43,6 +50,9 @@ PUBLISHED: dict[str, dict[str, set[tuple[str, str]]]] = {
     # One port more: the mail catcher's screen, on the machine's own address only.
     "demonstration": {"proxy": {("", "80"), ("", "443")}, "mailpit": {("127.0.0.1", "8025")}},
     "test build": {"proxy": {("", "80"), ("", "443")}, "mailpit": {("127.0.0.1", "8025")}},
+    # Giving the GPU publishes nothing more.
+    "the GPU to all three": {"proxy": {("", "80"), ("", "443")}},
+    "the GPU to the runtime alone": {"proxy": {("", "80"), ("", "443")}},
 }
 
 # The only services that may be on a network with a way out.
@@ -115,6 +125,18 @@ DEFAULT_LIMITS: dict[str, tuple[int, float]] = {
     "checking": (2 * GB, 2),
 }
 
+# What the local model runtime is told where it alone has the GPU, as measured on a GPU of 8 GB: with these the
+# answering model, at the context the wiki asks for, runs wholly on the GPU, and the embedding model stays loaded
+# beside it.
+RUNTIME_SETTINGS_FOR_A_GPU_OF_8_GB = {
+    "OLLAMA_FLASH_ATTENTION": "1",
+    "OLLAMA_KV_CACHE_TYPE": "q8_0",
+    "OLLAMA_NUM_PARALLEL": "1",
+    "OLLAMA_MAX_LOADED_MODELS": "2",
+    "LLAMA_ARG_FIT_TARGET": "0",
+    "OLLAMA_KEEP_ALIVE": "-1",
+}
+
 
 def _compose_is_missing() -> str | None:
     """Why the configuration cannot be rendered here, or None when it can."""
@@ -177,6 +199,16 @@ def long_running(services: dict[str, dict]) -> dict[str, dict]:
 
 def secrets_of(service: dict) -> set[str]:
     return {secret["source"] for secret in service.get("secrets", [])}
+
+
+def given_the_gpu(services: dict[str, dict]) -> set[str]:
+    """The services a GPU of the machine is kept for."""
+    return {
+        name
+        for name, service in services.items()
+        for device in service.get("deploy", {}).get("resources", {}).get("reservations", {}).get("devices", [])
+        if "gpu" in device.get("capabilities", [])
+    }
 
 
 def test_the_published_ports_are_exactly_those_named_for_the_project(project: str, services: dict[str, dict]) -> None:
@@ -551,3 +583,41 @@ def test_only_the_test_stage_writes_the_marker_and_an_image_built_without_a_stag
     assert writing.splitlines()[0].endswith("AS test-build")
     assert "test-build" not in stages[-1].splitlines()[0]
     assert "course_work/TEST_BUILD" in (ROOT / ".dockerignore").read_text(encoding="utf-8").splitlines()
+
+
+# ---------- the GPU ----------
+
+
+def test_the_gpu_can_be_given_to_the_runtime_alone_with_its_settings_for_a_gpu_of_8_gb() -> None:
+    production = render(PRODUCTION)["services"]
+
+    services = render(PRODUCTION, GPU_TO_THE_RUNTIME)["services"]
+
+    assert given_the_gpu(services) == {"ollama"}
+    assert services["ollama"]["environment"] == RUNTIME_SETTINGS_FOR_A_GPU_OF_8_GB
+    # Nothing else differs from production: the reranking and checking services stay on the processor, in TEI's image
+    # for it.
+    runtime = {key: value for key, value in services["ollama"].items() if key not in ("deploy", "environment")}
+    assert runtime == production["ollama"]
+    assert {name: service for name, service in services.items() if name != "ollama"} == {
+        name: service for name, service in production.items() if name != "ollama"
+    }
+
+
+def test_the_gpu_given_to_all_three_reaches_the_runtime_and_the_reranking_and_checking_services_as_before() -> None:
+    services = render(PRODUCTION, GPU_TO_ALL_THREE)["services"]
+
+    assert given_the_gpu(services) == {"ollama", *TEI_SERVICES}
+    # The two TEI services in TEI's image for a GPU; the runtime as it ships, with none of the settings for 8 GB.
+    for name in TEI_SERVICES:
+        assert ":cuda-" in services[name]["image"], name
+    assert not services["ollama"].get("environment")
+
+
+@pytest.mark.parametrize(
+    ("overlay", "given"), [(GPU_TO_THE_RUNTIME, {"ollama"}), (GPU_TO_ALL_THREE, {"ollama", *TEI_SERVICES})]
+)
+def test_either_way_of_giving_the_gpu_is_put_on_the_development_project_too(overlay: str, given: set[str]) -> None:
+    services = render(DEVELOPMENT, overlay)["services"]
+
+    assert given_the_gpu(services) == given

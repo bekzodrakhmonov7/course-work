@@ -1,0 +1,38 @@
+# Gives the machine's NVIDIA GPUs to Ollama alone, on top of compose.development.yaml or compose.production.yaml, with
+# the settings under which the default answering model runs wholly on a GPU of 8 GB. The reranking model and the
+# checking model stay on the processor, in the TEI image of the file below. For a GPU that has no room for all three:
+# with more room, compose.gpu.yaml. It needs what compose.gpu.yaml needs, so it is a separate file too:
+#
+#   docker compose -f compose.development.yaml -f compose.gpu-runtime.yaml up -d --wait
+#   make up GPU=runtime                                                           (the production project)
+#
+# The settings, each as measured on a GPU of 8 GB that also draws the desktop, with qwen3:8b at the context the wiki
+# asks for (20,596 tokens):
+#
+#   OLLAMA_FLASH_ATTENTION=1      the context is kept at 8 bits only with it
+#   OLLAMA_KV_CACHE_TYPE=q8_0     the context at 8 bits: about 1.5 GiB of the GPU instead of about 2.6
+#   OLLAMA_NUM_PARALLEL=1         one context, not one for each of several requests at once
+#   OLLAMA_MAX_LOADED_MODELS=2    the answering model and the embedding model both stay loaded
+#   LLAMA_ARG_FIT_TARGET=0        the runtime keeps no margin of the GPU free: with its default about 1 GiB stays
+#                                 unused and 18% of the answering model goes to the processor
+#   OLLAMA_KEEP_ALIVE=-1          neither model is unloaded after five idle minutes
+#
+# The answering model then takes about 6.2 GiB of the GPU, and the runtime does not keep the embedding model there
+# beside it: asked for both, it unloads one for the other at every question. So the embedding model is kept on the
+# processor, where both stay loaded: `make embedding-on-processor MODEL=<name>` (Makefile).
+services:
+  ollama:
+    environment:
+      OLLAMA_FLASH_ATTENTION: "1"
+      OLLAMA_KV_CACHE_TYPE: "q8_0"
+      OLLAMA_NUM_PARALLEL: "1"
+      OLLAMA_MAX_LOADED_MODELS: "2"
+      LLAMA_ARG_FIT_TARGET: "0"
+      OLLAMA_KEEP_ALIVE: "-1"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
