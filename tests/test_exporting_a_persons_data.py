@@ -50,7 +50,7 @@ async def test_a_persons_export_holds_their_account_memberships_chats_records_an
     assert record["removed"] == []
     assert len(record["reranking_scores"]) >= 1
     assert record["reranking_model"] and record["checking_model"]
-    assert (record["from_memory"], record["model_answer"]) == (False, None)
+    assert (record["from_memory"], record["model_answer"], record["answer_cut"]) == (False, None, False)
     assert [(v["page_id"], v["hub_id"], v["version_number"]) for v in data["page_versions"]] == [
         (world.page, world.hub, 1)
     ]

@@ -76,6 +76,7 @@ RECORD_FIELDS = (
     "reranking_model",
     "checking_model",
     "from_memory",
+    "answer_cut",
 )
 # The notes the chat panel shows over the quotes of a removed sentence, and of a sentence left unchecked
 # (frontend/components/chat/answer-parts.tsx), as the visible answer holds them.

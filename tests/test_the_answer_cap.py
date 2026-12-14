@@ -180,3 +180,16 @@ async def test_an_answer_cut_at_the_cap_is_not_remembered(client: WikiClient):
 
     assert [record.from_memory for record in await records(client)] == [False, False]
 
+
+async def test_the_hub_administrator_reads_and_exports_that_an_answer_was_cut(client: WikiClient):
+    token, hub_id, _, session_id = await handbook_with_page(client, OPENS)
+    writing(client, [WHOLE, UNFINISHED], {"done_reason": "length"})
+    await asked(client, token, session_id)
+
+    records_of_the_hub = f"/hubs/{hub_id}/question-records"
+    [read] = (await client.get(records_of_the_hub, headers=auth_header(token))).json()["records"]
+    [exported] = (
+        await client.get(f"{records_of_the_hub}/export", headers=auth_header(token), params={"format": "json"})
+    ).json()
+
+    assert (read["answer_cut"], exported["answer_cut"]) == (True, True)
