@@ -12,7 +12,8 @@ from course_work.services.assistant_settings import PROMPT_MAX_TOKENS
 from .providers import KINDS, Provider
 from .tei import CheckingClient, RerankingClient
 
-# The tokens left beside the longest prompt for the answer, where a provider must be told how many its model holds.
+# The tokens left beside the longest prompt for the answer, where a provider must be told how many its model holds,
+# and the most tokens every answering model is asked to write of one answer.
 ANSWER_ROOM_TOKENS = 4096
 
 
@@ -74,6 +75,10 @@ def build_client(provider: Provider, model: str, use: Use | InstallationUse) -> 
         kwargs["reasoning"] = False
     if use is not Use.embedding and kind.llm_asked_for_usage:
         kwargs["stream_usage"] = True
+    # The answer ends within the room the prompt leaves it, whatever the provider: without a cap a model may write
+    # on for an hour, and an Ollama model past its context shifts it, losing the prompt.
+    if use is not Use.embedding:
+        kwargs[kind.llm_answer_cap_kwarg] = ANSWER_ROOM_TOKENS
     if use is not Use.embedding and kind.llm_context_kwarg:
         kwargs[kind.llm_context_kwarg] = (provider.prompt_max_tokens or PROMPT_MAX_TOKENS) + ANSWER_ROOM_TOKENS
     return _resolve_class(class_path)(**kwargs)
