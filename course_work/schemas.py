@@ -1005,6 +1005,8 @@ class QuestionRecordPublic(Schema):
     reranking_model: str | None
     checking_model: str | None
     from_memory: bool
+    # Whether the answer was cut at the most tokens its answering model is asked for.
+    answer_cut: bool
 
 
 class QuestionRecordsPage(Schema):
@@ -1202,6 +1204,9 @@ class ChatStreamEvent(Schema):
     grounded: bool | None = None
     # The `done` event's: the answer's model label, None where it has none.
     model: ModelLabel | None = None
+    # The `done` event's: whether the answer was cut at the most tokens its model is asked for, its last sentence
+    # shown only if finished.
+    cut: bool | None = None
 
 
 class ReindexResponse(Schema):

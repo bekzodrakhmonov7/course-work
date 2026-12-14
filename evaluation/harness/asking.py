@@ -78,6 +78,7 @@ RECORD_FIELDS = (
     "reranking_model",
     "checking_model",
     "from_memory",
+    "answer_cut",
 )
 # The field of a question record that marks each sentence given as chosen or neighbour, in the order of the quote
 # numbers, as `reranking_scores` keeps their scores (spec: complex questions, candidate 4). Kept with an answer only

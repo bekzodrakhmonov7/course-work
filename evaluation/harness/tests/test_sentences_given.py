@@ -288,3 +288,55 @@ def test_below_the_relevance_limit_the_record_must_keep_exactly_the_passages_fou
     line = record(end="not_found", reason="unrelated", model=None, references=[], found=[{"passage_id": "p1"}])
 
     assert "passages" in checked(line, REBUILT)["mismatches"][0]
+
+
+Q11_RECORD = [0.83603895, 0.056747057, 0.03579533]
+Q11_REBUILT = {
+    **REBUILT,
+    "given": [{**g, "score": s} for g, s in zip(REBUILT["given"], [0.8360388, 0.056746837, 0.03580663])],
+}
+
+
+def test_a_score_within_the_reranking_models_own_variation_matches():
+    # Q11 #2 of the baseline run again: 0.03579533 recorded, 0.03580663 rebuilt, the sentences the same.
+    assert checked(record(reranking_scores=Q11_RECORD), Q11_REBUILT)["mismatches"] == []
+
+
+@pytest.mark.parametrize("recorded", [0.7 * 1.01, 0.7 * 1.002])
+def test_a_score_differing_by_more_than_a_thousandth_of_itself_does_not_match(recorded):
+    mismatches = checked(record(reranking_scores=[0.9, recorded, 0.5]), REBUILT)["mismatches"]
+
+    assert len(mismatches) == 1 and "scores" in mismatches[0]
+
+
+def rebuilt_with_last_score(score):
+    return {**REBUILT, "given": [*REBUILT["given"][:2], {**REBUILT["given"][2], "score": score}]}
+
+
+@pytest.mark.parametrize("recorded, rebuilt", [(0.000009, 0.0), (0.0018986597, 0.0018986597 * 1.0009)])
+def test_a_score_near_0_matches_within_a_hundred_thousandth(recorded, rebuilt):
+    assert checked(record(reranking_scores=[0.9, 0.7, recorded]), rebuilt_with_last_score(rebuilt))["mismatches"] == []
+
+
+@pytest.mark.parametrize("recorded, rebuilt", [(0.00002, 0.0), (0.0019, 0.00193)])
+def test_a_score_near_0_beyond_a_hundred_thousandth_and_a_thousandth_of_itself_does_not_match(recorded, rebuilt):
+    mismatches = checked(record(reranking_scores=[0.9, 0.7, recorded]), rebuilt_with_last_score(rebuilt))["mismatches"]
+
+    assert len(mismatches) == 1 and "scores" in mismatches[0]
+
+
+def test_a_quoted_sentence_moved_to_another_place_does_not_match_whatever_the_scores():
+    reordered = {**REBUILT, "given": [REBUILT["given"][1], REBUILT["given"][0], REBUILT["given"][2]]}
+
+    mismatches = checked(record(reranking_scores=[0.7, 0.9, 0.5]), reordered)["mismatches"]
+
+    assert len(mismatches) == 1 and "quote 2" in mismatches[0]
+
+
+def test_a_quoted_sentence_changed_does_not_match_whatever_the_scores():
+    other = {**REBUILT, "given": [REBUILT["given"][0], {**REBUILT["given"][1], "text": "Lunch is at noon."},
+                                   REBUILT["given"][2]]}
+
+    mismatches = checked(record(), other)["mismatches"]
+
+    assert len(mismatches) == 1 and "quote 2" in mismatches[0]

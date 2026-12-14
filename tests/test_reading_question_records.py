@@ -93,6 +93,7 @@ async def test_neither_the_asker_nor_the_chat_session_nor_a_time_of_day_is_serve
         "reranking_model",
         "checking_model",
         "from_memory",
+        "answer_cut",
     }
     assert "T" not in record["asked_on"] and ":" not in record["asked_on"]
     assert session_id not in str(record)

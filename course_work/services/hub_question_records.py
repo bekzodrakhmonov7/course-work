@@ -80,6 +80,8 @@ class ServedRecord:
     reranking_model: str | None
     checking_model: str | None
     from_memory: bool
+    # Whether the answer was cut at the most tokens its answering model is asked for.
+    answer_cut: bool
 
 
 @dataclass(frozen=True)
@@ -192,6 +194,7 @@ def _served(record: QuestionRecord, pages: dict, attachments: dict) -> ServedRec
         reranking_model=record.reranking_model,
         checking_model=record.checking_model,
         from_memory=record.from_memory,
+        answer_cut=record.answer_cut,
     )
 
 

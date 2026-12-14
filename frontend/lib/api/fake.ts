@@ -318,6 +318,7 @@ export function fakeQuestionRecord(overrides: Partial<QuestionRecordPublic> = {}
     reranking_model: "local-reranking",
     checking_model: "local-checking",
     from_memory: false,
+    answer_cut: false,
     ...overrides,
   };
 }

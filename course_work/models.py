@@ -1093,6 +1093,9 @@ class QuestionRecord(Base):
     # Whether the answer was replayed from answer memory, without the answering or checking model; false in a record
     # made before answers were remembered.
     from_memory: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    # Whether the answer was cut at the most tokens its answering model is asked for (`ANSWER_ROOM_TOKENS`), its last
+    # sentence shown only if finished; false in a record made before answers were cut there.
+    answer_cut: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
 
 
 class AnswerMemoryEntry(Base):

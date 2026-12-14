@@ -311,6 +311,7 @@ def record(record_id, question, answer, end="answered"):
         "checking_model": "mdeberta-xnli",
         "from_memory": False,
         "model_answer": None,
+        "answer_cut": False,
     }
 
 
@@ -432,7 +433,7 @@ def test_an_answer_that_ended_not_found_is_seen_as_its_sentence_alone(tmp_path):
     assert line["references"] == []
     # The answering model's own words, kept apart in its record, are its sentences before checking.
     assert line["model_sentences"] == "The pages do not say."
-    assert line["from_memory"] is False
+    assert (line["from_memory"], line["answer_cut"]) == (False, False)
 
 
 def test_the_records_are_taken_from_each_askers_own_export_once_at_the_end_and_matched_by_chat_session(tmp_path):
@@ -1282,7 +1283,7 @@ AS_ASKED = {"id", "table", "repetition", "asker", "hub", "question", "asked_at",
 OF_ITS_RECORD = {"record_id", "end", "reason", "found", "named", "invented", "search_ms", "first_words_ms"} | {
     *("total_ms", "tokens_in", "tokens_out", "provider", "location", "model", "prompt_version", "removed"),
     *("reranking_scores", "reranking_model", "checking_model", "from_memory", "model_sentences", "record_missing"),
-    "replayed",
+    *("replayed", "answer_cut"),
 }
 
 

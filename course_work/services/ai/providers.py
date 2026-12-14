@@ -65,6 +65,8 @@ class Kind:
     # would otherwise choose: Ollama's own default is smaller than the prompt may be, and it cuts a longer prompt
     # from the start, the instructions first.
     llm_context_kwarg: str | None = None
+    # The argument that sets the most tokens its answering model writes of one answer.
+    llm_answer_cap_kwarg: str = "max_tokens"
 
 
 KINDS: dict[str, Kind] = {
@@ -82,12 +84,14 @@ KINDS: dict[str, Kind] = {
         embedding_class_path="langchain_google_genai:GoogleGenerativeAIEmbeddings",
         llm_key_kwarg="google_api_key",
         embedding_key_kwarg="google_api_key",
+        llm_answer_cap_kwarg="max_output_tokens",
     ),
     "ollama": Kind(
         llm_class_path="langchain_ollama:ChatOllama",
         embedding_class_path="langchain_ollama:OllamaEmbeddings",
         default_base_url="http://localhost:11434",
         llm_context_kwarg="num_ctx",
+        llm_answer_cap_kwarg="num_predict",
     ),
     # Hugging Face Text Embeddings Inference: one service holds one model, the reranking model or the checking model,
     # and the wiki talks to it itself (`tei`).

@@ -26,6 +26,7 @@ from course_work.models import (
     PageVersion,
 )
 from course_work.schemas import ChatSource, attachment_of
+from course_work.services.ai.factory import ANSWER_ROOM_TOKENS
 from course_work.services.search_index import Passage
 
 from .given import Given, Sentence
@@ -305,10 +306,23 @@ async def sources_of(session: AsyncSession, passages: list[Passage]) -> list[Cha
 @dataclass
 class Usage:
     """The tokens in and out of one request to the answering model, as its provider reported them: never estimated,
-    and None when it reported none or the answer was cut short before the model finished."""
+    and None when it reported none or the answer was cut short before the model finished. `cut`: the answer reached
+    the most tokens the model is asked for (`ANSWER_ROOM_TOKENS`) and ended there, unfinished."""
 
     tokens_in: int | None = None
     tokens_out: int | None = None
+    cut: bool = False
+
+
+# Why a provider says an answer ended at the most tokens it was asked for: Ollama's `done_reason`, Anthropic's
+# `stop_reason`, OpenAI's and Google's `finish_reason`, as their LangChain clients pass them on.
+_CUT = {("done_reason", "length"), ("stop_reason", "max_tokens"), ("finish_reason", "length"),
+        ("finish_reason", "MAX_TOKENS")}
+
+
+def _ended_at_the_cap(chunk) -> bool:
+    metadata = getattr(chunk, "response_metadata", None) or {}
+    return any(metadata.get(key) == reason for key, reason in _CUT)
 
 
 async def stream_answer(
@@ -328,7 +342,9 @@ async def stream_answer(
     `history` is every message of the chat session, the question asked now last; the model receives its last
     `exchanges` exchanges and that question. Once the model has finished, `usage` gets the tokens it reported.
     ModelTimedOut is raised when the model sends no text for `first_token_wait` seconds at first, or nothing for
-    `between_tokens_wait` seconds after its first text; the whole answer has no cap.
+    `between_tokens_wait` seconds after its first text. The answer ends at `ANSWER_ROOM_TOKENS` tokens, the most the
+    model is asked for: when its provider says it stopped there, or, should the model write on, at a part of text past
+    that many, each part at least a token; `usage.cut` then says so.
     With `datamarking` off (a setting for tests only) the prompt is sent unmarked (`_prompt`).
     Raises whatever reaching the model raises.
     """
@@ -338,6 +354,7 @@ async def stream_answer(
     # Chunks without text, such as the one naming only the role that OpenAI sends first, leave the first wait running.
     first_text_by = anyio.current_time() + first_token_wait
     texted = False
+    parts = 0
     while True:
         wait = between_tokens_wait if texted else first_text_by - anyio.current_time()
         try:
@@ -350,6 +367,8 @@ async def stream_answer(
             raise ModelTimedOut() from None
         if getattr(chunk, "usage_metadata", None):
             reported = add_usage(reported, chunk.usage_metadata)
+        if _ended_at_the_cap(chunk) and usage is not None:
+            usage.cut = True
         content = chunk.content if hasattr(chunk, "content") else str(chunk)
         # Some providers (e.g. Google Gemini) return content as a list of
         # content blocks: [{"type": "text", "text": "...", ...}]. Extract text.
@@ -360,8 +379,15 @@ async def stream_answer(
             )
         # A marker copied from the data never reaches the asker or the stored answer.
         content = unmarked(content)
+        if content and parts >= ANSWER_ROOM_TOKENS:
+            # A model that writes past its cap is given up; one that stops there still sends why, and its tokens.
+            await stream.aclose()
+            if usage is not None:
+                usage.cut = True
+            return
         if content:
             texted = True
+            parts += 1
             yield content
     if reported and usage is not None:
         usage.tokens_in, usage.tokens_out = reported["input_tokens"], reported["output_tokens"]

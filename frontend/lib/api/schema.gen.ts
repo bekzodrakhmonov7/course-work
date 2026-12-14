@@ -3526,6 +3526,8 @@ export interface components {
             checking_model: string | null;
             /** From Memory */
             from_memory: boolean;
+            /** Answer Cut */
+            answer_cut: boolean;
         };
         /**
          * QuestionRecordsPage

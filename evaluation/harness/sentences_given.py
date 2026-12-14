@@ -1,34 +1,34 @@
 """The sentences given, rebuilt (spec, "Sentences-given rebuild"): which sentences of the passages found the answering
 model was given, the chosen ones and their neighbours, for every answer of an ask run, with no change to the product.
 
-A question record cannot tell them alone. It keeps the reranking scores of the sentences given and marks each as
-chosen or neighbour, but not their texts; and once the answering model was asked, its `found` keeps only the passages
-that gave a sentence, so a sentence of a passage found that gave none is in no list of it. So a script given to
-Python in the API container, as the candidates script is (candidates.py), asks the assistant's own module of what the
-answering model is given (`course_work.services.rag.given`) again for the answer's question, as its asker in its own
-chat session, with the installation's search index and reranking model and the numbers of the run: the sentences
-given, the neighbours to each side and the passage overlap, as the run folder says the assistant's wiki-wide settings
-and those of indexing were in force for it (`numbers_of`; run.toml, kept there by `ask --in-force`), whatever the
-installation holds since. A run folder whose settings name no neighbours is of a run made before they were a
-setting, and is asked with none. Only a run folder that says nothing of what was in force is rebuilt with the
-numbers in force in the installation at the rebuild, which are those of its answers only while unchanged since the
-run; the file says which of the two it was.
+A question record cannot tell them alone. It keeps the reranking scores of the sentences given and marks each as chosen
+or neighbour, but not their texts; and once the answering model was asked, its `found` keeps only the passages that gave
+a sentence, so a sentence of a passage found that gave none is in no list of it. So a script given to Python in the API
+container, as the candidates script is (candidates.py), asks the assistant's own module of what the answering model is
+given (`course_work.services.rag.given`) again for the answer's question, as its asker in its own chat session, with the
+installation's search index and reranking model and the numbers of the run: the sentences given, the neighbours to each
+side and the passage overlap, as the run folder says the assistant's wiki-wide settings and those of indexing were in
+force for it (`numbers_of`; run.toml, kept there by `ask --in-force`), whatever the installation holds since. A run
+folder whose settings name no neighbours is of a run made before they were a setting, and is asked with none. Only a run
+folder that says nothing of what was in force is rebuilt with the numbers in force in the installation at the rebuild,
+which are those of its answers only while unchanged since the run; the file says which of the two it was.
 The module searches, cuts, deduplicates, reranks, chooses, adds the neighbours, orders and numbers as it did for the
 answer, and the script repeats none of its steps (spec "complex questions", "One place that knows what the answering
-model is given", "Candidate 4: more of the documentation for the answering model"). What the module cannot know
-again, the cut the prompt's limit made, is taken from the record: the module is told how many sentences survived it,
-as many as the record marks (of a record made before sentences had marks, as many as it keeps scores), once the
-answering model was asked, and makes the cut again (`Given.within`). The search reads one current index, unchanged
-since the run; the rebuild is then checked against the record (`checked`): the record's passages must be those found,
-in order (all of them when no answering model was asked, otherwise those that gave a sentence), the scores must be
-the record's `reranking_scores` within float tolerance, in the order of the quote numbers, the marks the record's
-`given_as` in the same order, the reranking model must be the record's, and every shown quote must be the sentence of
-its quote number. A record made before sentences were given with their neighbours keeps no marks, and none is compared;
-its scores stand best first, while this wiki's module numbers in the order of reading even with no neighbours, so such a
-record matches only the rebuild made by the wiki of its run. A run folder of before the candidate is therefore not
-rebuilt again once the candidate is installed: its sentences_given.json would be written anew, almost every record
-differing from it, and the quotes suite would leave the middle stage untold. A mismatch is written beside the rebuild,
-never hidden; the quotes suite then leaves the stage it would decide untold.
+model is given", "Candidate 4: more of the documentation for the answering model"). What the module cannot know again,
+the cut the prompt's limit made, is taken from the record: the module is told how many sentences survived it, as many as
+the record marks (of a record made before sentences had marks, as many as it keeps scores), once the answering model was
+asked, and makes the cut again (`Given.within`). The search reads one current index, unchanged since the run; the
+rebuild is then checked against the record (`checked`): the record's passages must be those found, in order (all of them
+when no answering model was asked, otherwise those that gave a sentence), the scores must be the record's
+`reranking_scores` within float tolerance (a relative 1e-3, an absolute 1e-5 near 0: the reranking model's own variation
+from one call to the next, `SCORE_TOLERANCE`; those beyond the prompt limit's cut were never given), in the order of the
+quote numbers, the marks the record's `given_as` in the same order, the reranking model must be the record's, and every
+shown quote must be the sentence of its quote number. A record made before sentences were given with their neighbours
+keeps no marks, and none is compared; its scores stand best first, while this wiki's module numbers in the order of
+reading even with no neighbours, so such a record matches only the rebuild made by the wiki of its run. A run folder of
+before the candidate is therefore not rebuilt again once the candidate is installed: its sentences_given.json would be
+written anew, almost every record differing from it, and the quotes suite would leave the middle stage untold. A
+mismatch is written beside the rebuild, never hidden; the quotes suite then leaves the stage it would decide untold.
 
     uv run python -m evaluation.harness sentences-given --folder <ask run folder>
 
@@ -70,6 +70,12 @@ NO_NEIGHBOURS = 0
 # Whose numbers a rebuild was made with (`numbers_of` in the file): those the run folder says were in force for the
 # run, or, of a folder that says nothing of them, those in force in the installation when the rebuild was made.
 OF_THE_RUN, OF_THE_INSTALLATION = "run", "installation"
+# How far a rebuilt score may stand from the record's and still match: the reranking model on the processor does not
+# give a sentence the same score every time, the texts and their order the same (one sentence 0.03579533 or 0.0358066,
+# a relative 3e-4, at the baseline run again); so a relative 1e-3, and an absolute 1e-5 for scores near 0. No wider.
+# Other sentences or another order are told only through the passages and the shown quotes, not by the scores: the
+# record keeps no sentence texts, so a sentence no quote shows may differ unseen.
+SCORE_TOLERANCE = {"rel_tol": 1e-3, "abs_tol": 1e-5}
 
 _SCRIPT = r'''
 import asyncio
@@ -273,7 +279,7 @@ def checked(answer: dict, rebuilt: dict) -> dict:
     if not (_in_order_within(recorded, found) if asked else recorded == found):
         mismatches.append(f"passages: the record keeps {recorded}, the rebuild found {found}")
     if len(within) != len(scores) or not all(
-        math.isclose(g["score"], s, rel_tol=1e-4, abs_tol=1e-5) for g, s in zip(within, scores)
+        math.isclose(g["score"], s, **SCORE_TOLERANCE) for g, s in zip(within, scores)
     ):
         mismatches.append(f"scores: the record keeps {scores}, the rebuild gave {[g['score'] for g in within]}")
     if marks is not None and marks != [g[MARKS] for g in within]:
