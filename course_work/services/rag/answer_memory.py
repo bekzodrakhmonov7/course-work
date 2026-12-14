@@ -2,9 +2,13 @@
 asked again while nothing it was keyed on changed is answered by replaying it, without the answering or checking model.
 
 The key is the question as a gap normalises it, the hub, the answering, reranking and checking models, the prompt
-version and the passages given with their versions. Search and reranking run on every question, so a changed page
-gives other passage versions, so another key: nothing is ever cleared. An entry is removed with the question record it
-was made with (`question_records.remove_past_their_time`).
+version, the passages given with their versions, the sentences given in the order of their quote numbers, and how many
+neighbours to each side a chosen sentence is given with. Search and reranking run on every question, so a changed page
+gives other passage versions, so another key, and a changed number of neighbours another too: nothing is ever cleared.
+The sentences given are in the key because a replayed answer names them by quote number: whatever gives other sentences
+of the same passages, or the same in another order, gives another key, be it the setting "sentences given", the
+prompt's limit or, for the neighbours, the passage overlap. An entry is removed with the question record it was made
+with (`question_records.remove_past_their_time`).
 """
 
 import hashlib
@@ -29,14 +33,19 @@ def memory_key(
     models: Iterable[str | None],
     prompt_version: int,
     found: Iterable[dict],
+    given: Iterable[tuple[uuid.UUID, str]],
+    neighbours_each_side: int,
 ) -> str:
     """The digest of the key of the first question `question` asked in the hub `hub_id`, answered by `models` (the
     answering model's provider and name, the reranking and the checking model's names) with the prompt of
-    `prompt_version` from the passages `found`, as the question record keeps them."""
+    `prompt_version` from the passages `found`, as the question record keeps them, and the sentences `given`, each as
+    its passage's id and its text, in the order of their quote numbers, each chosen sentence given with
+    `neighbours_each_side` neighbours to each side."""
     passages = sorted(
         (p.get("passage_id"), p.get("page_version_id"), p.get("attachment_version_id")) for p in found
     )
-    key = [grouping_key(question), str(hub_id), list(models), prompt_version, passages]
+    sentences = [(str(passage_id), text) for passage_id, text in given]
+    key = [grouping_key(question), str(hub_id), list(models), prompt_version, passages, sentences, neighbours_each_side]
     return hashlib.sha256(json.dumps(key).encode()).hexdigest()
 
 

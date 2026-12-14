@@ -16,9 +16,11 @@ or of an answer shown unchecked, is covered for the rating and in no verified se
 Where an uncovered key element was lost, by the answer's rebuilt sentences given (sentences_given.json, written by
 `sentences-given`, sentences_given.py) when it matches the record: `not_in_found` when none of its expected quotes is
 a sentence of the passages found, `not_given` when none is among the sentences the answering model was given (none
-were when it was not asked), `not_shown` otherwise. Without a matching rebuild the record alone is read, with the
-found passages' stored texts (passages.json, written by `passages` right after the run): once the answering model was
-asked the record keeps only the passages that gave a sentence, so the middle stage is unknown and the suite says
+were when it was not asked), `not_shown` otherwise. A sentence given as a neighbour of a chosen one is given like any
+other; one of the passages found that is neither chosen nor a neighbour, or that the cut of the prompt's limit
+dropped, a chosen sentence or its neighbour, was not given. Without a matching rebuild the record alone is read, with
+the found passages' stored texts (passages.json, written by `passages` right after the run): once the answering model
+was asked the record keeps only the passages that gave a sentence, so the middle stage is unknown and the suite says
 `not_in_found_or_not_given` or `not_given_or_not_shown`; when it was not asked the record keeps every passage found
 and nothing was given, so `not_in_found` or `not_given`. A rebuild that differs from its record is not used, and
 listed with its mismatches. A fourth stage is told of a covered element: `sentence_removed` when its expected quote

@@ -4,7 +4,8 @@ anything is asked, and every wiki-wide setting and both limits as the wiki then 
 `ask --in-force` keeps in the run's folder.
 
     uv run python -m evaluation.harness settings --relevance-limit 0.31 --checking-limit 0.62
-            [--setting sentences_given=12] [--setting passage_overlap_tokens=0] --out in_force.json
+            [--setting sentences_given=12] [--setting neighbours_each_side=1] [--setting passage_overlap_tokens=0]
+            --out in_force.json
 
 A wiki-wide setting is named by its name alone, of the assistant or of indexing: the group it belongs to is the one
 whose settings, as the wiki lists them, hold that name, so a setting a later candidate adds is set with no change

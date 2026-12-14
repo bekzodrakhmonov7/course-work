@@ -187,6 +187,8 @@ class AssistantSettings(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
     chat_exchanges_sent: Mapped[int] = mapped_column(Integer)
     sentences_given: Mapped[int] = mapped_column(Integer)
+    # A row stored before the neighbours were a setting holds none of them (migration 0069), not the default.
+    neighbours_each_side: Mapped[int] = mapped_column(Integer, server_default="0")
     prompt_max_tokens: Mapped[int] = mapped_column(Integer)
     question_max_chars: Mapped[int] = mapped_column(Integer)
     answer_first_token_wait_seconds: Mapped[int] = mapped_column(Integer)
@@ -1051,10 +1053,15 @@ class QuestionRecord(Base):
     # quotes were shown) and the checking model's entailment probability (None but for "checking"). None in a record
     # made before sentences were removed.
     removed: Mapped[list | None] = mapped_column(JSON, nullable=True)
-    # The reranking model's scores of the sentences given, best first: of those it judged against the relevance limit
-    # when the question ended "not found" before the answering model (docs/adr/0022). None when no sentence was scored,
-    # and in a record made before the relevance limit.
+    # The reranking model's scores of the sentences given, in the order of their quote numbers, the order of reading
+    # (best first in a record made before sentences were given with their neighbours): of those it judged against the
+    # relevance limit when the question ended "not found" before the answering model (docs/adr/0022). None when no
+    # sentence was scored, and in a record made before the relevance limit.
     reranking_scores: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    # How each sentence given was given, in the order of `reranking_scores`: "chosen", one of the best by the reranking
+    # model's score, or "neighbour", a sentence next to a chosen one in its passage. None as for the scores, and in a
+    # record made before sentences were given with their neighbours, whose sentences were all chosen.
+    given_as: Mapped[list | None] = mapped_column(JSON, nullable=True)
     # The name of the reranking model that scored them; None as for the scores.
     reranking_model: Mapped[str | None] = mapped_column(String(255), nullable=True)
     # The name of the checking model the answer's sentences were checked by; None when no answering model was asked,

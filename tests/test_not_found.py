@@ -145,11 +145,12 @@ async def test_only_the_best_sentence_counts_against_the_relevance_limit(client:
     hub_id, _ = await add_indexed_page(client, token, "Handbook", "The handbook is long. Leave is 20 days.")
     session_id = await start_session(client, token, hub_id)
 
-    _, given = await answered_writing(client, session_id, "How long is leave?", ["Leave is 20 days [1]."])
+    _, given = await answered_writing(client, session_id, "How long is leave?", ["Leave is 20 days [2]."])
 
     assert len(given) == 1
     [record] = await records(client)
-    assert (record.end, record.reranking_model, record.reranking_scores) == ("answered", "fake-reranking", [0.7, BELOW])
+    # The scores stand in the order of the quote numbers, the order of reading: the best sentence is the second.
+    assert (record.end, record.reranking_model, record.reranking_scores) == ("answered", "fake-reranking", [BELOW, 0.7])
 
 
 async def test_a_later_question_of_the_session_is_never_ended_by_the_relevance_limit(client: WikiClient):

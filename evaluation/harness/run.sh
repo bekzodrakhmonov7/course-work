@@ -34,7 +34,7 @@
 #
 #   evaluation/harness/run.sh --name B1 --load evaluation/runs/<load folder> \
 #       --questions evaluation/questions/questions.toml --repetitions 3 --cloud-model anthropic/claude-sonnet-5-5 \
-#       --relevance-limit 0.31 --checking-limit 0.62 --setting sentences_given=10 \
+#       --relevance-limit 0.31 --checking-limit 0.62 --setting sentences_given=10 --setting neighbours_each_side=1 \
 #       --compose-files "-f compose.production.yaml -f compose.gpu.yaml -f compose.demo.yaml"
 #
 #   --name NAME              the run's name: its ask runs are <NAME>local and <NAME>cloud, their quotes runs
@@ -43,7 +43,9 @@
 #   --questions FILE         the question file
 #   --relevance-limit N      the run's relevance limit, from 0 to 1
 #   --checking-limit N       the run's checking limit, from 0 to 1
-#   --setting NAME=VALUE     a wiki-wide setting of the run; any number of them
+#   --setting NAME=VALUE     a wiki-wide setting of the run, of the assistant or of indexing, e.g. the neighbours
+#                            to each side of a sentence given, neighbours_each_side=1; any number of them. The run
+#                            folders keep what was then in force, and the rebuild of the sentences given asks with it
 #   --rebuild                the search index is rebuilt once the settings are set, e.g. after
 #                            --setting passage_overlap_tokens=0, and the expected quotes checked, before the asking
 #   --rebuilt FILE           in place of --rebuild: the file an earlier run with a rebuild kept beside its log. No

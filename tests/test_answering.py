@@ -46,7 +46,7 @@ async def test_an_answer_is_its_sentences_with_their_quotes_then_done_and_its_re
 async def test_a_sentence_with_a_number_its_quote_lacks_is_removed_and_shows_none_of_its_text(client: WikiClient):
     _, _, _, session_id = await handbook_with_page(client)
     ranked(client, "The office opens at nine.", "Lunch is at noon.")
-    writes(client, "It opens at nine [1]. ", "Lunch is at 3 [2].")
+    writes(client, "It opens at nine [1]. ", "Lunch is at 3 [3].")
 
     events = await answered(client, session_id, "When?")
 

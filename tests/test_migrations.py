@@ -859,6 +859,98 @@ async def test_a_record_made_before_every_field_of_fr_20_was_kept_keeps_its_time
     assert [tuple(row) for row in rows] == [(1234, None, None, None, None, None, None, None, None, "local-answering")]
 
 
+async def test_settings_and_records_of_before_the_neighbours_get_none_and_no_marks_and_stay_when_it_is_undone(
+    empty_schema,
+):
+    tables = ("assistant_settings", "question_records")
+
+    def migrate(connection):
+        config = _alembic(connection)
+        command.upgrade(config, "0068")
+        run = connection.execute
+        run(text("INSERT INTO users (id, email, password_hash) VALUES (gen_random_uuid(), 'ed@example.com', 'x')"))
+        run(text("INSERT INTO hubs (id, name) VALUES (gen_random_uuid(), 'Research')"))
+        run(
+            text(
+                "INSERT INTO assistant_settings (id, chat_exchanges_sent, sentences_given, prompt_max_tokens, "
+                "question_max_chars, answer_first_token_wait_seconds, answer_between_tokens_wait_seconds) "
+                "VALUES (1, 3, 7, 16500, 2000, 120, 60)"
+            )
+        )
+        run(
+            text(
+                "INSERT INTO question_records (id, asker_id, hub_id, question, found, answer, named, invented, "
+                "reranking_scores, asked_at, total_ms, \"end\", kept_until) SELECT gen_random_uuid(), users.id, "
+                "hubs.id, 'q', '[]', 'a', '[1]', '[]', '[0.9, 0.7]', '2026-12-01T09:00:00Z', 10, 'answered', "
+                "'2027-12-01T09:00:00Z' FROM users, hubs"
+            )
+        )
+        command.upgrade(config, "head")
+        upgraded = (
+            run(text("SELECT sentences_given, neighbours_each_side FROM assistant_settings")).all(),
+            run(text("SELECT reranking_scores, given_as FROM question_records")).all(),
+        )
+        command.downgrade(config, "0068")
+        columns = {table: {c["name"] for c in inspect(connection).get_columns(table)} for table in tables}
+        undone = (
+            run(text("SELECT sentences_given FROM assistant_settings")).scalars().all(),
+            run(text("SELECT reranking_scores FROM question_records")).scalars().all(),
+        )
+        return upgraded, columns, undone
+
+    async with empty_schema.begin() as connection:
+        upgraded, columns, undone = await connection.run_sync(migrate)
+
+    # What was set keeps its values and gets no neighbours; a record made before has no marks and is as it was.
+    assert [[tuple(row) for row in rows] for rows in upgraded] == [[(7, 0)], [([0.9, 0.7], None)]]
+    # Undone, the setting and the marks are gone, and what was stored before stays.
+    assert "neighbours_each_side" not in columns["assistant_settings"] and "given_as" not in columns["question_records"]
+    assert "answer_cut" not in columns["question_records"]
+    assert undone == ([7], [[0.9, 0.7]])
+
+
+async def test_a_record_of_before_the_answer_cut_is_not_cut_and_stays_when_it_is_undone_from_the_joined_head(
+    empty_schema,
+):
+    def migrate(connection):
+        config = _alembic(connection)
+        command.upgrade(config, "0069")
+        run = connection.execute
+        run(text("INSERT INTO users (id, email, password_hash) VALUES (gen_random_uuid(), 'ed@example.com', 'x')"))
+        run(text("INSERT INTO hubs (id, name) VALUES (gen_random_uuid(), 'Research')"))
+        run(
+            text(
+                "INSERT INTO question_records (id, asker_id, hub_id, question, found, answer, named, invented, "
+                "reranking_scores, given_as, asked_at, total_ms, \"end\", kept_until) SELECT gen_random_uuid(), "
+                "users.id, hubs.id, 'q', '[]', 'a', '[1]', '[]', '[0.9]', '[\"chosen\"]', '2026-12-01T09:00:00Z', 10, "
+                "'answered', '2027-12-01T09:00:00Z' FROM users, hubs"
+            )
+        )
+        command.upgrade(config, "head")
+        heads = run(text("SELECT version_num FROM alembic_version")).scalars().all()
+        upgraded = run(text("SELECT answer, answer_cut FROM question_records")).all()
+        command.downgrade(config, "0069")
+        parted = sorted(run(text("SELECT version_num FROM alembic_version")).scalars().all())
+        command.downgrade(config, "0069_answer_cut@-1")
+        left = run(text("SELECT version_num FROM alembic_version")).scalars().all()
+        columns = {c["name"] for c in inspect(connection).get_columns("question_records")}
+        undone = run(text("SELECT answer, given_as FROM question_records")).all()
+        return heads, upgraded, parted, left, columns, undone
+
+    async with empty_schema.begin() as connection:
+        heads, upgraded, parted, left, columns, undone = await connection.run_sync(migrate)
+
+    # One head, joining the neighbours and the answer cut; a record made before is not cut.
+    assert heads == ["0070"]
+    assert [tuple(row) for row in upgraded] == [("a", False)]
+    # The join undone, the two are heads again; the answer cut undone on its own, the mark of the cut is gone, the
+    # neighbours stay and the record stays with its marks.
+    assert parted == ["0069", "0069_answer_cut"]
+    assert left == ["0069"]
+    assert "answer_cut" not in columns
+    assert [tuple(row) for row in undone] == [("a", ["chosen"])]
+
+
 def _question_records_triggers(connection) -> list:
     """How the database refuses to change a question record: each trigger on the table as the database states it, and
     the body of the function it runs."""

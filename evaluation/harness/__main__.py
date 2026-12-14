@@ -44,8 +44,9 @@
         the security suites (suites.py): each decides its criteria of Table 12 into a run folder of its own
 
     uv run python -m evaluation.harness sentences-given --folder <ask run folder>
-        rebuilds, in the API container, the sentences the reranking model gave the answering model for every answer,
-        checked against its record (sentences_given.py)
+        rebuilds, in the API container, the sentences the answering model was given for every answer, the chosen
+        ones and their neighbours, with the numbers the run folder says were in force for the run, checked against
+        its record: the scores and the marks in the order of the quote numbers (sentences_given.py)
 
     uv run python -m evaluation.harness quotes --run <name> --asked <ask run folder, its passages read>
         rates every answer by its shown quotes against the expected quotes (quotes_suite.py)

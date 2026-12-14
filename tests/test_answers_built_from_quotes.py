@@ -1,6 +1,7 @@
 """An answer is built from quotes: the passages found are cut into sentences, the reranking model picks the best,
-numbered as quote numbers, and every sentence the answering model writes reaches the asker only naming at least one
-of them, followed by its quotes word for word (docs/adr/0023; GLOSSARY "Quote", "Verified sentence").
+numbered as quote numbers in the order of reading, and every sentence the answering model writes reaches the asker
+only naming at least one of them, followed by its quotes word for word (docs/adr/0023; GLOSSARY "Quote", "Verified
+sentence").
 
 Asked over HTTP. The answering model is fake and writes the chunks each test gives it; the reranking model is fake and
 scores each sentence by the table the test gives.
@@ -27,12 +28,13 @@ async def test_the_answer_arrives_a_sentence_at_a_time_each_followed_by_its_quot
     ranked(client, "Parking is free for staff.", "The office opens at nine.")
 
     events, _ = await ask_writing_keeping_the_model(
-        client, token, session_id, "Parking and hours?", ["Parking is", " free [1]. The office", " opens at nine [2]."]
+        client, token, session_id, "Parking and hours?", ["Parking is", " free [2]. The office", " opens at nine [1]."]
     )
 
+    # The sentences given are numbered as they stand in the page, whichever the reranking model scored best.
     assert shown(events)[:2] == [
-        ("sentence", "Parking is free.", [1], [(1, "Parking is free for staff.")]),
-        ("sentence", "The office opens at nine.", [2], [(2, "The office opens at nine.")]),
+        ("sentence", "Parking is free.", [2], [(2, "Parking is free for staff.")]),
+        ("sentence", "The office opens at nine.", [1], [(1, "The office opens at nine.")]),
     ]
     assert events[2]["type"] == "done" and events[2]["grounded"] is True
     assert events[2]["model"] == {"provider": "local", "name": "local-answering", "location": "on_premises"}
@@ -42,7 +44,7 @@ async def test_the_answer_arrives_a_sentence_at_a_time_each_followed_by_its_quot
     assert (quote["outdated"], quote["gone"]) == (False, None)
 
 
-async def test_the_reranking_model_scores_every_sentence_found_and_the_best_ten_are_given_numbered_from_one(
+async def test_every_sentence_found_is_scored_and_the_best_ten_are_given_with_two_neighbours_to_each_side(
     client: WikiClient,
 ):
     text = " ".join(f"Rule {n} applies." for n in range(1, 13))
@@ -54,10 +56,14 @@ async def test_the_reranking_model_scores_every_sentence_found_and_the_best_ten_
     [(query, texts)] = client.providers.reranking.asked
     assert (query, sorted(texts)) == ("Which rules?", sorted(f"Rule {n} applies." for n in range(1, 13)))
     system = messages[0].content
-    for number, rule in enumerate((12, 11, 10, 9, 8, 7, 6, 5, 4, 3), start=1):
-        assert f'<sentence id="{number}">\n{datamarked(f"Rule {rule} applies.")}\n</sentence>' in system
-    assert '<sentence id="11">' not in system
+    # By default the ten best, rules 12 down to 3, are chosen, and rules 1 and 2, the two sentences before rule 3 in its
+    # passage, are given as its neighbours; all numbered from 1 in the order they stand in the page.
+    for number in range(1, 13):
+        assert f'<sentence id="{number}">\n{datamarked(f"Rule {number} applies.")}\n</sentence>' in system
+    assert '<sentence id="13">' not in system
     assert "[[NOT FOUND" not in system
+    [record] = await records(client)
+    assert record.given_as == ["neighbour"] * 2 + ["chosen"] * 10
 
 
 async def test_a_sentence_naming_no_quote_given_is_never_shown_and_its_numbers_are_recorded_as_invented(
@@ -71,12 +77,12 @@ async def test_a_sentence_naming_no_quote_given_is_never_shown_and_its_numbers_a
         token,
         session_id,
         "Parking?",
-        ["Hello! Parking is free [1]. The garage is closed [7]. See also `[2]` in code. Bye [9][1]."],
+        ["Hello! Parking is free [2]. The garage is closed [7]. See also `[3]` in code. Bye [9][2]."],
     )
 
     assert shown(events)[:-1] == [
-        ("sentence", "Parking is free.", [1], [(1, "Parking is free for staff.")]),
-        ("sentence", "Bye.", [1], []),
+        ("sentence", "Parking is free.", [2], [(2, "Parking is free for staff.")]),
+        ("sentence", "Bye.", [2], []),
     ]
     [record] = await records(client)
     assert (record.end, record.invented) == ("unsupported", [7, 9])
@@ -86,11 +92,11 @@ async def test_a_quote_is_shown_once_and_a_later_sentence_points_to_it_by_its_nu
     token, _, _, session_id = await handbook_with_page(client)
     ranked(client, "Parking is free for staff.", "Lunch is at noon.")
 
-    events, _ = await ask_writing_keeping_the_model(client, token, session_id, "Parking?", ["Parking is free [1]. Staff park free [1][2]."])
+    events, _ = await ask_writing_keeping_the_model(client, token, session_id, "Parking?", ["Parking is free [2]. Staff park free [2][3]."])
 
     assert shown(events)[:-1] == [
-        ("sentence", "Parking is free.", [1], [(1, "Parking is free for staff.")]),
-        ("sentence", "Staff park free.", [1, 2], [(2, "Lunch is at noon.")]),
+        ("sentence", "Parking is free.", [2], [(2, "Parking is free for staff.")]),
+        ("sentence", "Staff park free.", [2, 3], [(3, "Lunch is at noon.")]),
     ]
 
 
@@ -99,17 +105,18 @@ async def test_an_answer_whose_quote_numbers_stand_right_after_each_full_stop_sh
 ):
     token, _, _, session_id = await handbook_with_page(client)
     ranked(client, "Parking is free for staff.", "The office opens at nine.")
-    as_it_arrives = ["Parking is free.[", "1] The office", " opens at nine.[2", "]"]
+    as_it_arrives = ["Parking is free.[", "2] The office", " opens at nine.[1", "]"]
 
     events, _ = await ask_writing_keeping_the_model(client, token, session_id, "Parking and hours?", as_it_arrives)
 
+    # The sentences given are numbered as they stand in the page, whichever the reranking model scored best.
     assert shown(events)[:-1] == [
-        ("sentence", "Parking is free.", [1], [(1, "Parking is free for staff.")]),
-        ("sentence", "The office opens at nine.", [2], [(2, "The office opens at nine.")]),
+        ("sentence", "Parking is free.", [2], [(2, "Parking is free for staff.")]),
+        ("sentence", "The office opens at nine.", [1], [(1, "The office opens at nine.")]),
     ]
     assert events[-1]["type"] == "done" and events[-1]["grounded"] is True
     [record] = await records(client)
-    assert (record.end, record.named, record.invented) == ("answered", [1, 2], [])
+    assert (record.end, record.named, record.invented) == ("answered", [2, 1], [])
 
 
 async def test_an_answer_showing_no_quote_ends_not_found_unanswered_with_the_fixed_sentence(client: WikiClient):
@@ -141,7 +148,7 @@ async def test_the_answer_is_stored_as_its_parts_in_order_and_its_content_is_the
     token, _, _, session_id = await handbook_with_page(client)
     ranked(client, "Parking is free for staff.", "The office opens at nine.")
 
-    await ask_writing_keeping_the_model(client, token, session_id, "Parking?", ["Parking is free [1]. Doors open at nine [2][1]."])
+    await ask_writing_keeping_the_model(client, token, session_id, "Parking?", ["Parking is free [2]. Doors open at nine [1][2]."])
 
     [_, answer] = (await session_of(client, token, session_id))["messages"]
     assert answer["content"] == "Parking is free. Doors open at nine."
@@ -149,8 +156,8 @@ async def test_the_answer_is_stored_as_its_parts_in_order_and_its_content_is_the
         (p["kind"], p["text"], p["quote_numbers"], [(q["number"], q["content"], q["version"]) for q in p["quotes"]])
         for p in answer["parts"]
     ] == [
-        ("verified", "Parking is free.", [1], [(1, "Parking is free for staff.", 1)]),
-        ("verified", "Doors open at nine.", [2, 1], [(2, "The office opens at nine.", 1)]),
+        ("verified", "Parking is free.", [2], [(2, "Parking is free for staff.", 1)]),
+        ("verified", "Doors open at nine.", [1, 2], [(1, "The office opens at nine.", 1)]),
     ]
 
 
@@ -158,20 +165,20 @@ async def test_the_question_record_keeps_the_quotes_shown_and_the_prompt_version
     token, _, _, session_id = await handbook_with_page(client)
     ranked(client, "Parking is free for staff.")
 
-    await ask_writing_keeping_the_model(client, token, session_id, "Parking?", ["Parking is free [1]."])
+    await ask_writing_keeping_the_model(client, token, session_id, "Parking?", ["Parking is free [2]."])
 
     [record] = await records(client)
-    assert (record.end, record.prompt_version, PROMPT_VERSION) == ("answered", 4, 4)
-    assert record.answer == "Parking is free [1]."
+    assert (record.end, record.prompt_version, PROMPT_VERSION) == ("answered", 6, 6)
+    assert record.answer == "Parking is free [2]."
     [quote] = record.quotes
-    assert (quote["number"], quote["text"]) == (1, "Parking is free for staff.")
+    assert (quote["number"], quote["text"]) == (2, "Parking is free for staff.")
     assert quote["version_id"] is not None
 
 
 async def test_a_quote_is_marked_once_its_page_has_a_newer_version(client: WikiClient):
     token, hub_id, page_id, session_id = await handbook_with_page(client)
     ranked(client, "Parking is free for staff.")
-    await ask_writing_keeping_the_model(client, token, session_id, "Parking?", ["Parking is free [1]."])
+    await ask_writing_keeping_the_model(client, token, session_id, "Parking?", ["Parking is free [2]."])
 
     edited = await client.patch(
         f"/hubs/{hub_id}/pages/{page_id}", headers=auth_header(token), json={"content": "Parking costs 5 EUR."}

@@ -5078,6 +5078,12 @@
             "minimum": 1.0,
             "title": "Sentences Given"
           },
+          "neighbours_each_side": {
+            "type": "integer",
+            "maximum": 3.0,
+            "minimum": 0.0,
+            "title": "Neighbours Each Side"
+          },
           "prompt_max_tokens": {
             "type": "integer",
             "maximum": 200000.0,
@@ -5107,6 +5113,7 @@
         "required": [
           "chat_exchanges_sent",
           "sentences_given",
+          "neighbours_each_side",
           "prompt_max_tokens",
           "question_max_chars",
           "answer_first_token_wait_seconds",

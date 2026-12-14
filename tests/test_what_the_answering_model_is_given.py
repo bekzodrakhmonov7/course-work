@@ -1,8 +1,8 @@
 """One module of the assistant knows what the answering model is given for one question: the question as searched, the
-passages found and the sentences given, with their quote numbers and scores (spec "complex questions", "One place that
-knows what the answering model is given"). Asked here with plain values, of a search index that finds what the test
-says and of the fake reranking model, each keeping what it was asked; then of the wiki's own search index, with what
-the question record of an answer given over the HTTP API keeps.
+passages found and the sentences given, the chosen and their neighbours, with their quote numbers and scores (spec
+"complex questions", "One place that knows what the answering model is given", candidate 4). Asked here with plain
+values, of a search index that finds what the test says and of the fake reranking model, each keeping what it was
+asked; then of the wiki's own search index, with what the question record of an answer given over the HTTP API keeps.
 """
 
 import re
@@ -12,7 +12,8 @@ from types import SimpleNamespace
 
 from course_work.deps import get_search_index
 from course_work.services.assistant_settings import ASSISTANT
-from course_work.services.rag.ai_retrieval import SYSTEM_PROMPT_TEMPLATE, estimated_tokens, unmarked
+from course_work.services.indexing_settings import INDEXING_SETTINGS
+from course_work.services.rag.ai_retrieval import SYSTEM_PROMPT_TEMPLATE, datamarked, estimated_tokens, unmarked
 from course_work.services.rag.given import Numbers, given_for
 from course_work.services.search_index import Found, Passage
 from measurement import not_found
@@ -31,9 +32,10 @@ FILLER = " ".join(["filler"] * 200)
 SENTENCE_IN_THE_PROMPT = re.compile(r'<sentence id="(\d+)">\n(.*?)\n</sentence>', flags=re.DOTALL)
 
 
-def passage(position: int, text: str) -> Passage:
+def passage(position: int, text: str, page: int = 4) -> Passage:
+    """The passage at `position` of the text of the page numbered `page`."""
     return Passage(
-        id=uuid.UUID(int=10 + position), page_id=uuid.UUID(int=4), hub_id=HUB, attachment_id=None,
+        id=uuid.UUID(int=10 * (page - 3) + position), page_id=uuid.UUID(int=page), hub_id=HUB, attachment_id=None,
         page_version_id=uuid.UUID(int=5), attachment_version_id=None, source_type="page", position=position,
         text=text, distance=0.3, meaning_place=position + 1, word_place=None,
     )  # fmt: skip
@@ -61,22 +63,98 @@ SCORES = {
 }
 
 
-async def test_the_sentences_given_are_the_best_of_the_passages_found_each_with_its_quote_number_passage_and_score():
+async def test_the_sentences_given_are_the_best_of_the_passages_found_numbered_in_the_order_of_reading():
     index, reranking = IndexFinding(LEAVE, LUNCH), FakeRerankingModel(SCORES)
 
     given = await given_for(
         index, reranking, question="When is lunch?", earlier_questions=[], hub=HUB, asker=ASKER,
-        chat_session=CHAT_SESSION, numbers=Numbers(sentences_given=3),
+        chat_session=CHAT_SESSION, numbers=Numbers(sentences_given=3, neighbours_each_side=0),
     )  # fmt: skip
 
     assert given.question_as_searched == "When is lunch?"
     assert list(given.found) == [LEAVE, LUNCH]
-    # A sentence found in two passages counts once, with the passage it was first found in.
+    # The three best, as the page's passages follow one another and not best first. A sentence found in two passages
+    # counts once, with the passage it was first found in.
     assert [(s.number, s.text, s.passage, s.score) for s in given.sentences] == [
-        (1, "Lunch is at noon.", LUNCH, 0.9),
-        (2, "Leave is 25 days a year.", LEAVE, 0.7),
-        (3, "Ask your lead.", LEAVE, 0.4),
+        (1, "Leave is 25 days a year.", LEAVE, 0.7),
+        (2, "Ask your lead.", LEAVE, 0.4),
+        (3, "Lunch is at noon.", LUNCH, 0.9),
     ]
+    assert given.given_as == ["chosen", "chosen", "chosen"]
+
+
+async def test_a_chosen_sentence_is_given_with_the_sentences_next_to_it_in_its_passage_as_many_as_the_numbers_say():
+    steps = passage(0, "Open the form. Fill it in. Sign it. Send it to HR. Wait for the mail.")
+    asked = dict(question="How do I sign?", earlier_questions=[], hub=HUB)
+    given = {}
+    for beside in (0, 1, 2):
+        numbers = Numbers(sentences_given=1, neighbours_each_side=beside)
+        reranking = FakeRerankingModel({"Sign it.": 0.9}, otherwise=0.1)
+        given[beside] = await given_for(IndexFinding(steps, LUNCH), reranking, **asked, numbers=numbers)
+
+    assert [[(s.number, s.text, s.given_as) for s in given[beside].sentences] for beside in (0, 1, 2)] == [
+        [(1, "Sign it.", "chosen")],
+        [(1, "Fill it in.", "neighbour"), (2, "Sign it.", "chosen"), (3, "Send it to HR.", "neighbour")],
+        [
+            (1, "Open the form.", "neighbour"),
+            (2, "Fill it in.", "neighbour"),
+            (3, "Sign it.", "chosen"),
+            (4, "Send it to HR.", "neighbour"),
+            (5, "Wait for the mail.", "neighbour"),
+        ],
+    ]
+    # A neighbour has the score the reranking model gave it, and the best score is the chosen sentence's.
+    assert (given[1].scores, given[1].best_score) == ([0.1, 0.9, 0.1], 0.9)
+    # No neighbour is taken from another passage, and the passages kept are those of the sentences given.
+    assert given[2].passages_kept == [steps]
+
+
+async def test_the_first_sentence_of_a_later_passage_is_a_neighbour_only_with_passage_overlap_0():
+    later = passage(1, "the form by Friday. Sign it. Send it to HR.")
+    asked = dict(question="How do I sign?", earlier_questions=[], hub=HUB)
+    given = {}
+    for overlap in (50, 0):
+        numbers = Numbers(sentences_given=1, neighbours_each_side=1, passage_overlap=overlap)
+        reranking = FakeRerankingModel({"Sign it.": 0.9}, otherwise=0.1)
+        given[overlap] = await given_for(IndexFinding(later), reranking, **asked, numbers=numbers)
+
+    # While passages overlap, a passage after the first may begin with the cut tail of the one before.
+    assert [[s.text for s in given[overlap].sentences] for overlap in (50, 0)] == [
+        ["Sign it.", "Send it to HR."],
+        ["the form by Friday.", "Sign it.", "Send it to HR."],
+    ]
+
+
+async def test_a_neighbour_that_also_stands_in_a_passage_found_earlier_is_given_in_the_passage_of_its_chosen_sentence():
+    parking = passage(0, "Parking is free. Contact HR for questions. Bikes go in the shed.", page=6)
+    form = passage(0, "Open the form. Sign it. Contact HR for questions.")
+    first, later = passage(0, "Open the form. Fill it in. Sign it."), passage(1, "Sign it. Send it to HR. Wait a day.")
+    asked = dict(question="How do I sign?", earlier_questions=[], hub=HUB)
+    numbers = Numbers(sentences_given=1, neighbours_each_side=1)
+
+    # Two pages share a sentence, and the one that holds no chosen sentence is found first.
+    shared = await given_for(
+        IndexFinding(parking, form), FakeRerankingModel({"Sign it.": 0.9}, otherwise=0.1), **asked, numbers=numbers
+    )
+    # Passages overlap, and the later one, which begins with the last sentence of the first, is found first.
+    overlapping = await given_for(
+        IndexFinding(later, first), FakeRerankingModel({"Fill it in.": 0.9}, otherwise=0.1), **asked, numbers=numbers
+    )
+
+    # The shared sentence follows the procedure it is a step of, in that page's group, with that page as its source.
+    assert [(s.number, s.text, s.given_as, s.passage) for s in shared.sentences] == [
+        (1, "Open the form.", "neighbour", form),
+        (2, "Sign it.", "chosen", form),
+        (3, "Contact HR for questions.", "neighbour", form),
+    ]
+    assert shared.passages_kept == [form]
+    # The neighbour stands whole at the end of the chosen sentence's passage, not as the first of the later one.
+    assert [(s.number, s.text, s.given_as, s.passage) for s in overlapping.sentences] == [
+        (1, "Open the form.", "neighbour", first),
+        (2, "Fill it in.", "chosen", first),
+        (3, "Sign it.", "neighbour", first),
+    ]
+    assert overlapping.passages_kept == [first]
 
 
 async def test_the_question_as_searched_is_the_question_as_asked_for_a_first_and_for_a_later_question():
@@ -112,20 +190,58 @@ async def test_every_search_is_told_who_asks_and_in_which_chat_session_and_looks
 async def test_the_number_that_survive_the_prompts_limit_gives_the_quote_numbers_the_scores_and_the_passages_kept():
     badges = passage(2, "Badges are worn.")
     scores = SCORES | {"Badges are worn.": 0.1}
-    asked = dict(question="When is lunch?", earlier_questions=[], hub=HUB, numbers=Numbers(sentences_given=3))
+    asked = dict(
+        question="When is lunch?", earlier_questions=[], hub=HUB,
+        numbers=Numbers(sentences_given=3, neighbours_each_side=0),
+    )  # fmt: skip
 
     whole = await given_for(IndexFinding(badges, LEAVE, LUNCH), FakeRerankingModel(scores), **asked)
     cut = await given_for(IndexFinding(badges, LEAVE, LUNCH), FakeRerankingModel(scores), **asked, surviving=1)
 
-    # Before the cut: the three best, and the passages a sentence given came from, in the order they were found.
-    assert [s.number for s in whole.sentences] == [1, 2, 3]
-    assert (whole.scores, whole.passages_kept) == ([0.9, 0.7, 0.4], [LEAVE, LUNCH])
-    # After it the worst are left out; a sentence left keeps its number, and only its passage is kept in the record.
+    # Before the cut: the three best in the order of reading, and the passages a sentence given came from, in the
+    # order they were found.
+    assert [(s.number, s.text) for s in whole.sentences] == [
+        (1, "Leave is 25 days a year."),
+        (2, "Ask your lead."),
+        (3, "Lunch is at noon."),
+    ]
+    assert (whole.scores, whole.passages_kept) == ([0.7, 0.4, 0.9], [LEAVE, LUNCH])
+    # After it the worst are left out; those left are numbered anew, and only their passages are kept in the record.
     assert [(s.number, s.text) for s in cut.sentences] == [(1, "Lunch is at noon.")]
     assert (cut.scores, cut.passages_kept, list(cut.found)) == ([0.9], [LUNCH], [badges, LEAVE, LUNCH])
     assert cut == whole.within(1)
     # The score the relevance limit reads is the best sentence's, whatever the cut.
     assert whole.best_score == cut.best_score == 0.9
+
+
+async def test_the_cut_leaves_out_the_worst_chosen_sentence_with_the_neighbours_no_other_chosen_sentence_needs():
+    steps = passage(0, "Open the form. Fill it in. Sign it. Send it to HR.")
+    scores = {"Fill it in.": 0.9, "Sign it.": 0.8, "Lunch is at noon.": 0.7}
+    asked = dict(
+        question="How do I sign?", earlier_questions=[], hub=HUB,
+        numbers=Numbers(sentences_given=3, neighbours_each_side=1, passage_overlap=0),
+    )  # fmt: skip
+
+    async def surviving(count: int | None) -> list[tuple[int, str, str]]:
+        index, reranking = IndexFinding(steps, LUNCH), FakeRerankingModel(scores, otherwise=0.1)
+        given = await given_for(index, reranking, **asked, surviving=count)
+        return [(s.number, s.text, s.given_as) for s in given.sentences]
+
+    first_passage = [(1, "Open the form.", "neighbour"), (2, "Fill it in.", "chosen"), (3, "Sign it.", "chosen")]
+    assert await surviving(None) == [
+        *first_passage,
+        (4, "Send it to HR.", "neighbour"),
+        (5, "Ask your lead.", "neighbour"),
+        (6, "Lunch is at noon.", "chosen"),
+        (7, "The office opens at nine.", "neighbour"),
+    ]
+    # As many as a question record keeps scores of survived: the number says which cut was made. The worst chosen
+    # sentence goes with both its neighbours.
+    assert await surviving(4) == [*first_passage, (4, "Send it to HR.", "neighbour")]
+    assert await surviving(6) == await surviving(5) == await surviving(4)
+    # The next worst stays as the neighbour of the best; the neighbour only it needed goes.
+    assert await surviving(3) == [*first_passage[:2], (3, "Sign it.", "neighbour")]
+    assert (await surviving(2), await surviving(0)) == ([], [])
 
 
 async def test_passages_holding_no_sentence_give_none_and_the_reranking_model_is_not_asked():
@@ -138,10 +254,14 @@ async def test_passages_holding_no_sentence_give_none_and_the_reranking_model_is
     assert (given.sentences, given.best_score, reranking.asked) == ([], None, [])
 
 
-def test_the_numbers_are_those_of_the_assistants_wiki_wide_settings_and_the_wikis_defaults_when_left_out():
-    settings = {"sentences_given": 4, "chat_exchanges_sent": 3, "prompt_max_tokens": 16_500}
+def test_the_numbers_are_those_of_the_wiki_wide_settings_in_force_and_the_wikis_defaults_when_left_out():
+    assistant = {"sentences_given": 4, "neighbours_each_side": 2, "chat_exchanges_sent": 3, "prompt_max_tokens": 16_500}
+    indexing = {"passage_size_tokens": 500, "passage_overlap_tokens": 0}
 
-    assert (Numbers.of(settings), Numbers()) == (Numbers(sentences_given=4), Numbers(sentences_given=10))
+    assert (Numbers.of(assistant, indexing), Numbers()) == (
+        Numbers(sentences_given=4, neighbours_each_side=2, passage_overlap=0),
+        Numbers(sentences_given=10, neighbours_each_side=2, passage_overlap=50),
+    )
 
 
 # ---------- the answer is built on it ----------
@@ -162,7 +282,8 @@ async def test_asked_again_with_what_a_question_record_keeps_the_module_gives_wh
     # The reranking model's order is not the search's: the passage found last fits best.
     ranked(client, *(p.text for p in reversed(found)))
     # Room for the system prompt, the question and about three and a half sentences, of the four given.
-    limit = estimated_tokens(SYSTEM_PROMPT_TEMPLATE + question) + int(3.5 * estimated_tokens(found[0].text))
+    passage_tokens = estimated_tokens(datamarked(found[0].text))
+    limit = estimated_tokens(SYSTEM_PROMPT_TEMPLATE + question) + int(3.5 * passage_tokens)
     in_force(monkeypatch, prompt_max_tokens=limit)
     await set_assistant(client, auth_header(token), sentences_given=4)
     client.providers.local.answering.answer = NAMING_EVERY_PASSAGE
@@ -175,7 +296,7 @@ async def test_asked_again_with_what_a_question_record_keeps_the_module_gives_wh
     [record] = await records(client)
     assert len(record.reranking_scores) == 3
     async with client.sessions() as db:
-        numbers = Numbers.of(await ASSISTANT.get(db))
+        numbers = Numbers.of(await ASSISTANT.get(db), await INDEXING_SETTINGS.get(db))
     asked = dict(question=record.question, earlier_questions=[], numbers=numbers, asker=record.asker_id)
     index, reranking = client.app.dependency_overrides[get_search_index](), client.providers.reranking
     given = await given_for(
@@ -185,6 +306,7 @@ async def test_asked_again_with_what_a_question_record_keeps_the_module_gives_wh
 
     assert numbers == Numbers(sentences_given=4)
     assert (given.scores, [p.recorded() for p in given.passages_kept]) == (record.reranking_scores, record.found)
+    assert given.given_as == record.given_as == ["chosen"] * 3
     assert [p.text for p in given.passages_kept] == [p.text for p in found[-3:]]
     # A quote number is the same to the answering model, to the asker and in the record.
     numbered = [(s.number, s.text) for s in given.sentences]
@@ -219,15 +341,14 @@ async def test_an_answer_is_given_as_many_sentences_as_the_assistants_wiki_wide_
 
     assert answered.status_code == 200, answered.text
     assert len(found) == 4
-    # Of the four sentences found the two best are given: the prompt holds them, and the record keeps their scores.
+    # Of the four sentences found the two best are given, as the page's passages follow one another ("note 0" is its
+    # first): the prompt holds them, and the record keeps their scores in the order of their numbers.
+    first, second = sorted(best_first[:2])
     prompt, _ = client.providers.local.answering.received
-    assert [(int(n), unmarked(text)) for n, text in SENTENCE_IN_THE_PROMPT.findall(prompt)] == [
-        (1, best_first[0]),
-        (2, best_first[1]),
-    ]
+    assert [(int(n), unmarked(text)) for n, text in SENTENCE_IN_THE_PROMPT.findall(prompt)] == [(1, first), (2, second)]
     [record] = await records(client)
-    assert record.reranking_scores == [1.0, 0.99]
-    assert [(q["number"], q["text"]) for q in record.quotes] == [(1, best_first[0]), (2, best_first[1])]
+    assert record.reranking_scores == ([1.0, 0.99] if first == best_first[0] else [0.99, 1.0])
+    assert [(q["number"], q["text"]) for q in record.quotes] == [(1, first), (2, second)]
 
 
 # ---------- the script that measures the relevance limit asks it ----------

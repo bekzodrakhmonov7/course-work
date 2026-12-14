@@ -168,6 +168,9 @@ class Installation:
         self.replayed = set()
         # The passages every question record says were found, where a test names them.
         self.found = None
+        # What every question record keeps of its sentences given in place of what `record` says, where a test names
+        # it: their scores and, of a record made since sentences are given with their neighbours, their marks.
+        self.of_the_sentences_given = {}
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         path, method = request.url.path.removeprefix("/api"), request.method
@@ -268,7 +271,7 @@ class Installation:
     def keep(self, who, session_id, kept):
         if kept["question"] not in self.unrecorded:
             found = {} if self.found is None else {"found": self.found}
-            self.records.append((who, {**kept, **found, "session_id": session_id}))
+            self.records.append((who, {**kept, **found, **self.of_the_sentences_given, "session_id": session_id}))
 
 
 RELEASES = {"number": 1, "content": "We release every two weeks.", "title": "Releases", "version": 3}
@@ -377,6 +380,36 @@ def test_every_answer_is_one_line_with_what_the_asker_saw_its_end_its_quotes_and
     assert (first["record_id"], second["record_id"]) == ("record-1", "record-2")
     assert first["record_missing"] is False
     assert second["answer"].startswith("Answer 2 [1].\n")
+
+
+def test_an_answer_keeps_of_its_record_the_mark_of_each_sentence_given_beside_its_score_by_quote_number(tmp_path):
+    asker, installation = asking(tmp_path)
+    # The sentences given stand in the order of reading: quote number 1 is a neighbour, scored worse than number 2.
+    installation.of_the_sentences_given = {"reranking_scores": [0.2, 0.9], "given_as": ["neighbour", "chosen"]}
+
+    asker.run([Q01], repetitions=1)
+
+    (line,) = answers(tmp_path)
+    assert (line["reranking_scores"], line["given_as"]) == ([0.2, 0.9], ["neighbour", "chosen"])
+
+
+def test_an_answer_whose_record_was_made_before_sentences_had_marks_is_kept_as_before(tmp_path):
+    with_marks, without = tmp_path / "with", tmp_path / "without"
+    with_marks.mkdir(), without.mkdir()
+    asker, installation = asking(with_marks)
+    installation.of_the_sentences_given = {"given_as": ["chosen", "chosen"]}
+    asker.run([Q01], repetitions=1)
+    # Such a record is exported with no marks: the wiki of today says so, the wiki of then said nothing of them.
+    for no_marks in ({"given_as": None}, {}):
+        (without / "answers.jsonl").unlink(missing_ok=True)
+        asker, installation = asking(without)
+        installation.of_the_sentences_given = no_marks
+
+        asker.run([Q01], repetitions=1)
+
+        (marked,), (line,) = answers(with_marks), answers(without)
+        assert set(line) == set(marked) - {"given_as"}
+        assert line["reranking_scores"] == [0.9, 0.7]
 
 
 def test_a_removed_sentence_whose_quotes_were_shown_before_leaves_no_note_in_the_visible_answer():
@@ -1464,7 +1497,7 @@ def test_passages_and_sentences_given_read_each_answer_of_a_chat_session_of_seve
         read.extend(requests)
         return {"database_account": "wiki_api", "texts": {}, "errors": {}}
 
-    def rebuilds(requests, runner):
+    def rebuilds(requests, runner, numbers):
         rebuilt.extend(requests)
         return {"database_account": "wiki_api", "rebuilt": {}, "errors": {}}
 

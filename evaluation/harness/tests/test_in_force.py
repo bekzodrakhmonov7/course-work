@@ -19,7 +19,7 @@ from evaluation.harness.fixture import load_fixture
 FIXTURE = load_fixture(harness.EVALUATION / "fixture" / "fixture.toml")
 ADMINISTRATOR = "admin@kestrava.example"
 PASSWORD = "the first system administrator's password"
-ASSISTANT = {"chat_exchanges_sent": 3, "sentences_given": 10, "prompt_max_tokens": 16500}
+ASSISTANT = {"chat_exchanges_sent": 3, "sentences_given": 10, "neighbours_each_side": 0, "prompt_max_tokens": 16500}
 INDEXING = {"most_waiting_versions": 100, "passage_size_tokens": 500, "passage_overlap_tokens": 50}
 # Every other group of wiki-wide settings of the administration page, by the name a run's folder gives it: where it
 # is read, and what the invented installation holds there.
@@ -598,6 +598,47 @@ def test_a_run_sets_its_settings_and_limits_and_its_folder_holds_them_the_commit
     ]
     # As today: answer memory emptied before each of the two repetitions.
     assert containers.statements() == ["DELETE FROM answer_memory"] * 2
+
+
+def test_a_run_sets_the_neighbours_to_each_side_as_any_wiki_wide_setting_and_its_folder_holds_them_for_the_rebuild(
+    tmp_path, installation, monkeypatch
+):
+    monkeypatch.setattr(harness, "commit", lambda: "abc1234")
+    set_for_the_run = tmp_path / "in_force.json"
+
+    set_code = harness.main(
+        ["settings", "--setting", "neighbours_each_side=2", "--relevance-limit", "0.31", "--checking-limit", "0.62",
+         "--out", str(set_for_the_run)]
+    )
+    code, run = asked(tmp_path, Containers(tmp_path), "--in-force", str(set_for_the_run))
+
+    assert (set_code, code) == (0, 0)
+    # Set by its name as a system administrator, in the assistant's group sent whole.
+    assert [(who, path, sent) for who, path, sent in installation.changes if path == "/admin/assistant"] == [
+        (ADMINISTRATOR, "/admin/assistant", {**ASSISTANT, "neighbours_each_side": 2})
+    ]
+    assert (run["named_settings"], run["named_settings_before"]) == (
+        {"neighbours_each_side": 2},
+        {"neighbours_each_side": 0},
+    )
+    assert run["wiki_wide_settings"]["assistant"] == {**ASSISTANT, "neighbours_each_side": 2}
+
+
+def test_neighbours_out_of_their_bounds_stop_the_run_with_the_wikis_sentence_before_anything_is_asked(
+    tmp_path, installation, capsys
+):
+    sentence = "The neighbours to each side must be a whole number from 0 to 3."
+    installation.refusals["/admin/assistant"] = sentence
+    out = tmp_path / "in_force.json"
+
+    code = harness.main(
+        ["settings", "--setting", "neighbours_each_side=4", "--relevance-limit", "0.31", "--checking-limit", "0.62",
+         "--out", str(out)]
+    )
+
+    assert code == 1
+    assert sentence in capsys.readouterr().err
+    assert installation.groups["/admin/assistant"] == ASSISTANT and not out.exists()
 
 
 RELEASES = "00000000-0000-0000-0000-000000000001"

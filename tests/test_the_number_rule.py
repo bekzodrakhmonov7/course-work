@@ -7,7 +7,8 @@ Asked over HTTP, with the fake answering and reranking models of `test_answers_b
 import pytest
 
 from tests.answers import ask_writing_keeping_the_model, handbook_with_page, ranked, session_of, shown
-from tests.api import WikiClient
+from tests.api import WikiClient, auth_header
+from tests.assistant import set_assistant
 from tests.question_records import records
 
 POLICY = "Leave is 10 days a year. Invoices are coded INV-2024. The bonus is 5% from 2026-03-01."
@@ -54,7 +55,9 @@ async def test_codes_dates_and_percentages_must_stand_spelled_the_same_in_the_qu
     client: WikiClient, text: str, quote: str, sentence: str, kept: bool
 ):
     token, _, _, session_id = await handbook_with_page(client, text)
+    # The one sentence given, so quote number 1 wherever it stands in the page.
     ranked(client, quote)
+    await set_assistant(client, auth_header(token), sentences_given=1, neighbours_each_side=0)
 
     events, _ = await ask_writing_keeping_the_model(client, token, session_id, "?", [sentence])
 

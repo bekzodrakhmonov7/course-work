@@ -131,7 +131,7 @@ The model that turns a hub's passages and questions into the form the search by 
 _Avoid_: indexing model, vectoriser, encoder
 
 **Reranking model**:
-The model that judges how well each sentence of the passages found fits a question, choosing the sentences the answering model may quote. One for the whole installation, always at an on-premises provider and named by the operator; hubs do not choose it. Without it no question is answered.
+The model that judges how well each sentence of the passages found fits a question, choosing the sentences the answering model may quote: the best ten by default, each given with its neighbours, the sentences next to it in its passage, two to each side by default, which are given for their place and not for their score. One for the whole installation, always at an on-premises provider and named by the operator; hubs do not choose it. Without it no question is answered.
 _Avoid_: reranker, cross-encoder, relevance model
 
 **Checking model**:
@@ -153,7 +153,7 @@ The assistant's message in reply to a user message: its verified sentences, each
 _Avoid_: response, completion, reply
 
 **Quote number**:
-The number by which a sentence of an answer names a quote it is taken from, in square brackets after the sentence; one sentence names at most three. The sentences given for one question are numbered from one, so a number holds for that question's answer alone; a number that matches no sentence given names nothing and is an invented quote number. A sentence of the answer naming no quote is never shown.
+The number by which a sentence of an answer names a quote it is taken from, in square brackets after the sentence; one sentence names at most three. The sentences given for one question, chosen and neighbours alike, are numbered from one in the order of reading, grouped by page or attachment and then by passage, so a number holds for that question's answer alone and is the same to the answering model, to the asker and in the question record; a number that matches no sentence given names nothing and is an invented quote number. A sentence of the answer naming no quote is never shown.
 _Avoid_: passage number (the earlier way an answer named whole passages), citation, footnote, reference
 
 **Quote**:

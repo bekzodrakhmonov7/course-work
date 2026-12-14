@@ -1,6 +1,7 @@
 """What the assistant is given and waits for, for the whole wiki, set by a system administrator: the exchanges sent
-with a question, the sentences given, the prompt's token budget, the longest question, and the waits for the
-answering model's first token and between tokens. Until set, each is what the installation used before.
+with a question, the sentences given and the neighbours to each side of them, the prompt's token budget, the longest
+question, and the waits for the answering model's first token and between tokens. Until set, each is what the
+installation used before; the neighbours, none.
 
 Over the HTTP API: each change holds from the next question.
 """
@@ -16,6 +17,7 @@ ASSISTANT = "/admin/assistant"
 DEFAULTS = {
     "chat_exchanges_sent": 3,
     "sentences_given": 10,
+    "neighbours_each_side": 2,
     "prompt_max_tokens": 16_500,
     "question_max_chars": 2000,
     "answer_first_token_wait_seconds": 120,
@@ -52,6 +54,8 @@ async def test_the_values_are_todays_until_set_and_only_a_system_administrator_r
         ("chat_exchanges_sent", 21, "The exchanges sent with a question must be a whole number from 0 to 20."),
         ("sentences_given", 0, "The sentences given must be a whole number from 1 to 50."),
         ("sentences_given", 51, "The sentences given must be a whole number from 1 to 50."),
+        ("neighbours_each_side", -1, "The neighbours to each side must be a whole number from 0 to 3."),
+        ("neighbours_each_side", 4, "The neighbours to each side must be a whole number from 0 to 3."),
         ("prompt_max_tokens", 999, "The prompt's token budget must be a whole number from 1000 to 200000."),
         ("prompt_max_tokens", 200_001, "The prompt's token budget must be a whole number from 1000 to 200000."),
         ("question_max_chars", 99, "The longest question allowed must be a whole number from 100 to 20000."),
@@ -75,7 +79,8 @@ async def test_a_value_out_of_its_bounds_is_refused_with_a_sentence_naming_them(
 async def test_setting_them_is_a_security_event_naming_the_old_and_new_value_of_each_changed(client):
     root = await _root(client)
 
-    await client.put(ASSISTANT, json={**DEFAULTS, "sentences_given": 8, "question_max_chars": 500}, headers=root)
+    changed = {**DEFAULTS, "sentences_given": 8, "neighbours_each_side": 1, "question_max_chars": 500}
+    await client.put(ASSISTANT, json=changed, headers=root)
 
     [event] = await security_events(client, type="assistant_set")
     assert (event["actor"]["email"], event["details"]) == (
@@ -83,6 +88,8 @@ async def test_setting_them_is_a_security_event_naming_the_old_and_new_value_of_
         {
             "sentences_given_before": 10,
             "sentences_given_after": 8,
+            "neighbours_each_side_before": 2,
+            "neighbours_each_side_after": 1,
             "question_max_chars_before": 2000,
             "question_max_chars_after": 500,
         },
