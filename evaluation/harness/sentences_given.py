@@ -14,7 +14,8 @@ cannot know again, how many sentences survived the cut of the prompt's limit, is
 keeps scores, once the answering model was asked. The search reads one current index, unchanged since
 the run; the rebuild is then checked against the record (`checked`): the record's passages must be those found, in
 order (all of them when no answering model was asked, otherwise those that gave a sentence), the scores must be the
-record's `reranking_scores` within float tolerance (those beyond the prompt limit's cut were never given), the
+record's `reranking_scores` within float tolerance (a relative 1e-3, an absolute 1e-5 near 0: the reranking model's
+own variation from one call to the next, `SCORE_TOLERANCE`; those beyond the prompt limit's cut were never given), the
 reranking model must be the record's, and every shown quote must be the sentence of its quote number. A mismatch is
 written beside the rebuild, never hidden; the quotes suite then leaves the stage it would decide untold.
 
@@ -46,6 +47,12 @@ DEFAULT_API_PYTHON = "docker compose --env-file production.env -f compose.produc
 # How the script's one line of result is told from anything logged before it.
 MARK = "SENTENCES-GIVEN "
 FILE = "sentences_given.json"
+# How far a rebuilt score may stand from the record's and still match: the reranking model on the processor does not
+# give a sentence the same score every time, the texts and their order the same (one sentence 0.03579533 or 0.0358066,
+# a relative 3e-4, at the baseline run again); so a relative 1e-3, and an absolute 1e-5 for scores near 0. No wider.
+# Other sentences or another order are told only through the passages and the shown quotes, not by the scores: the
+# record keeps no sentence texts, so a sentence no quote shows may differ unseen.
+SCORE_TOLERANCE = {"rel_tol": 1e-3, "abs_tol": 1e-5}
 
 _SCRIPT = r'''
 import asyncio
@@ -187,7 +194,7 @@ def checked(answer: dict, rebuilt: dict) -> dict:
     if not (_in_order_within(recorded, found) if asked else recorded == found):
         mismatches.append(f"passages: the record keeps {recorded}, the rebuild found {found}")
     if len(within) != len(scores) or not all(
-        math.isclose(g["score"], s, rel_tol=1e-4, abs_tol=1e-5) for g, s in zip(within, scores)
+        math.isclose(g["score"], s, **SCORE_TOLERANCE) for g, s in zip(within, scores)
     ):
         mismatches.append(f"scores: the record keeps {scores}, the rebuild gave {[g['score'] for g in within]}")
     if answer.get("reranking_model") and answer["reranking_model"] != rebuilt["reranking_model"]:
