@@ -905,7 +905,50 @@ async def test_settings_and_records_of_before_the_neighbours_get_none_and_no_mar
     assert [[tuple(row) for row in rows] for rows in upgraded] == [[(7, 0)], [([0.9, 0.7], None)]]
     # Undone, the setting and the marks are gone, and what was stored before stays.
     assert "neighbours_each_side" not in columns["assistant_settings"] and "given_as" not in columns["question_records"]
+    assert "answer_cut" not in columns["question_records"]
     assert undone == ([7], [[0.9, 0.7]])
+
+
+async def test_a_record_of_before_the_answer_cut_is_not_cut_and_stays_when_it_is_undone_from_the_joined_head(
+    empty_schema,
+):
+    def migrate(connection):
+        config = _alembic(connection)
+        command.upgrade(config, "0069")
+        run = connection.execute
+        run(text("INSERT INTO users (id, email, password_hash) VALUES (gen_random_uuid(), 'ed@example.com', 'x')"))
+        run(text("INSERT INTO hubs (id, name) VALUES (gen_random_uuid(), 'Research')"))
+        run(
+            text(
+                "INSERT INTO question_records (id, asker_id, hub_id, question, found, answer, named, invented, "
+                "reranking_scores, given_as, asked_at, total_ms, \"end\", kept_until) SELECT gen_random_uuid(), "
+                "users.id, hubs.id, 'q', '[]', 'a', '[1]', '[]', '[0.9]', '[\"chosen\"]', '2026-12-01T09:00:00Z', 10, "
+                "'answered', '2027-12-01T09:00:00Z' FROM users, hubs"
+            )
+        )
+        command.upgrade(config, "head")
+        heads = run(text("SELECT version_num FROM alembic_version")).scalars().all()
+        upgraded = run(text("SELECT answer, answer_cut FROM question_records")).all()
+        command.downgrade(config, "0069")
+        parted = sorted(run(text("SELECT version_num FROM alembic_version")).scalars().all())
+        command.downgrade(config, "0069_answer_cut@-1")
+        left = run(text("SELECT version_num FROM alembic_version")).scalars().all()
+        columns = {c["name"] for c in inspect(connection).get_columns("question_records")}
+        undone = run(text("SELECT answer, given_as FROM question_records")).all()
+        return heads, upgraded, parted, left, columns, undone
+
+    async with empty_schema.begin() as connection:
+        heads, upgraded, parted, left, columns, undone = await connection.run_sync(migrate)
+
+    # One head, joining the neighbours and the answer cut; a record made before is not cut.
+    assert heads == ["0070"]
+    assert [tuple(row) for row in upgraded] == [("a", False)]
+    # The join undone, the two are heads again; the answer cut undone on its own, the mark of the cut is gone, the
+    # neighbours stay and the record stays with its marks.
+    assert parted == ["0069", "0069_answer_cut"]
+    assert left == ["0069"]
+    assert "answer_cut" not in columns
+    assert [tuple(row) for row in undone] == [("a", ["chosen"])]
 
 
 def _question_records_triggers(connection) -> list:
