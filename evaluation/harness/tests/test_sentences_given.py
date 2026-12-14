@@ -326,7 +326,9 @@ def test_a_score_near_0_beyond_a_hundred_thousandth_and_a_thousandth_of_itself_d
 
 
 def test_a_quoted_sentence_moved_to_another_place_does_not_match_whatever_the_scores():
-    reordered = {**REBUILT, "given": [REBUILT["given"][1], REBUILT["given"][0], REBUILT["given"][2]]}
+    # The module numbers the sentences in the order it gives them: the quoted one, moved, has another quote number.
+    moved = [REBUILT["given"][1], REBUILT["given"][0], REBUILT["given"][2]]
+    reordered = {**REBUILT, "given": [{**g, "number": n} for n, g in enumerate(moved, start=1)]}
 
     mismatches = checked(record(reranking_scores=[0.7, 0.9, 0.5]), reordered)["mismatches"]
 
