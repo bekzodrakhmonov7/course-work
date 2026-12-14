@@ -45,6 +45,7 @@ FIELDS = [
     "reranking_model",
     "checking_model",
     "from_memory",
+    "answer_cut",
 ]
 
 
@@ -117,6 +118,7 @@ async def test_the_export_has_the_fields_of_the_screen_and_no_asker_session_nor_
     assert as_csv["reranking_model"] == as_json["reranking_model"] == "fake-reranking"
     assert as_csv["checking_model"] == as_json["checking_model"] == "fake-checking"
     assert (as_json["from_memory"], as_csv["from_memory"]) == (False, "False")
+    assert (as_json["answer_cut"], as_csv["answer_cut"]) == (False, "False")
 
 
 async def test_the_export_keeps_each_removed_sentence_with_its_reason_and_probability(client: WikiClient):

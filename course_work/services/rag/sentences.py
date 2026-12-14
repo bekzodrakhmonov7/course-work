@@ -17,11 +17,14 @@ from icu4py.breakers import SentenceBreaker
 _LOCALE = "root"
 # Paragraph separators and sentence ends (Sentence_Break Sep, ATerm, STerm): once one of them, or a letter, follows an
 # end, more text can no longer undo it (UAX #29, SB8).
-_DECIDING = "\n\r\x85\u2028\u2029.\u2024\ufe52\uff0e!?\u0589\u061f\u06d4\u203c\u203d\u2047\u2048\u2049\u3002\ufe56\ufe57\uff01\uff1f\uff61"
+_ENDS = ".\u2024\ufe52\uff0e!?\u0589\u061f\u06d4\u203c\u203d\u2047\u2048\u2049\u3002\ufe56\ufe57\uff01\uff1f\uff61"
+_DECIDING = "\n\r\x85\u2028\u2029" + _ENDS
 
 
 # Quote numbers, `[1][2]`, after a sentence's end and its spaces, or right after the end.
 _QUOTE_NUMBERS = re.compile(r"(?:\[\d+\][ \t]*)+")
+# A sentence's end, with the closing marks and quote numbers that may follow it, at the end of a text.
+_ENDED = re.compile("[" + re.escape(_ENDS) + "]" + r"[\"'\u201d\u2019\u00bb)\]]*[ \t]*(?:\[\d+\][ \t]*)*\Z")
 # The beginning of quote numbers that may yet be whole.
 _QUOTE_NUMBERS_BEGUN = re.compile(r"(?:\[\d+\][ \t]*)*\[\d*\Z")
 # A list item's number alone, which is no sentence of its own.
@@ -122,3 +125,10 @@ def complete_sentences(text: str, *, final: bool = False) -> tuple[list[str], st
     if not final and pieces and _ITEM_NUMBER.fullmatch(pieces[-1].strip()):
         rest = pieces.pop() + rest
     return _kept_whole(pieces), rest
+
+
+def ends_finished(sentence: str) -> bool:
+    """Whether `sentence`, the last of an answer cut short, ends as a sentence does: in a full stop, question or
+    exclamation mark, with any quote numbers after it; a list item's number alone does not."""
+    sentence = sentence.strip()
+    return not _ITEM_NUMBER.fullmatch(sentence) and bool(_ENDED.search(sentence))

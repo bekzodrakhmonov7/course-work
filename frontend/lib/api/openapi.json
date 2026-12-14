@@ -8622,6 +8622,10 @@
           "from_memory": {
             "type": "boolean",
             "title": "From Memory"
+          },
+          "answer_cut": {
+            "type": "boolean",
+            "title": "Answer Cut"
           }
         },
         "type": "object",
@@ -8649,7 +8653,8 @@
           "reranking_scores",
           "reranking_model",
           "checking_model",
-          "from_memory"
+          "from_memory",
+          "answer_cut"
         ],
         "title": "QuestionRecordPublic",
         "description": "A question record as a hub administrator is served it: the day it was asked, never the time of day, who asked\nnor the chat session."
