@@ -1199,6 +1199,9 @@ class ChatStreamEvent(Schema):
     grounded: bool | None = None
     # The `done` event's: the answer's model label, None where it has none.
     model: ModelLabel | None = None
+    # The `done` event's: whether the answer was cut at the most tokens its model is asked for, its last sentence
+    # unfinished and not shown.
+    cut: bool | None = None
 
 
 class ReindexResponse(Schema):

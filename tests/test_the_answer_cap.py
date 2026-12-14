@@ -5,11 +5,15 @@ the question record and the asker's `done` event say it was cut. Through the cli
 with, and over the messages endpoint with fake answering models put in place through the providers registry."""
 
 import pytest
-from langchain_core.messages import HumanMessage
+from langchain_core.messages import AIMessageChunk, HumanMessage
 
 from course_work.services.ai.factory import ANSWER_ROOM_TOKENS, Use, build_client
 from course_work.services.ai.providers import load_providers
+from tests.answers import handbook_with_page, shown
+from tests.api import WikiClient, auth_header
+from tests.chat import sse_events, start_session
 from tests.fakes import TEI_PROVIDERS
+from tests.question_records import records
 
 
 @pytest.fixture
@@ -80,3 +84,90 @@ def test_the_embedding_model_is_asked_for_no_cap(registered):
     client = build_client(registered("ollama", name="local"), "bge-m3", Use.embedding)
 
     assert not hasattr(client, "num_predict")
+
+
+def writing(client: WikiClient, chunks: list[str], stop: dict | None = None) -> None:
+    """The hub's answering model streams `chunks`, then, if given, a last chunk whose metadata is `stop`, as a
+    provider says why the answer ended."""
+
+    async def stream(messages):
+        for chunk in chunks:
+            yield AIMessageChunk(content=chunk)
+        if stop is not None:
+            yield AIMessageChunk(content="", response_metadata=stop)
+
+    client.providers.local.answering = type("Writer", (), {"astream": staticmethod(stream)})()
+
+
+async def asked(client: WikiClient, token: str, session_id: str) -> list[dict]:
+    response = await client.post(
+        f"/chat/sessions/{session_id}/messages", headers=auth_header(token), json={"content": "When does it open?"}
+    )
+    assert response.status_code == 200, response.text
+    return sse_events(response.text)
+
+
+OPENS = "The office opens at nine."
+WHOLE = "The office opens at nine [1]. "
+UNFINISHED = "Parking is free for"
+
+
+async def test_an_answer_that_writes_past_the_cap_ends_there_and_shows_its_complete_sentences(client: WikiClient):
+    token, _, _, session_id = await handbook_with_page(client, OPENS)
+    # Past the cap without a sentence ending, then a sentence the asker never gets.
+    writing(client, [WHOLE, UNFINISHED] + [" and"] * ANSWER_ROOM_TOKENS + [". Lunch is at noon [1]."])
+
+    events = await asked(client, token, session_id)
+
+    [record] = await records(client)
+    assert shown(events)[:-1] == [("sentence", OPENS, [1], [(1, OPENS)])]
+    assert (events[-1]["type"], events[-1]["cut"], record.answer_cut) == ("done", True, True)
+    assert "Lunch" not in record.answer
+
+
+@pytest.mark.parametrize(
+    "stop",
+    [
+        {"done_reason": "length"},
+        {"stop_reason": "max_tokens"},
+        {"finish_reason": "length"},
+        {"finish_reason": "MAX_TOKENS"},
+    ],
+    ids=["ollama", "anthropic", "openai", "google"],
+)
+async def test_an_answer_its_provider_ended_at_the_cap_shows_its_complete_sentences_and_says_it_was_cut(
+    client: WikiClient, stop
+):
+    token, _, _, session_id = await handbook_with_page(client, OPENS)
+    writing(client, [WHOLE, UNFINISHED, " staff [1]"], stop)
+
+    events = await asked(client, token, session_id)
+
+    [record] = await records(client)
+    assert shown(events)[:-1] == [("sentence", OPENS, [1], [(1, OPENS)])]
+    assert (events[-1]["cut"], record.answer_cut, record.end.value) == (True, True, "answered")
+
+
+@pytest.mark.parametrize("stop", [None, {"done_reason": "stop"}, {"stop_reason": "end_turn"}])
+async def test_an_answer_under_the_cap_is_shown_whole_and_is_not_cut(client: WikiClient, stop):
+    token, _, _, session_id = await handbook_with_page(client, OPENS)
+    writing(client, [WHOLE, "It opens at nine [1]"], stop)
+
+    events = await asked(client, token, session_id)
+
+    [record] = await records(client)
+    assert [e["content"] for e in events if e["type"] == "sentence"] == [
+        OPENS,
+        "It opens at nine",
+    ]
+    assert (events[-1]["cut"], record.answer_cut, record.end.value) == (False, False, "answered")
+
+
+async def test_an_answer_cut_at_the_cap_is_not_remembered(client: WikiClient):
+    token, hub_id, _, session_id = await handbook_with_page(client, OPENS)
+    writing(client, [WHOLE, UNFINISHED], {"done_reason": "length"})
+    await asked(client, token, session_id)
+
+    await asked(client, token, await start_session(client, token, hub_id))
+
+    assert [record.from_memory for record in await records(client)] == [False, False]

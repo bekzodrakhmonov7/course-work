@@ -110,11 +110,13 @@ class NotFound:
 
 @dataclass(frozen=True)
 class Done:
-    """The answer is whole and kept: the answer's message, whether it is grounded, and its model label."""
+    """The answer is whole and kept: the answer's message, whether it is grounded, its model label, and whether the
+    answer was cut at the most tokens its model is asked for (`ANSWER_ROOM_TOKENS`)."""
 
     message_id: uuid.UUID
     grounded: bool | None
     label: ModelLabel | None
+    cut: bool = False
 
 
 @dataclass(frozen=True)
@@ -202,6 +204,7 @@ class _Asking:
             answer="",
             asked_at=asked_at,
             end=QuestionEnd.stopped,
+            answer_cut=False,
         )
         # The answer as it is built from the sentences given; None until the answering model is asked.
         self.built: Answer | None = None
@@ -317,7 +320,7 @@ class _Asking:
             await self._keep(self.answer, to_remember)
             self.kept = True
             await self.session.refresh(self.answer)
-        yield Done(self.answer.id, grounded, self.label)
+        yield Done(self.answer.id, grounded, self.label, self.record.answer_cut)
 
     async def _retrieved(self, history: list[ChatMessage], numbers: Numbers) -> tuple[Searched, list[ChatSource]]:
         """The question once searched (`given.searched`), with the wiki's `numbers`, and the sources of the passages
@@ -418,6 +421,11 @@ class _Asking:
             self.record.answer += text
             async for event in self._sent(await self.built.add(text)):
                 yield event
+        if self.usage.cut:
+            # Cut at the most tokens the model is asked for: its last sentence is unfinished, and neither checked nor
+            # shown.
+            self.record.answer_cut = True
+            return
         async for event in self._sent(await self.built.end()):
             yield event
 
@@ -461,10 +469,14 @@ class _Asking:
                 content, parts = self.replayed.content, self.replayed.parts
             else:
                 content, parts = built.content, [part.stored() for part in built.parts]
-        # Remembered: a first question that ended answered with its sentences checked, not one given as quotes alone.
+        # Remembered: a first question that ended answered with its sentences checked, not one given as quotes alone,
+        # nor one cut at the most tokens its model is asked for.
         to_remember = (
             self.memory_key
-            if self.replayed is None and record.end is QuestionEnd.answered and not built.unchecked
+            if self.replayed is None
+            and record.end is QuestionEnd.answered
+            and not built.unchecked
+            and not record.answer_cut
             else None
         )
         self.answer = ChatMessage(

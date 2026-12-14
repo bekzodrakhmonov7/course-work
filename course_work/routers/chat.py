@@ -79,8 +79,8 @@ def _sse_event(event: answering.Event) -> str:
             sent = ChatStreamEvent(type="unchecked", quotes=quotes)
         case answering.NotFound(content):
             sent = ChatStreamEvent(type="not_found", content=content)
-        case answering.Done(message_id, grounded, label):
-            sent = ChatStreamEvent(type="done", message_id=message_id, grounded=grounded, model=label)
+        case answering.Done(message_id, grounded, label, cut):
+            sent = ChatStreamEvent(type="done", message_id=message_id, grounded=grounded, model=label, cut=cut)
     return f"data: {sent.model_dump_json()}\n\n"
 
 

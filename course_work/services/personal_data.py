@@ -41,7 +41,7 @@ _RECORD_FIELDS = (
     "id", "hub_id", "session_id", "asked_at", "question", "answer", "end", "reason", "provider", "model", "location",
     "prompt_version", "search_ms", "first_words_ms", "total_ms", "tokens_in", "tokens_out", "found", "named",
     "invented", "removed", "reranking_scores", "reranking_model", "checking_model", "from_memory", "model_answer",
-    "kept_until",
+    "answer_cut", "kept_until",
 )
 
 
