@@ -28,7 +28,7 @@ PROMPT_MAX_TOKENS_AT_LEAST, PROMPT_MAX_TOKENS_AT_MOST = 1_000, 200_000
 # In characters; a longer question is refused before anything is searched.
 QUESTION_MAX_CHARS = 2000
 QUESTION_MAX_CHARS_AT_LEAST, QUESTION_MAX_CHARS_AT_MOST = 100, 20_000
-# In seconds. Past either wait the question ends failed; the whole answer has no cap.
+# In seconds. Past either wait the question ends failed; the whole answer has no time limit.
 ANSWER_FIRST_TOKEN_WAIT_SECONDS = 120
 ANSWER_FIRST_TOKEN_WAIT_SECONDS_AT_LEAST, ANSWER_FIRST_TOKEN_WAIT_SECONDS_AT_MOST = 5, 600
 ANSWER_BETWEEN_TOKENS_WAIT_SECONDS = 60

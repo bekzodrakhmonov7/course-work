@@ -47,15 +47,15 @@ const FIELDS: WholeNumberField<keyof AssistantSettings>[] = [
   },
 ];
 
-/**
- * What the assistant is given and waits for, for system administrators: one set for the whole wiki, holding from the
- * next question. The bounds are the server's: a value outside them is refused with its sentence.
- */
 /** The neighbours given with each chosen sentence, as the sentence in effect says them. */
 function neighbours(eachSide: number): string {
   return eachSide === 0 ? "no neighbour" : `${howMany(eachSide, "neighbour")} to each side`;
 }
 
+/**
+ * What the assistant is given and waits for, for system administrators: one set for the whole wiki, holding from the
+ * next question. The bounds are the server's: a value outside them is refused with its sentence.
+ */
 export function AssistantSection() {
   const settingsRes = useResource((api) => api.assistant.get(), [], {
     fallback: "Failed to load the assistant's settings",

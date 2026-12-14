@@ -2,9 +2,10 @@
 
 The answering model may be given, with each sentence chosen by the reranking model's score, the sentences next to it
 in its passage (spec "complex questions", candidate 4). How many to each side is a wiki-wide setting of the assistant
-beside the sentences given; what a system administrator set before keeps its values and gets none of them, the
-default. A question record marks each sentence given as chosen or neighbour, in the order of its reranking scores, the
-order of the quote numbers; a record made before has no marks and is not changed.
+beside the sentences given; what a system administrator set before keeps its values and gets none of them, not the
+default of two, until a system administrator sets them. A question record marks each sentence given as chosen or
+neighbour, in the order of its reranking scores, the order of the quote numbers; a record made before has no marks and
+is not changed.
 
 Undone, both are dropped: the settings as they were set and every question record stay.
 

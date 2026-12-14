@@ -1,7 +1,7 @@
 """What the assistant is given and waits for, for the whole wiki, set by a system administrator: the exchanges sent
 with a question, the sentences given and the neighbours to each side of them, the prompt's token budget, the longest
 question, and the waits for the answering model's first token and between tokens. Until set, each is what the
-installation used before; the neighbours, none.
+installation used before; the neighbours, the measured two to each side.
 
 Over the HTTP API: each change holds from the next question.
 """
