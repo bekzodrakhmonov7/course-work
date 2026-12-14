@@ -6,8 +6,7 @@ the model's name."""
 import pytest
 
 from course_work.services.ai.factory import Use, build_client
-from course_work.services.ai.providers import load_providers
-from tests.fakes import TEI_PROVIDERS
+from tests.fakes import cloud_provider
 
 KINDS = ["openai", "anthropic", "google", "ollama"]
 
@@ -18,33 +17,8 @@ def registered(tmp_path):
     the on-premises defaults; `takes_no_temperature` is written on the model when given."""
 
     def register(kind: str, takes_no_temperature: str | None = None):
-        (tmp_path / "the.key").write_text("sk-test", encoding="utf-8")
-        flag = "" if takes_no_temperature is None else f", takes_no_temperature = {takes_no_temperature}"
-        path = tmp_path / "providers.toml"
-        path.write_text(
-            f"""
-[[providers]]
-name = "local"
-kind = "ollama"
-address = "http://127.0.0.1:11434"
-location = "on_premises"
-models = [
-    {{ name = "local-answering", purpose = "answering", default = true }},
-    {{ name = "bge-m3", purpose = "embedding", dimensions = 1024, default = true }},
-]
-
-[[providers]]
-name = "{kind}"
-kind = "{kind}"
-location = "cloud"
-key_file = "the.key"
-models = [{{ name = "o3-mini", purpose = "answering"{flag} }}]
-"""
-            + TEI_PROVIDERS,
-            encoding="utf-8",
-        )
-        [provider] = [p for p in load_providers(path) if p.name == kind]
-        return provider
+        flags = "" if takes_no_temperature is None else f", takes_no_temperature = {takes_no_temperature}"
+        return cloud_provider(tmp_path, kind, flags=flags)
 
     return register
 

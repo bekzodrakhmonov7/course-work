@@ -371,6 +371,39 @@ models = [{ name = "fake-checking", purpose = "verification", default = true, li
 """
 
 
+
+def cloud_provider(folder: Path, kind: str, model: str = "o3-mini", flags: str = "", name: str | None = None):
+    """The provider of `kind` with its cloud answering model `model` (`flags` written on it), as providers.toml in
+    `folder` registers it beside the on-premises provider "local"; the provider named `name`, that of `kind` by
+    default."""
+    (folder / "the.key").write_text("sk-test", encoding="utf-8")
+    path = folder / "providers.toml"
+    path.write_text(
+        f"""
+[[providers]]
+name = "local"
+kind = "ollama"
+address = "http://127.0.0.1:11434"
+location = "on_premises"
+models = [
+    {{ name = "local-answering", purpose = "answering", default = true }},
+    {{ name = "bge-m3", purpose = "embedding", dimensions = 1024, default = true }},
+]
+
+[[providers]]
+name = "{kind}"
+kind = "{kind}"
+location = "cloud"
+key_file = "the.key"
+models = [{{ name = "{model}", purpose = "answering"{flags} }}]
+"""
+        + TEI_PROVIDERS,
+        encoding="utf-8",
+    )
+    [provider] = [p for p in load_providers(path) if p.name == (name or kind)]
+    return provider
+
+
 class FakeRerankingModel:
     """The reranking model: scores each text by `scores`, a table of text to score the test gives, and `otherwise`
     for a text the table lacks, whatever the query. Every (query, texts) asked is in `asked`. With `unreachable` set it

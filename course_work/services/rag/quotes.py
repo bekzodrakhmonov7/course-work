@@ -22,7 +22,7 @@ from course_work.services.ai.tei import ModelUnreachable
 from course_work.services.search_index import words
 
 from .ai_retrieval import quote_numbers, without_quote_numbers
-from .sentences import complete_sentences
+from .sentences import complete_sentences, ends_finished
 
 logger = logging.getLogger(__name__)
 
@@ -113,6 +113,13 @@ class Answer:
     async def end(self) -> list[Part]:
         """The parts of what was held back once the answer has ended."""
         whole, self._held = complete_sentences(self._held, final=True)
+        return await self._judged(whole)
+
+    async def cut(self) -> list[Part]:
+        """The parts of what was held back once the answer was cut short: its last sentence only if it is finished."""
+        whole, self._held = complete_sentences(self._held, final=True)
+        if whole and not ends_finished(whole[-1]):
+            whole.pop()
         return await self._judged(whole)
 
     @property

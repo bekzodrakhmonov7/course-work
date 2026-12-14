@@ -110,7 +110,7 @@ class NotFound:
 
 @dataclass(frozen=True)
 class Done:
-    """The answer is whole and kept: the answer's message, whether it is grounded, its model label, and whether the
+    """The answer has ended and is kept: the answer's message, whether it is grounded, its model label, and whether the
     answer was cut at the most tokens its model is asked for (`ANSWER_ROOM_TOKENS`)."""
 
     message_id: uuid.UUID
@@ -421,12 +421,10 @@ class _Asking:
             self.record.answer += text
             async for event in self._sent(await self.built.add(text)):
                 yield event
-        if self.usage.cut:
-            # Cut at the most tokens the model is asked for: its last sentence is unfinished, and neither checked nor
-            # shown.
-            self.record.answer_cut = True
-            return
-        async for event in self._sent(await self.built.end()):
+        # Cut at the most tokens the model is asked for, its last sentence is checked and shown only if it is finished.
+        self.record.answer_cut = self.usage.cut
+        ended = await (self.built.cut() if self.usage.cut else self.built.end())
+        async for event in self._sent(ended):
             yield event
 
     async def _sent(self, parts) -> AsyncIterator[Event]:

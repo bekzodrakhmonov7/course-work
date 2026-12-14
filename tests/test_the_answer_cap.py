@@ -8,11 +8,10 @@ import pytest
 from langchain_core.messages import AIMessageChunk, HumanMessage
 
 from course_work.services.ai.factory import ANSWER_ROOM_TOKENS, Use, build_client
-from course_work.services.ai.providers import load_providers
 from tests.answers import handbook_with_page, shown
 from tests.api import WikiClient, auth_header
 from tests.chat import sse_events, start_session
-from tests.fakes import TEI_PROVIDERS
+from tests.fakes import cloud_provider
 from tests.question_records import records
 
 
@@ -22,32 +21,7 @@ def registered(tmp_path):
     the provider named `name`, that of `kind` by default."""
 
     def register(kind: str, model: str = "o3-mini", name: str | None = None):
-        (tmp_path / "the.key").write_text("sk-test", encoding="utf-8")
-        path = tmp_path / "providers.toml"
-        path.write_text(
-            f"""
-[[providers]]
-name = "local"
-kind = "ollama"
-address = "http://127.0.0.1:11434"
-location = "on_premises"
-models = [
-    {{ name = "local-answering", purpose = "answering", default = true }},
-    {{ name = "bge-m3", purpose = "embedding", dimensions = 1024, default = true }},
-]
-
-[[providers]]
-name = "{kind}"
-kind = "{kind}"
-location = "cloud"
-key_file = "the.key"
-models = [{{ name = "{model}", purpose = "answering" }}]
-"""
-            + TEI_PROVIDERS,
-            encoding="utf-8",
-        )
-        [provider] = [p for p in load_providers(path) if p.name == (name or kind)]
-        return provider
+        return cloud_provider(tmp_path, kind, model, name=name)
 
     return register
 
@@ -63,7 +37,12 @@ ASKED_FOR = {
 
 # Each a model its provider knows, whose own most tokens of answer is far more than the room: Anthropic's library
 # otherwise asks for the model's own most, and for 4,096 of a model it does not know.
-MODELS = {"openai": "gpt-4.1", "anthropic": "claude-sonnet-4-5-20250929", "google": "gemini-2.5-flash", "ollama": "qwen3:8b"}
+MODELS = {
+    "openai": "gpt-4.1",
+    "anthropic": "claude-sonnet-4-5-20250929",
+    "google": "gemini-2.5-flash",
+    "ollama": "qwen3:8b",
+}
 
 
 @pytest.mark.parametrize("kind", list(ASKED_FOR))
@@ -163,6 +142,35 @@ async def test_an_answer_under_the_cap_is_shown_whole_and_is_not_cut(client: Wik
     assert (events[-1]["cut"], record.answer_cut, record.end.value) == (False, False, "answered")
 
 
+@pytest.mark.parametrize("last", ["It opens at nine [1].", "It opens at nine. [1]", "It opens at nine.[1] "])
+async def test_a_last_sentence_finished_where_the_answer_was_cut_is_shown(client: WikiClient, last):
+    token, _, _, session_id = await handbook_with_page(client, OPENS)
+    writing(client, [WHOLE, last], {"done_reason": "length"})
+
+    events = await asked(client, token, session_id)
+
+    [record] = await records(client)
+    assert [e["content"] for e in events if e["type"] == "sentence"] == [OPENS, "It opens at nine."]
+    assert (events[-1]["cut"], record.answer_cut) == (True, True)
+
+
+async def test_a_complete_sentence_of_a_cut_answer_is_checked_and_removed_as_any_answers(client: WikiClient):
+    token, _, _, session_id = await handbook_with_page(client, OPENS)
+    client.providers.checking.table = {(OPENS, "It opens at ten."): 0.2}
+    writing(client, [WHOLE, "It opens at ten [1]. ", UNFINISHED], {"done_reason": "length"})
+
+    events = await asked(client, token, session_id)
+
+    [record] = await records(client)
+    # Its quote already shown, the removed sentence adds nothing the asker sees.
+    assert shown(events)[:-1] == [("sentence", OPENS, [1], [(1, OPENS)])]
+    assert client.providers.checking.asked[-1] == (OPENS, "It opens at ten.")
+    assert record.removed == [
+        {"text": "It opens at ten.", "quote_numbers": [1], "reason": "checking", "probability": 0.2}
+    ]
+    assert record.answer_cut is True
+
+
 async def test_an_answer_cut_at_the_cap_is_not_remembered(client: WikiClient):
     token, hub_id, _, session_id = await handbook_with_page(client, OPENS)
     writing(client, [WHOLE, UNFINISHED], {"done_reason": "length"})
@@ -171,3 +179,4 @@ async def test_an_answer_cut_at_the_cap_is_not_remembered(client: WikiClient):
     await asked(client, token, await start_session(client, token, hub_id))
 
     assert [record.from_memory for record in await records(client)] == [False, False]
+

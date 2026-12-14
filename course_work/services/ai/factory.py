@@ -76,7 +76,9 @@ def build_client(provider: Provider, model: str, use: Use | InstallationUse) -> 
     if use is not Use.embedding and kind.llm_asked_for_usage:
         kwargs["stream_usage"] = True
     # The answer ends within the room the prompt leaves it, whatever the provider: without a cap a model may write
-    # on for an hour, and an Ollama model past its context shifts it, losing the prompt.
+    # on for an hour, and an Ollama model past its context shifts it, losing the prompt. The content scan's verdict,
+    # written by the same client, is held to it too; a model's reasoning, where its provider counts it as written
+    # tokens, is part of it.
     if use is not Use.embedding:
         kwargs[kind.llm_answer_cap_kwarg] = ANSWER_ROOM_TOKENS
     if use is not Use.embedding and kind.llm_context_kwarg:

@@ -1087,7 +1087,7 @@ class QuestionRecord(Base):
     # made before answers were remembered.
     from_memory: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     # Whether the answer was cut at the most tokens its answering model is asked for (`ANSWER_ROOM_TOKENS`), its last
-    # sentence unfinished and not shown; false in a record made before answers were cut there.
+    # sentence shown only if finished; false in a record made before answers were cut there.
     answer_cut: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
 
 
