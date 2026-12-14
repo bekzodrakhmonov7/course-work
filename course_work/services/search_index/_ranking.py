@@ -17,7 +17,7 @@ from typing import Any
 from uuid import UUID
 
 from pgvector import Vector
-from sqlalchemy import Text, any_, cast, func, select, text, true
+from sqlalchemy import Numeric, Text, any_, cast, func, literal, select, text, true
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import defer
@@ -141,7 +141,8 @@ async def passages_holding_words(
     `nearest_passages`. A passage weighs the sum of the rarity of the question's words it holds. A word's
     rarity in a hub is the BM25 idf, ln(1 + (N - n + 0.5) / (n + 0.5)), where N is the
     number of the hub's passages taking part in search, those of `model`, and n how many of them hold
-    the word; it is always above 0. A word common in a hub (see COMMON_FROM) counts
+    the word; it is always above 0. Rarities are reckoned and added in numeric, exact in any order, so
+    passages holding the same words weigh the same. A word common in a hub (see COMMON_FROM) counts
     for nothing there, and a passage holding only such words is not found. Ties are
     broken by page, source and position, so the order is the same on every call.
     """
@@ -168,11 +169,14 @@ async def passages_holding_words(
         .cte("holding")
     )
     holders = func.count()
+    # In numeric, not float: a sum of floats depends on the order Postgres adds the rows in, so passages
+    # holding the same words would weigh a last place apart and the tie-break below would never apply.
+    half = literal(0.5, Numeric)
     rarity = (
         select(
             holding.c.hub_id,
             holding.c.word,
-            func.ln(1 + (hub_size.c.passages - holders + 0.5) / (holders + 0.5)).label("rarity"),
+            func.ln(1 + (hub_size.c.passages - holders + half) / (holders + half)).label("rarity"),
         )
         .join(hub_size, hub_size.c.hub_id == holding.c.hub_id)
         .group_by(holding.c.hub_id, holding.c.word, hub_size.c.passages)
