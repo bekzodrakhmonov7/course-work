@@ -376,7 +376,7 @@ async def test_answer_memory_replays_a_first_question_while_the_neighbours_are_u
     assert [len(r.found) for r in kept] == [1] * 5
     assert [len(r.given_as) for r in kept] == [1, 1, 3, 3, 3]
     # Each asked with the instructions as they are worded for groups.
-    assert {r.prompt_version for r in kept} == {5}
+    assert {r.prompt_version for r in kept} == {6}
 
 
 async def test_answer_memory_answers_a_first_question_anew_once_other_sentences_of_the_same_passages_are_given(

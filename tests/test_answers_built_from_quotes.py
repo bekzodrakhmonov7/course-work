@@ -165,7 +165,7 @@ async def test_the_question_record_keeps_the_quotes_shown_and_the_prompt_version
     await ask_writing_keeping_the_model(client, token, session_id, "Parking?", ["Parking is free [2]."])
 
     [record] = await records(client)
-    assert (record.end, record.prompt_version, PROMPT_VERSION) == ("answered", 5, 5)
+    assert (record.end, record.prompt_version, PROMPT_VERSION) == ("answered", 6, 6)
     assert record.answer == "Parking is free [2]."
     [quote] = record.quotes
     assert (quote["number"], quote["text"]) == (2, "Parking is free for staff.")
