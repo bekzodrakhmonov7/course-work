@@ -14,6 +14,7 @@ import logging
 import time
 import uuid
 from collections.abc import AsyncIterator
+from typing import Any
 from contextlib import aclosing
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -344,7 +345,9 @@ class _Asking:
         self.label = ModelLabel(location=search.found.embedded_at) if search.found.embedded_at else None
         return search, sources
 
-    async def _built(self, search: Searched, sources: list[ChatSource], history, settings) -> AsyncIterator[Event]:
+    async def _built(
+        self, search: Searched, sources: list[ChatSource], history: list[ChatMessage], settings: dict[str, Any]
+    ) -> AsyncIterator[Event]:
         """The answer's parts, built by the answering model from the sentences given, or replayed from answer memory.
         Raises `_Unrelated` before any answering model is asked."""
         # The relevance limit is the first question's only: the history holds just the question asked now. A later

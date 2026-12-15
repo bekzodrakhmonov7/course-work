@@ -47,7 +47,8 @@ COMPOSE_FILES += -f compose.gpu.yaml
 else ifeq ($(GPU),runtime)
 COMPOSE_FILES += -f compose.gpu-runtime.yaml
 else ifneq ($(GPU),)
-$(error GPU=$(GPU) is not a way of giving the GPU: GPU=1 (compose.gpu.yaml) or GPU=runtime (compose.gpu-runtime.yaml), or leave it out and the runtime works on the processor)
+$(error GPU=$(GPU) is not a way of giving the GPU: GPU=1 (compose.gpu.yaml) or GPU=runtime \
+	(compose.gpu-runtime.yaml), or leave it out and the runtime works on the processor)
 endif
 # Where `make trust` writes the reverse proxy's root certificate.
 ROOT_CERTIFICATE := wiki-root.crt
@@ -57,7 +58,8 @@ COMPOSE = docker compose --env-file $(ENV_FILE) $(COMPOSE_FILES)
 SECRET_FILES := data_keys postgres_password database_url_superuser database_url_owner database_url_api \
 	database_url_worker database_url_expirer
 
-.PHONY: help secrets files models embedding-on-processor setup admin up down logs upgrade demo trust test-build scan backup recipient restore data-key
+.PHONY: help secrets files models embedding-on-processor setup admin up down logs upgrade demo trust test-build scan \
+	backup recipient restore data-key
 
 help:
 	@sed -n '3,26p' Makefile | sed 's/^# \{0,1\}//'
@@ -132,7 +134,8 @@ embedding-on-processor: $(ENV_FILE)
 	[ "$(origin MODEL)" = "command line" ] && [ -n "$(MODEL)" ] \
 		|| refuse "Name the embedding model as providers.toml names it: make embedding-on-processor MODEL=<name>"; \
 	$(COMPOSE) exec -T ollama /bin/sh -euc \
-		'file=$$(mktemp); trap "rm -f $$file" EXIT; printf "FROM %s\nPARAMETER num_gpu 0\n" "$$1" > "$$file"; ollama create "$$1" -f "$$file"' \
+		'file=$$(mktemp); trap "rm -f $$file" EXIT; printf "FROM %s\nPARAMETER num_gpu 0\n" "$$1" > "$$file"; \
+		ollama create "$$1" -f "$$file"' \
 		embedding-on-processor "$(MODEL)"
 
 # One-off containers, removed when done. Starting the wiki never changes the database's structure.

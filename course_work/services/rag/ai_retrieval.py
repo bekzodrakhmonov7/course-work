@@ -1,4 +1,4 @@
-"""AI Retrieval Logic — the prompt the answering model is sent for a question, and its answer as it streams.
+"""AI Retrieval Logic: the prompt the answering model is sent for a question, and its answer as it streams.
 
 Separated from the chat router: this module knows nothing about SSE or
 message persistence. What the model is given, the passages found and the sentences of them, is `given`'s to say.
@@ -12,7 +12,7 @@ from uuid import UUID
 
 import anyio
 from langchain_core.language_models.chat_models import BaseChatModel
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+from langchain_core.messages import AIMessage, BaseMessageChunk, HumanMessage, SystemMessage
 from langchain_core.messages.ai import add_usage
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -314,7 +314,7 @@ _CUT = {("done_reason", "length"), ("stop_reason", "max_tokens"), ("finish_reaso
         ("finish_reason", "MAX_TOKENS")}
 
 
-def _ended_at_the_cap(chunk) -> bool:
+def _ended_at_the_cap(chunk: BaseMessageChunk) -> bool:
     metadata = getattr(chunk, "response_metadata", None) or {}
     return any(metadata.get(key) == reason for key, reason in _CUT)
 
