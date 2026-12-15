@@ -250,7 +250,7 @@ question = "Kiek laiko saugomi skaitiklių rodmenys?"
 reference_answer = "Rodmenys saugomi duomenų bazių klasteryje reservoir trejus metus, po to ištrinami."
 key_elements = ["trejus metus, po to ištrinami"]
 evidence = ["Readings are kept in reservoir for three years and then deleted"]
-expected_quotes = [["Rejected readings are kept apart with the reason, so that a utility can see why a value is missing. - Readings are kept in reservoir for three years and then deleted.", "gs are kept in reservoir for three years and then deleted."]]
+expected_quotes = [["Rejected readings are kept apart with the reason, so that a utility can see why a value is missing. - Readings are kept in reservoir for three years and then deleted.", "gs are kept in reservoir for three years and then deleted.", "- Readings are kept in reservoir for three years and then deleted."]]
 
 [[questions]]
 id = "C12"
@@ -298,7 +298,7 @@ question = "What are the rules for database migrations in production?"
 reference_answer = "Database migrations run before the new version of a service starts, never after. In production they run only inside the deployment window and before 12:00, so that the afternoon is left to watch their effect."
 key_elements = ["they run before the new version of a service starts, never after", "in production they run only inside the deployment window and before 12:00"]
 evidence = ["Database migrations run before the new version of a service starts, never after", "Database migrations of production run only inside the deployment window and before 12:00"]
-expected_quotes = [["The release manager fills in the entry while releasing, not afterwards. - Database migrations run before the new version of a service starts, never after."], ["Database migrations of production run only inside the deployment window and before 12:00, so that the afternoon is left to watch their effect."]]
+expected_quotes = [["The release manager fills in the entry while releasing, not afterwards. - Database migrations run before the new version of a service starts, never after.", "- Database migrations run before the new version of a service starts, never after."], ["Database migrations of production run only inside the deployment window and before 12:00, so that the afternoon is left to watch their effect."]]
 
 [[questions]]
 id = "C15"
@@ -378,7 +378,7 @@ question = "How many more readings a day can rill take than it gets on an ordina
 reference_answer = "On an ordinary day rill takes in about 2.4 million readings, and it is sized for five million readings a day, about twice today's load. The documentation gives no figure for the difference."
 key_elements = ["on an ordinary day rill takes in about 2.4 million readings", "rill is sized for five million readings a day"]
 evidence = ["On an ordinary day rill takes in about 2.4 million readings", "rill is sized for five million readings a day"]
-expected_quotes = [["On an ordinary day rill takes in about 2.4 million readings."], ["The dashboards of each service are there, and the alerts defined in lookout are posted to the channels that the service map names. rill is sized for five million readings a day, about twice today's load."]]
+expected_quotes = [["On an ordinary day rill takes in about 2.4 million readings."], ["The dashboards of each service are there, and the alerts defined in lookout are posted to the channels that the service map names. rill is sized for five million readings a day, about twice today's load.", "rill is sized for five million readings a day, about twice today's load."]]
 forbidden_values = ["2.6 million", "2,600,000", "2600000", "2.6m"]
 
 # ===================== H2 People & Workplace =====================

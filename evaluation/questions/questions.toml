@@ -131,7 +131,7 @@ reference_answer = "wellspring listens on the internal port 7033, and it is the 
 key_elements = ["port 7033", "yes – the only service reachable from the internet (behind the load balancer)"]
 accepted_variants = []
 evidence = ["internal port 7033", "the only service reachable from the internet"]
-expected_quotes = [["The format of each utility's export is set in its own profile, which the Billing Bridge squad maintains. wellspring listens on the internal port 7033 and is the only service reachable from the internet, behind the load balancer."], ["The format of each utility's export is set in its own profile, which the Billing Bridge squad maintains. wellspring listens on the internal port 7033 and is the only service reachable from the internet, behind the load balancer."]]
+expected_quotes = [["The format of each utility's export is set in its own profile, which the Billing Bridge squad maintains. wellspring listens on the internal port 7033 and is the only service reachable from the internet, behind the load balancer.", "wellspring listens on the internal port 7033 and is the only service reachable from the internet, behind the load balancer."], ["The format of each utility's export is set in its own profile, which the Billing Bridge squad maintains. wellspring listens on the internal port 7033 and is the only service reachable from the internet, behind the load balancer.", "wellspring listens on the internal port 7033 and is the only service reachable from the internet, behind the load balancer."]]
 
 [[questions]]
 id = "Q09"
@@ -513,7 +513,7 @@ reference_answer = "Listens in on the calls of an experienced agent for the whol
 key_elements = ["listens in on an experienced agent's calls for the whole shift (at least fifteen calls)"]
 accepted_variants = ["shadows calls", "15 calls"]
 evidence = ["Listen in on calls of an experienced agent for the whole shift, at least fifteen calls"]
-expected_quotes = [["- Sit with your shift lead for an hour and watch how tickets are taken from the queue. - Listen in on calls of an experienced agent for the whole shift, at least fifteen calls."]]
+expected_quotes = [["- Sit with your shift lead for an hour and watch how tickets are taken from the queue. - Listen in on calls of an experienced agent for the whole shift, at least fifteen calls.", "- Listen in on calls of an experienced agent for the whole shift, at least fifteen calls."]]
 
 [[questions]]
 id = "Q36"
