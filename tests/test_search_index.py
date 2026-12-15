@@ -5,6 +5,7 @@ The `sessions` fixture is in tests/conftest.py.
 """
 
 import asyncio
+import itertools
 import logging
 import math
 import traceback
@@ -958,6 +959,30 @@ async def test_passages_of_equal_weight_come_back_in_the_same_order_every_time(s
     # By page, then by position: the pages' ids are random, so the order of writing does not give this one.
     assert len(ranked) == 8
     assert ranked == sorted(ranked)
+
+
+async def test_passages_holding_the_same_question_words_weigh_the_same_whatever_order_their_rarities_are_added_in(
+    sessions,
+):
+    # 20 passages; "kiwi" held by 7, "mango" by 8, "papaya" by 11. Their rarities added as floats in one order
+    # or another differ in the last place, so a sum in float would break the tie at random.
+    def rarity(holders):
+        return math.log(1 + (20 - holders + 0.5) / (holders + 0.5))
+
+    rarities = {"kiwi": rarity(7), "mango": rarity(8), "papaya": rarity(11)}
+    orders = list(itertools.permutations(rarities))
+    sums = {order: rarities[order[0]] + rarities[order[1]] + rarities[order[2]] for order in orders}
+    assert len(set(sums.values())) > 1
+    index = make_search_index(sessions)
+    hub_id = await add_hub(sessions)
+    tied = [" ".join(order) for order in orders]
+    others = ["kiwi x"] + ["mango x"] * 2 + ["papaya x"] * 5 + notes(6)
+    page_id = await add_page(sessions, hub_id, "|".join(tied + others))
+    await index_page(index, sessions, page_id)
+
+    for question in tied * 3:
+        found = await index.word_search(question, [hub_id], limit=50)
+        assert [(p.text, p.position) for p in found[:6]] == [(text, i) for i, text in enumerate(tied)]
 
 
 async def test_word_search_returns_no_more_passages_than_the_limit(sessions):
