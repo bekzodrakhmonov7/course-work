@@ -826,7 +826,8 @@ def add_command(commands, evaluation: Path) -> None:
         "--in-force",
         help="the file `settings --out` wrote: the run's wiki-wide settings and its two limits as set before it, kept "
         "in run.toml with every wiki-wide setting in force; with --resume, the file `settings` wrote when it set them "
-        "again, needed where run.toml says what was in force: the run goes on only if that is in force still",
+        "again since the run last started, needed where run.toml says what was in force and refused where it says "
+        "nothing of it: the run goes on only if that is in force still",
     )
     ask.add_argument(
         "--ollama-ps",
@@ -944,18 +945,32 @@ def _in_force(file: str | None) -> dict:
 
 def _still_in_force(folder: Path, description: dict, file: str | None) -> None:
     """Refuses to go on with the run of `folder` unless every wiki-wide setting and both limits its run.toml says
-    were in force are in `file`, which `settings --out` wrote now: its answers are all asked under what the folder
-    says. A run.toml that says nothing of them, of a run asked without such a file, is gone on with as it was."""
+    were in force are in `file`, which `settings --out` wrote since the run last started: its answers are all asked
+    under what the folder says. A run.toml that says nothing of them, of a run asked without such a file, is gone on
+    with as it was, and refused with such a file, which there is nothing to compare with."""
     then = {name: description[name] for name in in_force.COMPARED if name in description}
     if not then and not file:
         return
+    if not then:
+        raise AskingRefused(
+            f"{folder} does not say which wiki-wide settings and limits were in force, so --in-force {file} cannot "
+            "be compared with it: go on without --in-force"
+        )
     if not file:
         raise AskingRefused(
             f"{folder} says which wiki-wide settings and limits were in force. --in-force is needed: the file of "
             "`settings --out`, run again with the run's settings and limits, so that the run goes on under them"
         )
+    given = _in_force(file)
+    # Times to the second, as both are written: a file written in the second the run last started is taken as since.
+    last_started = description.get("resumed", [description["started"]])[-1]
+    if given["in_force_at"] < last_started:
+        raise AskingRefused(
+            f"--in-force {file} was written before {folder} last started ({given['in_force_at']}, {last_started}), "
+            "so it may not say what is in force now: run `settings` again with the run's settings and limits"
+        )
     # As run.toml would keep them: what TOML cannot say (a setting that is null) reads there as it is written.
-    now = tomllib.loads(_toml({name: value for name, value in _in_force(file).items() if name in in_force.COMPARED}))
+    now = tomllib.loads(_toml({name: value for name, value in given.items() if name in in_force.COMPARED}))
     if differences := in_force.differences(then, now):
         raise AskingRefused(
             f"Other wiki-wide settings or limits are in force than {folder} says it was asked under: "

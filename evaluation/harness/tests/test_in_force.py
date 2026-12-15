@@ -1129,6 +1129,40 @@ def test_a_run_whose_folder_says_nothing_of_what_was_in_force_is_gone_on_with_as
     assert not {"named_settings", "wiki_wide_settings", "limits"} & set(described)
 
 
+def test_a_run_is_not_gone_on_with_given_a_file_written_before_its_last_start(
+    tmp_path, installation, one_commit, capsys
+):
+    containers = Containers(tmp_path)
+    then = set_for_a_run(tmp_path / "then.json", "sentences_given=12")
+    run = interrupted(tmp_path, containers, "--in-force", str(then))
+    # The file of then is kept, as written before the run started; another run sets other settings since.
+    written = json.loads(then.read_text(encoding="utf-8"))
+    then.write_text(json.dumps(written | {"in_force_at": "2026-01-01T09:00:00Z"}), encoding="utf-8")
+    set_for_a_run(tmp_path / "another.json", "sentences_given=20", checking="0.1")
+
+    code, described, answers = resumed(run, containers, "--in-force", str(then))
+
+    assert (code, answers) == (1, 1)
+    assert "resumed" not in described
+    assert "was written before" in capsys.readouterr().err
+
+
+def test_a_run_whose_folder_says_nothing_of_what_was_in_force_is_not_gone_on_with_given_a_file_to_compare(
+    tmp_path, installation, one_commit, capsys
+):
+    containers = Containers(tmp_path)
+    run = interrupted(tmp_path, containers)
+    now = set_for_a_run(tmp_path / "now.json")
+
+    code, described, answers = resumed(run, containers, "--in-force", str(now))
+
+    assert (code, answers) == (1, 1)
+    assert "resumed" not in described
+    err = capsys.readouterr().err
+    assert "does not say which wiki-wide settings and limits were in force" in err
+    assert "then," not in err
+
+
 def test_a_run_gone_on_with_keeps_where_a_model_ran_when_it_cannot_be_told_anew(tmp_path, installation, one_commit):
     containers = Containers(tmp_path)
     run = interrupted(tmp_path, containers)
