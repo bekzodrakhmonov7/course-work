@@ -52,12 +52,11 @@ from .ai_retrieval import (
     ModelTimedOut,
     Usage,
     below_the_relevance_limit,
-    earlier_questions,
     sources_of,
     stream_answer,
     within_prompt_limit,
 )
-from .given import Numbers, Searched, searched
+from .given import Given, Numbers, Searched, searched
 from .quotes import Answer, Part, SentenceGiven
 from .served_sources import mark_outdated_and_gone
 
@@ -256,7 +255,7 @@ class _Asking:
 
         settings = await ASSISTANT.get(self.session)
         numbers = Numbers.of(settings, await INDEXING_SETTINGS.get(self.session))
-        search, sources = await self._retrieved(history, numbers)
+        search, sources = await self._retrieved(numbers)
         if stopped := await self.hub_access.answer_stopped_by(self.hub_id):
             yield self._stopped(stopped)
             return
@@ -324,7 +323,7 @@ class _Asking:
             await self.session.refresh(self.answer)
         yield Done(self.answer.id, grounded, self.label, self.record.answer_cut)
 
-    async def _retrieved(self, history: list[ChatMessage], numbers: Numbers) -> tuple[Searched, list[ChatSource]]:
+    async def _retrieved(self, numbers: Numbers) -> tuple[Searched, list[ChatSource]]:
         """The question once searched (`given.searched`), with the wiki's `numbers`, and the sources of the passages
         found; the record and the label say so. The search is told who asks and in which chat session (SR-04): a
         chat session is only found while its owner is a member of its hub."""
@@ -332,7 +331,6 @@ class _Asking:
         search = await searched(
             self.search_index,
             question=self.question,
-            earlier_questions=earlier_questions(history),
             hub=self.hub_id,
             asker=asker_of(self.session),
             chat_session=self.chat_session.id,
@@ -359,7 +357,7 @@ class _Asking:
         reranking = self.model_giver.reranking_model()
         given = await search.given(reranking.model)
         self.record.reranking_model = reranking.name
-        self.record.reranking_scores, self.record.given_as = given.scores, given.given_as
+        self._record_given(given)
         if first_question and below_the_relevance_limit(given.best_score, reranking.limit):
             raise _Unrelated
         # Asked immediately before the request; a model that is not given or fails is never replaced by another.
@@ -386,7 +384,7 @@ class _Asking:
         )
         checking = self.model_giver.checking_model()
         self.record.checking_model = checking.name
-        self.record.reranking_scores, self.record.given_as = given.scores, given.given_as
+        self._record_given(given)
         # The record keeps the passages whose sentences were given, best first.
         self.record.found = [passage.recorded() for passage in given.passages_kept]
         if first_question:
@@ -430,6 +428,10 @@ class _Asking:
         ended = await (self.built.cut() if self.usage.cut else self.built.end())
         async for event in self._sent(ended):
             yield event
+
+    def _record_given(self, given: Given) -> None:
+        """The question record keeps the reranking scores of what `given` holds and how each was given."""
+        self.record.reranking_scores, self.record.given_as = given.scores, given.given_as
 
     async def _sent(self, parts) -> AsyncIterator[Event]:
         """The events of `parts`, each sent only while the answer may go on."""

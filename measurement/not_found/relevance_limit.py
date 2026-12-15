@@ -86,7 +86,7 @@ async def _measure(model, questions: list[Question]) -> list[tuple[Question, flo
         for question in questions:
             # Nobody asks and in no chat session: the scratch database has no asker, and no rule that needs one.
             given = await given_for(
-                index, reranking, question=question.question, earlier_questions=[], hub=hub.id, numbers=numbers
+                index, reranking, question=question.question, hub=hub.id, numbers=numbers
             )
             results.append((question, given.best_score))
         return results

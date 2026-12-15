@@ -154,12 +154,6 @@ def _exchanges(history: list[ChatMessage]) -> list[tuple[ChatMessage, ChatMessag
     ]
 
 
-def earlier_questions(history: list[ChatMessage]) -> list[str]:
-    """The asker's questions of the earlier exchanges of `history`, oldest first; a question that got no answer is
-    none of them."""
-    return [question.content for question, _ in _exchanges(history)]
-
-
 def _data(text: str, datamarking: bool) -> str:
     return datamarked(text) if datamarking else text
 

@@ -241,7 +241,6 @@ async def test_a_prompt_over_its_limit_loses_the_worst_chosen_sentence_with_the_
         client.app.dependency_overrides[get_search_index](),
         client.providers.reranking,
         question=record.question,
-        earlier_questions=[],
         hub=record.hub_id,
         asker=record.asker_id,
         chat_session=record.session_id,

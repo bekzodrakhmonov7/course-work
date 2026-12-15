@@ -6,8 +6,7 @@ The one place that knows it. The answer is built on it (`answering`), the wiki f
 settings; the evaluation's rebuild of the sentences given and the script that measures the relevance limit ask it too,
 so none of them repeats its steps, and a change of what the answering model is given is a change here alone.
 
-It is asked with plain values: the question as asked, the asker's earlier questions of the chat session, the hub, who
-asks and in which chat session where there is one, the numbers (`Numbers`), and how many sentences survive the cut of
+It is asked with plain values: the question as asked, which is the question as searched, the hub, who asks and in which chat session where there is one, the numbers (`Numbers`), and how many sentences survive the cut of
 the prompt's limit, which the caller alone can know. Its steps, in order: the question as searched; one search of the
 hub, whose passages are those found (`searched`); the passages cut into sentences, each scored by the reranking model
 against the question as searched; the best of them chosen, each given with its neighbours, the sentences next to it in
@@ -226,23 +225,17 @@ class Searched:
         return Given(self.question_as_searched, self.found, given, scores[best_first[0]], scored)
 
 
-def _as_searched(question: str, earlier_questions: Sequence[str]) -> str:
-    """The question as searched, the text the search and the reranking model are given: the question as asked, for a
-    first and for a later question alike. The earlier questions change nothing yet."""
-    return question
-
-
 async def searched(
     search_index: SearchIndex,
     *,
     question: str,
-    earlier_questions: Sequence[str],
     hub: UUID,
     asker: UUID | None = None,
     chat_session: UUID | None = None,
     numbers: Numbers,
 ) -> Searched:
-    """Search `hub` for `question`, asked after the asker's `earlier_questions` of its chat session, oldest first.
+    """Search `hub` for `question`. The question as searched, the text the search and the reranking model are given,
+    is the question as asked, for a first and for a later question alike: the earlier questions change nothing.
 
     The passages found are what the search index gives for the question as searched: the best of the search by meaning
     and the word search joined, with what each held before the joining (`SearchIndex.search`).
@@ -252,9 +245,8 @@ async def searched(
     search made here is told who asks, `asker`, and in which chat session, `chat_session`, where there is one (SR-04):
     the database's rules then give the passages of that chat session's hub alone, even should `hub` be another.
     """
-    as_searched = _as_searched(question, earlier_questions)
-    found = await search_index.search(as_searched, [hub], asker=asker, chat_session=chat_session)
-    return Searched(as_searched, found, numbers)
+    found = await search_index.search(question, [hub], asker=asker, chat_session=chat_session)
+    return Searched(question, found, numbers)
 
 
 async def given_for(
@@ -262,7 +254,6 @@ async def given_for(
     reranking: Reranking,
     *,
     question: str,
-    earlier_questions: Sequence[str],
     hub: UUID,
     asker: UUID | None = None,
     chat_session: UUID | None = None,
@@ -275,7 +266,6 @@ async def given_for(
     found = await searched(
         search_index,
         question=question,
-        earlier_questions=earlier_questions,
         hub=hub,
         asker=asker,
         chat_session=chat_session,
