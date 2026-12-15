@@ -24,7 +24,8 @@
         where each model ran, on the GPU or on the processor (where_models_ran), by what three commands print:
         ollama_ps.txt, gpu_processes.txt and model_processes.txt beside it (where_models_ran.py). `ask --resume <that
         folder>` goes on with it; where run.toml says what was in force, only with `--in-force`, the file of
-        `settings` run again, and only if that is in force still.
+        `settings` run again since the run last started, and only if that is in force still; where it says nothing
+        of it, only without `--in-force`.
 
     uv run python -m evaluation.harness volume --seed 1 (--dry-run | --run D7)
         fills an installation with the generated test volume of run D7 (volume.py), loaded as the fixture is

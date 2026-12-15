@@ -36,7 +36,9 @@ from __future__ import annotations
 import json
 import math
 import sys
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
+from typing import Any
 from pathlib import Path
 
 import httpx
@@ -249,7 +251,7 @@ def differences(then: dict, now: dict) -> list[str]:
     ]
 
 
-def _by_place(values: dict, within: str = ""):
+def _by_place(values: dict, within: str = "") -> Iterator[tuple[str, Any]]:
     for name, value in values.items():
         if isinstance(value, dict):
             yield from _by_place(value, f"{within}{name}.")
@@ -257,7 +259,7 @@ def _by_place(values: dict, within: str = ""):
             yield f"{within}{name}", value
 
 
-def asked(send, path: str, **kwargs):
+def asked(send: Callable[..., Any], path: str, **kwargs: Any) -> Any:
     """What the wiki answered; its refusal as the run's, with the sentence it gave, and so a wiki that cannot be
     reached."""
     try:

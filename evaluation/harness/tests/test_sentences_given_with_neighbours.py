@@ -110,7 +110,7 @@ class Numbers:
         return cls(assistant["sentences_given"], assistant["neighbours_each_side"], indexing["passage_overlap_tokens"])
 
 
-async def given_for(index, reranking, *, question, earlier_questions, hub, asker, chat_session, numbers, surviving):
+async def given_for(index, reranking, *, question, hub, asker, chat_session, numbers, surviving):
     asked = {"question": question, "hub": str(hub), "asker": str(asker), "chat_session": str(chat_session),
              "numbers": vars(numbers), "surviving": surviving}
     with (HERE / "asked.jsonl").open("a", encoding="utf-8") as noted:

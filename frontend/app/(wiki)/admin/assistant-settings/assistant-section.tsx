@@ -42,7 +42,7 @@ const FIELDS: WholeNumberField<keyof AssistantSettings>[] = [
   {
     name: "answer_between_tokens_wait_seconds",
     label: "Wait between tokens",
-    description: "Past it the question ends failed; the whole answer has no limit.",
+    description: "Past it the question ends failed; the whole answer has no time limit.",
     unit: "seconds",
   },
 ];

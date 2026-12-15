@@ -192,6 +192,9 @@ def test_the_pages_and_attachments_named_are_a_list_of_item_ids_each_named_once(
     assert problems(tmp_path, question(sources="P1-01")) == ["C01: sources is not a list of item ids"]
     assert problems(tmp_path, question(sources=["P1-01", 16])) == ["C01: sources is not a list of item ids"]
     assert problems(tmp_path, question(sources=["P1-01", "P1-01"])) == ["C01: source P1-01 is named more than once"]
+    # Counted as the frozen file is, the question naming no list is listed as well, not counted by its sources.
+    frozen = FeatureCounts(exactly={}, at_least={}, formats=())
+    assert problems(tmp_path, question(sources=5), counts=frozen) == ["C01: sources is not a list of item ids"]
 
 
 def test_a_file_of_the_second_format_held_to_the_frozen_files_counts_is_counted_by_each_page_and_attachment_named(
@@ -254,6 +257,10 @@ def test_an_answerable_question_without_evidence_is_a_problem_in_either_file(tmp
     assert problems(tmp_path, without(question(), "evidence")) == none
     assert problems(tmp_path, {**single, "evidence": []}, counts=frozen) == none
     assert problems(tmp_path, without(single, "evidence"), counts=frozen) == none
+    # Evidence or key elements that are no list of text are listed so, not counted by their characters.
+    assert problems(tmp_path, question(evidence=[5])) == ["C01: evidence is not a list of text"]
+    assert problems(tmp_path, question(evidence="after 6 weeks in the team")) == ["C01: evidence is not a list of text"]
+    assert problems(tmp_path, question(key_elements="after 6 weeks")) == ["C01: key_elements is not a list of text"]
 
 
 def test_in_the_second_file_the_evidence_is_one_string_to_each_key_element(tmp_path):

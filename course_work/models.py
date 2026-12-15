@@ -187,8 +187,8 @@ class AssistantSettings(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
     chat_exchanges_sent: Mapped[int] = mapped_column(Integer)
     sentences_given: Mapped[int] = mapped_column(Integer)
-    # A row stored before the neighbours were a setting holds none of them (migration 0069), not the default.
-    neighbours_each_side: Mapped[int] = mapped_column(Integer, server_default="0")
+    # A row stored before the neighbours were a setting holds the default of two (migration 0069).
+    neighbours_each_side: Mapped[int] = mapped_column(Integer, server_default="2")
     prompt_max_tokens: Mapped[int] = mapped_column(Integer)
     question_max_chars: Mapped[int] = mapped_column(Integer)
     answer_first_token_wait_seconds: Mapped[int] = mapped_column(Integer)

@@ -124,13 +124,11 @@ async def main():
     for asked in REQUESTS:
         try:
             reranking = giver.reranking_model()
-            # As the answer asked: the question as it was asked, of its chat session's hub, as its asker. A line of
-            # an ask run names no earlier question, and they change nothing yet.
+            # As the answer asked: the question as it was asked, of its chat session's hub, as its asker.
             given = await given_for(
                 index,
                 reranking.model,
                 question=asked["question"],
-                earlier_questions=[],
                 hub=UUID(asked["hub_id"]),
                 asker=UUID(asked["asker_id"]),
                 chat_session=UUID(asked["session_id"]),

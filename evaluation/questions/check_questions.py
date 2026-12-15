@@ -65,10 +65,16 @@ KINDS = ("near_miss", "absent")
 
 def sources_of(q):
     """The pages and attachments of the fixture a question names as holding its answer, by their item ids: its
-    `sources`, or the single `source` of the frozen file."""
+    `sources`, or the single `source` of the frozen file; none for a `sources` that is no list, which the check
+    lists."""
     if "sources" in q:
-        return list(q["sources"])
+        return list(q["sources"]) if isinstance(q["sources"], list) else []
     return [q["source"]] if "source" in q else []
+
+
+def _texts(value) -> bool:
+    """Whether `value` is a list of text, as key elements and evidence are."""
+    return isinstance(value, list) and all(isinstance(text, str) for text in value)
 
 
 def expected_quote_problems(q):
@@ -379,6 +385,10 @@ def check(questions, counts, fixture=FIXTURE, dev=DEVELOPMENT_SET):
             if name in FORBIDDEN or items[name]["hub"] in ("H4", "H5"):
                 problems.append(f"{q['id']}: forbidden source {name}")
         elements, evidence = q.get("key_elements", []), q.get("evidence", [])
+        unread = [name for name, texts in (("key_elements", elements), ("evidence", evidence)) if not _texts(texts)]
+        problems += [f"{q['id']}: {name} is not a list of text" for name in unread]
+        if unread:
+            continue
         if not elements:
             problems.append(f"{q['id']}: an answerable question has no key element")
         if not evidence:

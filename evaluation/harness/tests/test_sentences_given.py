@@ -49,9 +49,9 @@ def fake_wiki(monkeypatch, searched, *, count=2):
 
     reranking = object()
 
-    async def given_for(index, model, *, question, earlier_questions, hub, asker, chat_session, numbers, surviving):
+    async def given_for(index, model, *, question, hub, asker, chat_session, numbers, surviving):
         searched.append(
-            (isinstance(index, Index), model is reranking, question, list(earlier_questions), hub, asker, chat_session,
+            (isinstance(index, Index), model is reranking, question, hub, asker, chat_session,
              numbers, surviving)
         )  # fmt: skip
         if question == "fails":
@@ -141,7 +141,7 @@ def test_the_script_asks_the_assistants_own_module_as_the_wiki_did_with_the_numb
 
     asked_as, numbers = searched[1][:-2], searched[1][-2]
     assert (*asked_as, searched[1][-1]) == (
-        True, True, 'Weeks "of" ą?', [], uuid.UUID(HUB), uuid.UUID(ASKER), uuid.UUID(SESSION), None
+        True, True, 'Weeks "of" ą?', uuid.UUID(HUB), uuid.UUID(ASKER), uuid.UUID(SESSION), None
     )
     assert (numbers.sentences_given, numbers.neighbours_each_side, numbers.passage_overlap) == (2, 1, 50)
     read = read_output(capsys.readouterr().out)

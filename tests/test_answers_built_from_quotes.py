@@ -92,7 +92,9 @@ async def test_a_quote_is_shown_once_and_a_later_sentence_points_to_it_by_its_nu
     token, _, _, session_id = await handbook_with_page(client)
     ranked(client, "Parking is free for staff.", "Lunch is at noon.")
 
-    events, _ = await ask_writing_keeping_the_model(client, token, session_id, "Parking?", ["Parking is free [2]. Staff park free [2][3]."])
+    events, _ = await ask_writing_keeping_the_model(
+        client, token, session_id, "Parking?", ["Parking is free [2]. Staff park free [2][3]."]
+    )
 
     assert shown(events)[:-1] == [
         ("sentence", "Parking is free.", [2], [(2, "Parking is free for staff.")]),
@@ -148,7 +150,9 @@ async def test_the_answer_is_stored_as_its_parts_in_order_and_its_content_is_the
     token, _, _, session_id = await handbook_with_page(client)
     ranked(client, "Parking is free for staff.", "The office opens at nine.")
 
-    await ask_writing_keeping_the_model(client, token, session_id, "Parking?", ["Parking is free [2]. Doors open at nine [1][2]."])
+    await ask_writing_keeping_the_model(
+        client, token, session_id, "Parking?", ["Parking is free [2]. Doors open at nine [1][2]."]
+    )
 
     [_, answer] = (await session_of(client, token, session_id))["messages"]
     assert answer["content"] == "Parking is free. Doors open at nine."

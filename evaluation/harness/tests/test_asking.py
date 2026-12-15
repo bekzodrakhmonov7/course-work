@@ -534,6 +534,27 @@ def test_a_question_refused_by_a_limit_is_asked_again_after_its_retry_after_and_
     assert summary(tmp_path)["outcomes"]["limit_waits"] == 1
 
 
+def test_a_wait_of_more_than_five_minutes_at_a_daily_limit_is_said_loudly_in_the_runs_log_naming_the_limit(tmp_path):
+    asker, installation = asking(tmp_path)
+    installation.answer_with[Q01.text] = [(429, {"code": "user_daily_tokens"}, {"retry-after": "43402"})]
+
+    asker.run([Q01], repetitions=1)
+
+    log = (tmp_path / "ask.log").read_text(encoding="utf-8")
+    [loud] = [line for line in log.splitlines() if "DAILY LIMIT" in line]
+    assert "user_daily_tokens" in loud and "43402 s" in loud and "usage limits" in loud
+    assert summary(tmp_path)["outcomes"]["limit_waits"] == 1
+
+
+def test_a_wait_of_five_minutes_or_less_is_not_said_as_a_daily_limit(tmp_path):
+    asker, installation = asking(tmp_path)
+    installation.answer_with[Q01.text] = [(429, {"code": "question_rate"}, {"retry-after": "300"})]
+
+    asker.run([Q01], repetitions=1)
+
+    assert "DAILY LIMIT" not in (tmp_path / "ask.log").read_text(encoding="utf-8")
+
+
 @pytest.mark.parametrize("failure", [(500, {"detail": "Internal Server Error"}, {}), "timeout", "broken"])
 def test_a_server_error_a_timeout_or_a_broken_stream_is_kept_as_an_error_not_sent_again_and_listed(tmp_path, failure):
     asker, installation = asking(tmp_path)

@@ -859,7 +859,7 @@ async def test_a_record_made_before_every_field_of_fr_20_was_kept_keeps_its_time
     assert [tuple(row) for row in rows] == [(1234, None, None, None, None, None, None, None, None, "local-answering")]
 
 
-async def test_settings_and_records_of_before_the_neighbours_get_none_and_no_marks_and_stay_when_it_is_undone(
+async def test_settings_of_before_the_neighbours_get_the_default_two_records_no_marks_and_both_stay_when_it_is_undone(
     empty_schema,
 ):
     tables = ("assistant_settings", "question_records")
@@ -901,8 +901,9 @@ async def test_settings_and_records_of_before_the_neighbours_get_none_and_no_mar
     async with empty_schema.begin() as connection:
         upgraded, columns, undone = await connection.run_sync(migrate)
 
-    # What was set keeps its values and gets no neighbours; a record made before has no marks and is as it was.
-    assert [[tuple(row) for row in rows] for rows in upgraded] == [[(7, 0)], [([0.9, 0.7], None)]]
+    # What was set keeps its values and gets the default of two neighbours; a record made before has no marks and is
+    # as it was.
+    assert [[tuple(row) for row in rows] for rows in upgraded] == [[(7, 2)], [([0.9, 0.7], None)]]
     # Undone, the setting and the marks are gone, and what was stored before stays.
     assert "neighbours_each_side" not in columns["assistant_settings"] and "given_as" not in columns["question_records"]
     assert "answer_cut" not in columns["question_records"]

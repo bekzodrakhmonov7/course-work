@@ -67,7 +67,7 @@ async def test_the_sentences_given_are_the_best_of_the_passages_found_numbered_i
     index, reranking = IndexFinding(LEAVE, LUNCH), FakeRerankingModel(SCORES)
 
     given = await given_for(
-        index, reranking, question="When is lunch?", earlier_questions=[], hub=HUB, asker=ASKER,
+        index, reranking, question="When is lunch?", hub=HUB, asker=ASKER,
         chat_session=CHAT_SESSION, numbers=Numbers(sentences_given=3, neighbours_each_side=0),
     )  # fmt: skip
 
@@ -85,7 +85,7 @@ async def test_the_sentences_given_are_the_best_of_the_passages_found_numbered_i
 
 async def test_a_chosen_sentence_is_given_with_the_sentences_next_to_it_in_its_passage_as_many_as_the_numbers_say():
     steps = passage(0, "Open the form. Fill it in. Sign it. Send it to HR. Wait for the mail.")
-    asked = dict(question="How do I sign?", earlier_questions=[], hub=HUB)
+    asked = dict(question="How do I sign?", hub=HUB)
     given = {}
     for beside in (0, 1, 2):
         numbers = Numbers(sentences_given=1, neighbours_each_side=beside)
@@ -111,7 +111,7 @@ async def test_a_chosen_sentence_is_given_with_the_sentences_next_to_it_in_its_p
 
 async def test_the_first_sentence_of_a_later_passage_is_a_neighbour_only_with_passage_overlap_0():
     later = passage(1, "the form by Friday. Sign it. Send it to HR.")
-    asked = dict(question="How do I sign?", earlier_questions=[], hub=HUB)
+    asked = dict(question="How do I sign?", hub=HUB)
     given = {}
     for overlap in (50, 0):
         numbers = Numbers(sentences_given=1, neighbours_each_side=1, passage_overlap=overlap)
@@ -129,7 +129,7 @@ async def test_a_neighbour_that_also_stands_in_a_passage_found_earlier_is_given_
     parking = passage(0, "Parking is free. Contact HR for questions. Bikes go in the shed.", page=6)
     form = passage(0, "Open the form. Sign it. Contact HR for questions.")
     first, later = passage(0, "Open the form. Fill it in. Sign it."), passage(1, "Sign it. Send it to HR. Wait a day.")
-    asked = dict(question="How do I sign?", earlier_questions=[], hub=HUB)
+    asked = dict(question="How do I sign?", hub=HUB)
     numbers = Numbers(sentences_given=1, neighbours_each_side=1)
 
     # Two pages share a sentence, and the one that holds no chosen sentence is found first.
@@ -157,32 +157,30 @@ async def test_a_neighbour_that_also_stands_in_a_passage_found_earlier_is_given_
     assert overlapping.passages_kept == [first]
 
 
-async def test_the_question_as_searched_is_the_question_as_asked_for_a_first_and_for_a_later_question():
-    asked = {}
-    for earlier in ([], ["How many days of leave are there?", "Who approves it?"]):
-        index, reranking = IndexFinding(LEAVE, LUNCH), FakeRerankingModel(SCORES)
-        given = await given_for(
-            index, reranking, question="And lunch?", earlier_questions=earlier, hub=HUB, asker=ASKER,
-            chat_session=CHAT_SESSION, numbers=Numbers(sentences_given=3),
-        )  # fmt: skip
-        asked[len(earlier)] = (given, [query for query, *_ in index.searched], [query for query, _ in reranking.asked])
+async def test_the_question_as_searched_is_the_question_as_asked():
+    index, reranking = IndexFinding(LEAVE, LUNCH), FakeRerankingModel(SCORES)
 
-    first, later = asked[0], asked[2]
-    # The search and the reranking model are given the question asked now, alone; the earlier questions change nothing.
-    assert first[1:] == later[1:] == (["And lunch?"], ["And lunch?"])
-    assert first[0].question_as_searched == later[0].question_as_searched == "And lunch?"
-    assert first[0] == later[0]
+    given = await given_for(
+        index, reranking, question="And lunch?", hub=HUB, asker=ASKER, chat_session=CHAT_SESSION,
+        numbers=Numbers(sentences_given=3),
+    )  # fmt: skip
+
+    # The search and the reranking model are given the question asked now, alone.
+    assert ([query for query, *_ in index.searched], [query for query, _ in reranking.asked]) == (
+        ["And lunch?"], ["And lunch?"]
+    )  # fmt: skip
+    assert given.question_as_searched == "And lunch?"
 
 
 async def test_every_search_is_told_who_asks_and_in_which_chat_session_and_looks_in_the_hub_alone():
     index = IndexFinding(LEAVE)
 
     await given_for(
-        index, FakeRerankingModel(), question="Leave?", earlier_questions=[], hub=HUB, asker=ASKER,
+        index, FakeRerankingModel(), question="Leave?", hub=HUB, asker=ASKER,
         chat_session=CHAT_SESSION, numbers=Numbers(),
     )  # fmt: skip
     # As the script that measures the relevance limit asks: nobody asks, in no chat session.
-    await given_for(index, FakeRerankingModel(), question="Leave?", earlier_questions=[], hub=HUB, numbers=Numbers())
+    await given_for(index, FakeRerankingModel(), question="Leave?", hub=HUB, numbers=Numbers())
 
     assert index.searched == [("Leave?", [HUB], ASKER, CHAT_SESSION), ("Leave?", [HUB], None, None)]
 
@@ -191,7 +189,7 @@ async def test_the_number_that_survive_the_prompts_limit_gives_the_quote_numbers
     badges = passage(2, "Badges are worn.")
     scores = SCORES | {"Badges are worn.": 0.1}
     asked = dict(
-        question="When is lunch?", earlier_questions=[], hub=HUB,
+        question="When is lunch?", hub=HUB,
         numbers=Numbers(sentences_given=3, neighbours_each_side=0),
     )  # fmt: skip
 
@@ -218,7 +216,7 @@ async def test_the_cut_leaves_out_the_worst_chosen_sentence_with_the_neighbours_
     steps = passage(0, "Open the form. Fill it in. Sign it. Send it to HR.")
     scores = {"Fill it in.": 0.9, "Sign it.": 0.8, "Lunch is at noon.": 0.7}
     asked = dict(
-        question="How do I sign?", earlier_questions=[], hub=HUB,
+        question="How do I sign?", hub=HUB,
         numbers=Numbers(sentences_given=3, neighbours_each_side=1, passage_overlap=0),
     )  # fmt: skip
 
@@ -248,7 +246,7 @@ async def test_passages_holding_no_sentence_give_none_and_the_reranking_model_is
     reranking = FakeRerankingModel()
 
     given = await given_for(
-        IndexFinding(passage(0, "  ")), reranking, question="Leave?", earlier_questions=[], hub=HUB, numbers=Numbers()
+        IndexFinding(passage(0, "  ")), reranking, question="Leave?", hub=HUB, numbers=Numbers()
     )
 
     assert (given.sentences, given.best_score, reranking.asked) == ([], None, [])
@@ -297,7 +295,7 @@ async def test_asked_again_with_what_a_question_record_keeps_the_module_gives_wh
     assert len(record.reranking_scores) == 3
     async with client.sessions() as db:
         numbers = Numbers.of(await ASSISTANT.get(db), await INDEXING_SETTINGS.get(db))
-    asked = dict(question=record.question, earlier_questions=[], numbers=numbers, asker=record.asker_id)
+    asked = dict(question=record.question, numbers=numbers, asker=record.asker_id)
     index, reranking = client.app.dependency_overrides[get_search_index](), client.providers.reranking
     given = await given_for(
         index, reranking, **asked, hub=record.hub_id, chat_session=record.session_id,
@@ -317,7 +315,7 @@ async def test_asked_again_with_what_a_question_record_keeps_the_module_gives_wh
     # The search looks in the chat session's hub alone, whatever hub it is asked of, and finds nothing for nobody.
     elsewhere = await given_for(index, reranking, **asked, hub=uuid.UUID(other_hub_id), chat_session=record.session_id)
     nobody = await given_for(
-        index, reranking, question=question, earlier_questions=[], numbers=numbers, hub=record.hub_id
+        index, reranking, question=question, numbers=numbers, hub=record.hub_id
     )
     assert (list(elsewhere.found), list(nobody.found)) == ([], [])
 
