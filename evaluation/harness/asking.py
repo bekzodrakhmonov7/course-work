@@ -57,6 +57,9 @@ REPOSITORY = Path(__file__).resolve().parents[2]
 QUESTIONS_PER_MINUTE = 15
 # How ask.log marks a refusal by a limit that was waited out, so that the summary can count them.
 LIMIT_WAIT = "LIMIT-WAIT"
+# A wait longer than this, in seconds, is no limit per minute: a daily limit, open again only at the next UTC day, which
+# the run's log then says loudly (a person's daily tokens of a fresh installation hold some 190 questions).
+LONG_WAIT_SECONDS = 300
 # The fields of a question record kept with each answer, as the asker's export of their own data holds them.
 RECORD_FIELDS = (
     "end",
@@ -614,6 +617,12 @@ class Asking:
                         streamed.read()
                         wait = float(streamed.headers.get("retry-after", "60"))
                         self._log(f"{LIMIT_WAIT} {line['id']} #{line['repetition']} ({at}): 429, waiting {wait:g} s")
+                        if wait > LONG_WAIT_SECONDS:
+                            self._log(
+                                f"!!! DAILY LIMIT: the wiki refused by {_limit_code(streamed.text)}; the run waits "
+                                f"{wait:g} s, until the next UTC day. An evaluation installation needs the daily "
+                                "tokens raised in the usage limits of the administration page"
+                            )
                         self._sleep(wait)
                         continue
                     if streamed.status_code in (403, 404):
@@ -757,6 +766,15 @@ def _error(line: dict, at: str, text: str, status: int | None = None) -> dict:
         "error": {"at": at, "status": status, "text": text},
         "failure": {"cause": ASKING_BROKE_OFF},
     }
+
+
+def _limit_code(body: str) -> str:
+    """The limit a refusal of 429 names by its `code` (`user_daily_tokens`, `hub_daily_tokens`), or that it names
+    none."""
+    try:
+        return str(json.loads(body)["code"])
+    except (ValueError, KeyError, TypeError):
+        return "a limit it does not name"
 
 
 def _refused(line: dict, at: str, status: int, body: str) -> dict:

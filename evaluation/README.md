@@ -39,3 +39,5 @@ Note the commit's id in `4. System testing and evaluation/01_execution_plan.md` 
 ## Runs
 
 Every run leaves its outputs in `evaluation/runs/<run>_<commit>_<date>/`, naming the commit, the date, the models and the version of the prompt. The harness that loads the fixture and runs the suites is in `evaluation/harness/`.
+
+An evaluation installation needs a person's daily tokens raised in the usage limits of the administration page (`/admin/assistant-settings`): the one account that asks a run's questions uses some 1,050 tokens a question, so the default of 200,000 a day stops a run of 189 answers short, and `ask` then waits until the next UTC day, said in `ask.log` as a line `!!! DAILY LIMIT`.
