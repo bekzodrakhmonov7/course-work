@@ -19,6 +19,15 @@ const save = () => fireEvent.click(screen.getByRole("button", { name: "Save" }))
 const systemAdministrator = () => fakeUser({ email: "root@example.com", role: "admin" });
 
 describe("AssistantSection", () => {
+  it("says the wait between tokens leaves the whole answer without a time limit", async () => {
+    const { api } = signedInFakeApi({ currentUser: systemAdministrator() });
+    renderWithApi(<AssistantSection />, api);
+
+    await field("Wait between tokens");
+
+    expect(screen.getByText("Past it the question ends failed; the whole answer has no time limit.")).toBeTruthy();
+  });
+
   it("shows what the assistant is given and waits for, and saves a change", async () => {
     const { api } = signedInFakeApi({ currentUser: systemAdministrator() });
     renderWithApi(<AssistantSection />, api);
