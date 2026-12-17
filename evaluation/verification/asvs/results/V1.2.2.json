@@ -1,0 +1,13 @@
+{
+  "id": "V1.2.2",
+  "rating": "partially met",
+  "evidence": [
+    "frontend/components/page-content/content-schema.ts:71",
+    "course_work/services/pages/_content.py:21",
+    "frontend/components/markdown-renderer.tsx:215",
+    "frontend/components/markdown-renderer.test.tsx:67",
+    "frontend/lib/api/client.ts:711",
+    "frontend/lib/api/client.ts:623"
+  ],
+  "reason": "Only http, https, mailto and attachment: URLs are allowed (nh3 and DOMPurify), answers get no model-written URL at all, and tests cover javascript: and data:. Query strings and provider names are encoded, but hub, page and version ids taken from route parameters are put into API paths without encodeURIComponent."
+}

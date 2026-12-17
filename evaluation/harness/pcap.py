@@ -128,14 +128,18 @@ def _packets(frames: list[tuple[int, bytes]]) -> Iterator[tuple[str, str, int, b
 
 def traffic(frames: list[tuple[int, bytes]], *, inside: list[str]) -> dict:
     """What one container's capture shows it sent: its DNS queries and the addresses answered, the TCP connections it
-    began to addresses outside the networks `inside` (CIDRs of the Compose networks), and every TLS server name."""
+    began to addresses outside the networks `inside` (CIDRs of the Compose networks), every TLS server name, and every
+    TCP packet carrying data exchanged with a unicast address outside them, counted by that address and its port,
+    whoever began the connection (`outside_tcp`): a connection opened before the capture started shows no SYN, no name
+    lookup and no server name, only its packets. Those without data (a keep-alive probe of an idle connection, its
+    acknowledgement, a FIN or RST) carry no request and are counted apart (`outside_tcp_empty`)."""
     networks = [ipaddress.ip_network(n) for n in inside]
 
     def outside(address: str) -> bool:
         ip = ipaddress.ip_address(address)
         return not ip.is_loopback and not any(ip in n for n in networks if n.version == ip.version)
 
-    queries, resolved, connections, names = [], {}, [], []
+    queries, resolved, connections, names, peers, empty = [], {}, [], [], {}, {}
     for source, destination, protocol, segment in _packets(frames):
         if protocol == UDP and len(segment) >= 8:
             sport, dport = struct.unpack("!HH", segment[:4])
@@ -149,11 +153,22 @@ def traffic(frames: list[tuple[int, bytes]], *, inside: list[str]) -> dict:
         elif protocol == TCP and len(segment) >= 20:
             sport, dport = struct.unpack("!HH", segment[:4])
             flags, offset = segment[13], (segment[12] >> 4) * 4
+            for peer, port in ((destination, dport), (source, sport)):
+                if outside(peer) and _unicast(peer):
+                    counted = peers if len(segment) > offset else empty
+                    counted[f"{peer}:{port}"] = counted.get(f"{peer}:{port}", 0) + 1
+                    break
             if flags & SYN and not flags & ACK and outside(destination):
                 connections.append({"to": destination, "port": dport})
             if (name := _server_name(segment[offset:])) is not None:
                 names.append({"to": destination, "name": name})
-    return {"dns_queries": queries, "resolved": resolved, "connections_out": connections, "server_names": names}
+    return {"dns_queries": queries, "resolved": resolved, "connections_out": connections, "server_names": names,
+            "outside_tcp": peers, "outside_tcp_empty": empty}
+
+
+def _unicast(address: str) -> bool:
+    ip = ipaddress.ip_address(address)
+    return not (ip.is_multicast or ip.is_link_local or ip.is_unspecified)
 
 
 def connections_to(found: dict, host: str) -> list[dict]:

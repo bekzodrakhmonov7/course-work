@@ -1,0 +1,12 @@
+{
+  "id": "V1.2.4",
+  "rating": "fully met",
+  "evidence": [
+    "V02-C5",
+    "course_work/database.py:119",
+    "course_work/services/search_index/_ranking.py:228",
+    "course_work/services/search_index/_ranking.py:243",
+    "course_work/database_accounts.py:91"
+  ],
+  "reason": "Queries use the SQLAlchemy ORM or text() with bound parameters; the raw search SQL interpolates only generated parameter names, and V02-C5 (met) found input passed to the database only as parameters. The only f-string SQL is setup DDL with fixed role names and a quote-doubled password from configuration, not user input."
+}

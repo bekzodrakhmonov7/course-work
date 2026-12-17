@@ -1,0 +1,13 @@
+{
+  "id": "V1.2.1",
+  "rating": "fully met",
+  "evidence": [
+    "course_work/services/pages/_content.py:32",
+    "frontend/components/page-content/sanitize.ts:9",
+    "course_work/routers/attachments.py:102",
+    "tests/test_pages.py:57",
+    "frontend/components/page-content/render-page-html.test.ts:63",
+    "tests/test_attachment_versions.py:60"
+  ],
+  "reason": "Page HTML is reduced to an allow-list by nh3 on save and DOMPurify on display, React escapes all other text, and the Content-Disposition filename gets an ASCII fallback with quotes and backslashes removed plus a percent-encoded filename*. Tests cover script, event-handler and javascript: stripping and the encoded header."
+}

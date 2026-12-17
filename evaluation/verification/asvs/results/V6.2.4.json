@@ -1,0 +1,12 @@
+{
+  "id": "V6.2.4",
+  "rating": "partially met",
+  "evidence": [
+    "course_work/password_rule.py:16",
+    "course_work/password_rule.py:18",
+    "course_work/password_rule.py:89",
+    "tests/test_password_rule.py:35",
+    "V08-C16"
+  ],
+  "reason": "New passwords are checked against the 12-128 character entries of the NCSC top 100,000 list, which covers the top 3000 matching the default 12-character minimum (V08-C16 met). But an administrator may lower the minimum to 8, and the list leaves out 8-11 character passwords, which would then match the policy and go unchecked."
+}

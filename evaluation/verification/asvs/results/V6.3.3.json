@@ -1,0 +1,12 @@
+{
+  "id": "V6.3.3",
+  "rating": "partially met",
+  "evidence": [
+    "course_work/services/two_step_sign_in.py:60",
+    "course_work/services/two_step_sign_in.py:183",
+    "course_work/routers/auth.py:146",
+    "tests/test_two_step_sign_in_requirement.py:48",
+    "tests/test_two_step_sign_in_requirement.py:94"
+  ],
+  "reason": "Two-step sign-in (TOTP) exists and a system administrator can require it of everyone, but by default it is optional, so a password alone gives access. Accepted gap in the thesis."
+}

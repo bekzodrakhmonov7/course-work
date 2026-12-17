@@ -1,0 +1,13 @@
+{
+  "id": "V11.3.2",
+  "rating": "fully met",
+  "evidence": [
+    "course_work/data_keys.py:19",
+    "course_work/data_keys.py:78",
+    "course_work/data_keys.py:115",
+    "course_work/data_keys.py:133",
+    "tests/test_storage.py:34",
+    "tests/test_storage.py:144"
+  ],
+  "reason": "Every encryption goes through DataKeys, which builds only AESGCM ciphers with 32-byte keys and a random 12-byte nonce, binding the place as associated data. Tests show the encrypted-at-rest bytes and the GCM authentication refusing a moved file."
+}

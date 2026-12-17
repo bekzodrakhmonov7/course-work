@@ -1,0 +1,16 @@
+ticket = "V07 limits, uploads, queue"
+commit_installation = "9a10a62"
+harness_commits = ["6938988", "c8f1864", "9a10a62"]
+date = "2026-12-16"
+installation = "fresh twice (environment.md blocks 0, 2, 3, 4a, 5 without raising the daily tokens: the defaults stay); run 1 on the first, run 2 and steps 3-4 on the second"
+build = "normal build, content scan on (no WIKI_TEST_* in the api); no fixture loaded: every step makes its own hub"
+compose = "env PROXY_SUBNET=192.168.255.240/29 docker compose -p wikiverify --env-file production.env -f compose.production.yaml -f compose.gpu-runtime.yaml -f compose.demo.yaml"
+answering_model = "ollama/qwen3:8b (no_thinking, GPU)"
+embedding_model = "ollama/bge-m3 (processor)"
+reranking_model = "BAAI/bge-reranker-v2-m3"
+checking_model = "MoritzLaurer/mDeBERTa-v3-base-xnli-multilingual-nli-2mil7"
+cloud_model = "not used"
+probe_bound_ms = 1000
+token_quotas_lowered = "user_daily_tokens 200000 -> 1644 -> 200000; hub_daily_tokens 2000000 -> 1644 -> 2000000 (both runs; 1645 tokens used today by the asker, lowest settable 1000)"
+runs = ["V07limits_6938988_2026-12-16 (run 1: hub tokens refused by the AI notice, harness fault; queue wait ended at first held version)", "V07limits2_9a10a62_2026-12-16 (run 2: decisive)"]
+duration = "21:01-21:48 UTC"

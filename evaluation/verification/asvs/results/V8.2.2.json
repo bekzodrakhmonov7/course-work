@@ -1,0 +1,13 @@
+{
+  "id": "V8.2.2",
+  "rating": "fully met",
+  "evidence": [
+    "course_work/hub_access.py:191",
+    "migrations/versions/0051_every_table_is_under_row_level_security.py:1",
+    "tests/test_another_hubs_attachment.py:91",
+    "tests/test_another_persons_chat_session.py:35",
+    "tests/test_hub_access.py:207",
+    "V06-C9"
+  ],
+  "reason": "Objects are scoped to the asker's hub membership in code and by row-level security, with per-item rules (own pages for editors, own chat sessions, current versions for viewers); tests ask for another hub's attachment and another person's chat session by identifier and are refused, and V06-C9 measured chats visible only to their owner."
+}

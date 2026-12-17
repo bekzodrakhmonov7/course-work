@@ -1,0 +1,12 @@
+{
+  "id": "V6.2.3",
+  "rating": "fully met",
+  "evidence": [
+    "course_work/schemas.py:149",
+    "course_work/schemas.py:151",
+    "course_work/routers/auth.py:262",
+    "tests/test_change_password.py:75",
+    "tests/test_change_password.py:116"
+  ],
+  "reason": "The change takes current_password and new_password and refuses when the current one does not verify; tests show a wrong current password is refused and nothing changes."
+}

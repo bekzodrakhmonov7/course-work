@@ -1,0 +1,13 @@
+{
+  "id": "V5.2.1",
+  "rating": "fully met",
+  "evidence": [
+    "course_work/routers/attachments.py:71",
+    "course_work/routers/attachments.py:125",
+    "course_work/services/attachments/_lifecycle.py:554",
+    "tests/test_attachment_limits.py:84",
+    "tests/test_attachment_limits.py:103",
+    "V07-C5"
+  ],
+  "reason": "Uploads are refused above a configurable 25 MB limit both by declared Content-Length before parsing and by reading at most limit+1 bytes; tests and V07-C5 (25 MB + 1 byte -> 413) show it."
+}

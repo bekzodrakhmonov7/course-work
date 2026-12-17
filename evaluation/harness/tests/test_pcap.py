@@ -102,3 +102,24 @@ def test_connections_to_a_providers_host_are_those_to_its_addresses_or_named_by_
         {"to": "160.79.104.10", "port": 443, "by": "address"},
         {"to": "9.9.9.9", "name": "api.anthropic.com", "by": "server name"},
     ]
+
+
+def test_every_tcp_packet_of_data_with_a_unicast_outside_address_is_counted_by_that_address_whoever_began():
+    frames = [
+        # A connection opened before the capture: no SYN, no lookup, no server name; only its packets.
+        ethernet(ipv4("160.79.104.10", "172.20.0.5", 6, tcp(443, 48358, 0x18, b"answer"))),
+        ethernet(ipv4("172.20.0.5", "160.79.104.10", 6, tcp(48358, 443, 0x18, b"data"))),
+        # A keep-alive probe of an idle connection and its acknowledgement: no data, counted apart.
+        ethernet(ipv4("172.20.0.5", "160.79.104.10", 6, tcp(48358, 443, 0x10))),
+        ethernet(ipv4("160.79.104.10", "172.20.0.5", 6, tcp(443, 48358, 0x10))),
+        # Inside the Compose network, multicast and link-local: not counted.
+        ethernet(ipv4("172.20.0.5", "172.20.0.2", 6, tcp(40001, 5432, 0x18))),
+        ethernet(ipv4("172.20.0.5", "239.255.255.250", 6, tcp(40002, 1900, 0x02))),
+        ethernet(ipv4("172.20.0.5", "169.254.1.1", 6, tcp(40003, 80, 0x02))),
+    ]
+
+    found = traffic(read_capture(pcap(frames)), inside=["172.20.0.0/16"])
+
+    assert found["outside_tcp"] == {"160.79.104.10:443": 2}
+    assert found["outside_tcp_empty"] == {"160.79.104.10:443": 2}
+    assert "160.79.104.10" not in [c["to"] for c in found["connections_out"]]

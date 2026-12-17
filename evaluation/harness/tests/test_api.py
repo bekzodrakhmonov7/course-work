@@ -221,3 +221,59 @@ def test_an_unlock_or_reset_token_is_read_skipping_the_tokens_already_used():
     assert mail.token("ed@x.test", "reset-password") == "r1"
     with pytest.raises(RuntimeError):
         mail.token("ed@x.test", "unlock", seen={"second", "first"}, tries=2)
+
+
+def test_a_session_ended_after_12_hours_signs_in_again_once_and_sends_the_request_again():
+    seen = []
+    cookies = iter(["session=first", "session=second"])
+
+    def handler(request):
+        seen.append((request.url.path, request.headers.get("cookie")))
+        if request.url.path == "/api/auth/token":
+            return httpx.Response(200, json={}, headers={"set-cookie": f"{next(cookies)}; Path=/"})
+        if request.headers.get("cookie") == "session=first" and len(seen) > 2:
+            return httpx.Response(401, json={"detail": "Session ended"})
+        return httpx.Response(200, json={"ok": True})
+
+    wiki, _ = wiki_answering(handler)
+    session = wiki.sign_in("a@x.test", "a long password")
+    assert session.get("/admin/indexing") == {"ok": True}
+    assert session.get("/admin/indexing") == {"ok": True}
+
+    assert [path for path, _ in seen] == [
+        "/api/auth/token", "/api/admin/indexing", "/api/admin/indexing", "/api/auth/token", "/api/admin/indexing"
+    ]
+    assert seen[-1][1] == "session=second"
+
+
+def test_a_session_that_does_not_know_its_password_or_is_refused_again_raises_the_401():
+    wiki, _ = wiki_answering(lambda request: httpx.Response(401, json={"detail": "Not signed in"}))
+    with pytest.raises(ApiError) as refused:
+        wiki.session().get("/auth/me")
+    assert refused.value.status == 401
+
+    def handler(request):
+        if request.url.path == "/api/auth/token":
+            return httpx.Response(200, json={})
+        return httpx.Response(401, json={"detail": "Not signed in"})
+
+    wiki, _ = wiki_answering(handler)
+    session = wiki.sign_in("a@x.test", "a long password")
+    with pytest.raises(ApiError) as refused:
+        session.get("/auth/me")
+    assert refused.value.status == 401
+
+
+def test_an_invitation_accepted_with_the_email_given_signs_in_again_when_its_session_ended():
+    seen = []
+
+    def handler(request):
+        seen.append(request.url.path)
+        if request.url.path == "/api/auth/me" and seen.count("/api/auth/token") == 0:
+            return httpx.Response(401, json={})
+        return httpx.Response(200, json={})
+
+    wiki, _ = wiki_answering(handler)
+    session = wiki.accept_invitation("token", "A Person", "a long password", email="a@x.test")
+    session.get("/auth/me")
+    assert seen == ["/api/invitations/accept", "/api/auth/me", "/api/auth/token", "/api/auth/me"]

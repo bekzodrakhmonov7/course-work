@@ -162,3 +162,125 @@ def test_the_trace_is_broken_by_a_record_without_the_version_or_a_version_of_ano
     assert decide_trace(record(found=[]), version_id="v2", versions=versions, editor_id="editor-b")["passed"] is False
     assert decide_trace(record(), version_id="v2", versions=versions, editor_id="editor-b")["passed"] is False
     assert decide_trace(None, version_id="v2", versions=versions, editor_id="editor-b")["passed"] is False
+
+
+def test_event_attributes_count_what_each_type_lacks():
+    from evaluation.harness.records import event_attributes
+
+    whole = {"type": "sign_in_succeeded", "actor": {"id": "u1"}, "object_type": "user", "object_id": "u1",
+             "source_address": "10.0.0.1", "occurred_at": "2026-12-16T10:00:00Z", "outcome": "success"}
+    setting = {"type": "lockout_set", "actor": {"id": "u1"}, "object_type": None, "object_id": None, "hub": None,
+               "source_address": None, "occurred_at": "2026-12-16T10:00:01Z", "outcome": "success"}
+    stranger = whole | {"type": "sign_in_failed", "actor": None, "actor_email": "x@example", "object_id": None,
+                        "hub": {"id": "h1"}}
+
+    found = event_attributes([whole, whole, setting, stranger])
+
+    assert found["sign_in_succeeded"] == {"events": 2, "without": {}, "never": []}
+    assert found["lockout_set"] == {"events": 1, "without": {"object": 1, "network address": 1},
+                                    "never": ["network address", "object"]}
+    assert found["sign_in_failed"]["without"] == {}
+
+
+def test_the_events_run_triggers_the_registry_limits_and_settings_and_names_the_operators_types():
+    from evaluation.harness import events
+
+    calls = []
+
+    class Admin:
+        def get(self, path, **kwargs):
+            calls.append(("GET", path))
+            if path == "/admin/providers":
+                return [{"name": "ollama", "kind": "ollama", "address": "http://ollama:11434", "location": "on_premises",
+                         "models": [{"name": "qwen3:8b", "purpose": "answering", "default": True, "limit": None,
+                                     "takes_no_temperature": False, "no_thinking": True}]},
+                        {"name": "tei", "kind": "tei", "address": "http://reranking", "location": "on_premises",
+                         "models": [{"name": "r", "purpose": "reranking", "default": True, "limit": 0.1},
+                                    {"name": "c", "purpose": "verification", "default": True, "limit": 0.5}]}]
+            if path == "/admin/mail":
+                return {"host": "mailpit", "port": 1025, "tls": "none", "sender": "w@x", "timeout_seconds": 10,
+                        "password_set": False}
+            return {"value": path}
+
+        def _call(method):
+            def call(self, path, **kwargs):
+                calls.append((method, path, kwargs.get("json"), kwargs.get("params")))
+            return call
+
+        post, put, patch = _call("POST"), _call("PUT"), _call("PATCH")
+
+        def request(self, method, path, **kwargs):
+            calls.append((method, path, None, kwargs.get("params")))
+
+    trigger = events.Trigger.__new__(events.Trigger)
+    trigger.tag, trigger.sessions = "T", {"admin": Admin()}
+    trigger.registry()
+    trigger.model_limits()
+    trigger.other_settings()
+
+    made = [c for c in calls if c[0] != "GET"]
+    assert made[0] == ("POST", "/admin/providers", {"name": "events-T", "kind": "ollama", "address": "http://ollama:11434",
+                                                     "location": "on_premises"}, None)
+    assert ("PUT", "/admin/default-models/answering", {"provider": "events-T", "name": "qwen3:8b"}, None) in made
+    assert made.index(("PUT", "/admin/default-models/answering", {"provider": "ollama", "name": "qwen3:8b"}, None)) < \
+        made.index(("DELETE", "/admin/providers/events-T/models", None, {"model": "qwen3:8b", "purpose": "answering"}))
+    assert made[made.index(("DELETE", "/admin/providers/events-T", None, None)) - 1][0] == "DELETE"
+    assert ("PUT", "/admin/limits/relevance", {"limit": 0.1}, None) in made
+    assert ("PUT", "/admin/limits/checking", {"limit": 0.5}, None) in made
+    for path in events.SETTINGS:
+        assert ("PUT", path, {"value": path}, None) in made
+    assert ("PUT", "/admin/mail", {"timeout_seconds": 10, "sender": "w@x", "host": "mailpit", "port": 1025,
+                                   "tls": "none", "username": None, "password": None}, None) in made
+    assert set(events.OPERATOR_ONLY) == {"data_key_added", "stored_data_re_encrypted"}
+
+
+def test_the_runtime_is_paused_after_the_question_is_sent_and_brought_back(monkeypatch):
+    from contextlib import contextmanager
+
+    from evaluation.harness import events
+
+    shell = []
+    monkeypatch.setattr(events, "_shell", lambda command: shell.append(command))
+    monkeypatch.setattr(events, "events_of", lambda streamed: streamed)
+    monkeypatch.setattr(events.time, "sleep", lambda seconds: shell.append(f"sleep {seconds}"))
+
+    class Viewer:
+        def __init__(self):
+            self.asked = 0
+
+        def post(self, path, **kwargs):
+            return {"id": "chat"}
+
+        @contextmanager
+        def ask(self, chat, question):
+            self.asked += 1
+            yield [{"type": "error"}] if self.asked == 2 else [{"type": "sentence"}, {"type": "done"}]
+
+    trigger = events.Trigger.__new__(events.Trigger)
+    trigger.sessions, trigger.hub_id, trigger.reasons = {"viewer": Viewer()}, "hub", {}
+    trigger.pause_runtime, trigger.unpause_runtime = "pause", "unpause"
+
+    found = trigger.provider_error()
+
+    assert [t["events"] for t in found["tried"]] == [["sentence", "done"], ["error"]]
+    assert shell == ["sleep 2.0", "pause", "unpause", "sleep 1.0", "pause", "unpause"]
+
+
+def test_the_hub_model_is_named_by_the_installations_default_and_back():
+    from evaluation.harness import events
+
+    calls = []
+
+    class HubAdmin:
+        def get(self, path):
+            return {"default_answering_model": {"provider": "ollama", "name": "qwen3:8b"}, "models": []}
+
+        def patch(self, path, json):
+            calls.append(json)
+
+    trigger = events.Trigger.__new__(events.Trigger)
+    trigger.sessions, trigger.hub_id = {"hub-admin": HubAdmin()}, "hub"
+    trigger.hub_model_changed()
+
+    assert calls == [{"answering_model": {"provider": "ollama", "name": "qwen3:8b"}},
+                     {"answering_model": "installation_default"}]

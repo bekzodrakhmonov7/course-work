@@ -1,0 +1,12 @@
+{
+  "id": "V7.2.4",
+  "rating": "partially met",
+  "evidence": [
+    "course_work/routers/auth.py:182",
+    "course_work/routers/auth.py:278",
+    "tests/test_sessions.py:194",
+    "tests/test_sessions.py:145",
+    "course_work/routers/auth.py:429"
+  ],
+  "reason": "Sign-in, invitation acceptance, set-up completion and password change end the carried token and issue a new one (tested). In-session re-authentication by password and code (new recovery codes, authenticator move/turn-off) keeps the same session token."
+}

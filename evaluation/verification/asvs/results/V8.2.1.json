@@ -1,0 +1,12 @@
+{
+  "id": "V8.2.1",
+  "rating": "fully met",
+  "evidence": [
+    "course_work/hub_access.py:159",
+    "course_work/deps.py:251",
+    "tests/test_every_route_under_a_hub_asks.py:68",
+    "tests/test_the_permission_table.py:272",
+    "tests/test_hub_access.py:207"
+  ],
+  "reason": "Every hub function goes through the one HubAccess module by hub role, wiki-wide functions through require_admin; tests walk every route under a hub with a non-member and every cell of the permission table over HTTP."
+}

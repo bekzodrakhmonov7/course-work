@@ -1,0 +1,11 @@
+{
+  "id": "V6.2.7",
+  "rating": "partially met",
+  "evidence": [
+    "frontend/app/login/page.tsx:259",
+    "frontend/components/change-password-modal.tsx:61",
+    "frontend/components/change-password-modal.tsx:70",
+    "frontend/app/reset-password/page.tsx:74"
+  ],
+  "reason": "Fields carry autocomplete current-password/new-password and no paste handler blocks pasting, so managers and paste are allowed. No test or criterion shows it."
+}

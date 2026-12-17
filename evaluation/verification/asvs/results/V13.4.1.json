@@ -1,0 +1,12 @@
+{
+  "id": "V13.4.1",
+  "rating": "partially met",
+  "evidence": [
+    ".dockerignore:4",
+    "Dockerfile:70",
+    "compose.production.yaml:96",
+    "Caddyfile:28",
+    "Caddyfile:35"
+  ],
+  "reason": "The API image's build context is an allow-list (.dockerignore '*' then only course_work/, migrations/ etc.), the web image is built from frontend/ which holds no .git, and Caddy only proxies so serves no files from disk; no test or measured criterion checks that .git/.svn are absent from images or unreachable."
+}

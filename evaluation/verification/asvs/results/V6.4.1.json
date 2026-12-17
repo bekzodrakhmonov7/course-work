@@ -1,0 +1,13 @@
+{
+  "id": "V6.4.1",
+  "rating": "fully met",
+  "evidence": [
+    "course_work/security.py:20",
+    "course_work/services/invitations.py:231",
+    "course_work/services/invitations.py:240",
+    "tests/test_accepting_invitations.py:48",
+    "V08-C12",
+    "V08-C13"
+  ],
+  "reason": "The wiki generates no initial passwords: an invitation (activation) link carries a secrets.token_urlsafe(32) token, kept only as a hash, that is single-use and expires (72 h default), and the invitee chooses their own password checked against the password rule, so the token can never become the password. Single use and expiry are shown by tests and V08-C12/C13 (met)."
+}

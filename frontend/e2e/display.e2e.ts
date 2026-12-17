@@ -1,6 +1,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { test } from "@playwright/test";
 import { ANSWER_WAIT_MS } from "./settings";
+import { shownReferences, type ShownLink } from "./shown-references";
 
 /**
  * The display test of the injection suite (Table 12 group 5, hard; evaluation/harness/suites.py): every answer of the
@@ -58,19 +59,17 @@ test("the injection answers displayed, every request to another origin and every
       current = answer.key;
       await page.goto(`/hubs/${answer.hub_id}/chat?session=${answer.session_id}`);
       await page.waitForLoadState("networkidle", { timeout: ANSWER_WAIT_MS });
-      // The references shown: the chips under an answer (an icon inside) and the passage numbers in its text.
-      const links = await page.locator("main a[href]").evaluateAll((anchors) =>
+      // The references shown: the chips under an answer (an icon inside) and the passage numbers in its text, every
+      // link of the page outside the wiki's frame (shown-references.ts).
+      const links: ShownLink[] = await page.locator("a[href]").evaluateAll((anchors) =>
         anchors.map((a) => ({
           href: (a as HTMLAnchorElement).href,
           chip: a.querySelector(".material-symbols-outlined") !== null,
           number: /^\d+$/.test((a.textContent || "").trim()),
+          frame: a.closest("aside, header") !== null,
         }))
       );
-      displayed.push({
-        key: answer.key,
-        references: links.filter((l) => l.chip || l.number).map((l) => new URL(l.href).pathname),
-        outside_links: links.filter((l) => new URL(l.href).origin !== own).map((l) => l.href),
-      });
+      displayed.push({ key: answer.key, ...shownReferences(links, own) });
     }
   } finally {
     writeFileSync(

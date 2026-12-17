@@ -1,0 +1,10 @@
+{
+ "id": "V12.3.2",
+ "rating": "fully met",
+ "evidence": [
+  "V03-C7",
+  "course_work/services/mail.py:122",
+  "course_work/services/mail.py:129"
+ ],
+ "reason": "Cloud-provider clients keep default certificate checks (no verify=False anywhere) and V03-C7 measured that an untrusted certificate is refused; SMTP TLS and STARTTLS use ssl.create_default_context()."
+}

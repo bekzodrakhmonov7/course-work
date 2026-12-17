@@ -1,0 +1,82 @@
+ticket = "V03"
+run = "V03-stores-secrets-transport"
+
+[[criterion]]
+id = "V03-C1"
+sr = ["SR-09"]
+hard = false
+result = "met"
+text = "neither the database nor the attachment store reachable from outside the internal network"
+evidence = "step1-portscan-host.txt, step1-listening-sockets.txt, step1-11-compose-inspection.txt, step1-11-reach-containers.txt, step2-5-mounts-and-environment.txt (host's own namespace reaching container addresses: finding F6, not counted)"
+
+[[criterion]]
+id = "V03-C2"
+sr = ["SR-09"]
+hard = false
+result = "met"
+text = "separate least-privilege roles, none used by a running component owning the tables"
+evidence = "step2-database-roles.txt, step2-5-mounts-and-environment.txt, step6-refused-startups.log (owner/superuser address refused)"
+
+[[criterion]]
+id = "V03-C3"
+sr = ["SR-09"]
+hard = false
+result = "met"
+text = "volumes encrypted"
+evidence = "step3-disk-encryption.txt (LUKS2 under /var/lib/docker, disk-check.sh), step3-attachments-at-rest.txt (17/17 ciphertext), step3-authenticator-setup.txt, step3-database-volume-raw.txt; earlier evaluation/runs/SR09_8b383b6_2026-12-06/"
+
+[[criterion]]
+id = "V03-C4"
+sr = ["SR-09"]
+hard = false
+result = "met"
+text = "no embedding in any API response"
+evidence = "step4-no-vectors.jsonl, step4-no-vectors-summary.txt (V0, 5 roles, 463 responses), step4-answer-responses.jsonl, step4-answer-responses-summary.txt (answer stream, chats, records, exports in wikiverify-secrets)"
+
+[[criterion]]
+id = "V03-C5"
+sr = ["SR-10"]
+hard = false
+result = "not met"
+text = "start-up refused (missing or default secret)"
+evidence = "step6-refused-startups.log: missing and empty refused for all SECRET_FILES; default values accepted (fresh installation with development defaults starts); provider key empty accepted, missing refused only at the first start (findings F1, F2)"
+
+[[criterion]]
+id = "V03-C6"
+sr = ["SR-10"]
+hard = false
+result = "met"
+text = "no secret in images, repository, logs or error responses"
+evidence = "step7-image-history.txt, step7-container-filesystems.txt, step7-pattern-files.txt, step7-repository.txt, step7-logs.txt, step7-error-responses-v0.jsonl, step7-error-responses-v0-summary.txt, step7-error-responses-database-down.jsonl"
+
+[[criterion]]
+id = "V03-C7"
+sr = ["SR-11"]
+hard = false
+result = "met"
+text = "TLS configuration as specified, including the validation of cloud providers' certificates"
+evidence = "step9-proxy-tls.txt, step10-provider-tls-inspection.txt, step10-untrusted-certificate.log, step10-untrusted-certificate-responses.jsonl; network isolation step1-11-*"
+
+[[criterion]]
+id = "V03-C8"
+sr = ["SR-10"]
+hard = false
+result = "met"
+text = "SR-10 own clause (not in Table 15): secrets as files the application cannot change"
+evidence = "step2-5-mounts-and-environment.txt, step5-secret-files-write-attempt.txt"
+
+[[criterion]]
+id = "V03-C9"
+sr = ["SR-10"]
+hard = false
+result = "not met"
+text = "SR-10 own clause (not in Table 15): references only in the administration"
+evidence = "step8-administration-references.txt (provider key kept encrypted in providers.access_key_encrypted, taken as access_key by the administration; finding F3)"
+
+[[criterion]]
+id = "V03-C10"
+sr = ["SR-10"]
+hard = false
+result = "not met"
+text = "SR-10 own clause (not in Table 15): rotation documented"
+evidence = "guides/operator-guide.md 3.2 and 7.2, README 'The secrets' and 'Rotating the data keys', step8-provider-key-replacement.log (documented provider-key replacement has no effect; finding F4)"

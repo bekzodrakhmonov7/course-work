@@ -1,0 +1,13 @@
+{
+  "id": "V1.5.1",
+  "rating": "partially met",
+  "evidence": [
+    "course_work/services/search_index/_extractor.py:45",
+    "course_work/services/attachments/_types.py:70",
+    ".venv/lib/python3.13/site-packages/docx/oxml/parser.py:19",
+    ".venv/lib/python3.13/site-packages/pptx/oxml/__init__.py:21",
+    ".venv/lib/python3.13/site-packages/docling/backend/msexcel_backend.py:132",
+    "V07-C6"
+  ],
+  "reason": "XML is parsed only inside DOCX/XLSX/PPTX attachments read by Docling, whose libraries (python-docx, python-pptx, Docling Excel backend with lxml resolve_entities=False; openpyxl with defusedxml) disable external entities by default, and XML/SVG uploads are refused; the wiki sets no parser configuration itself. No test or criterion shows an XXE payload rejected (V07-C6 covers only unpacked size)."
+}

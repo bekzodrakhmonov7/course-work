@@ -1,0 +1,13 @@
+{
+  "id": "V16.3.3",
+  "rating": "partially met",
+  "evidence": [
+    "course_work/security_events.py:205",
+    "course_work/main.py:197",
+    "course_work/main.py:213",
+    "V06-C2",
+    "V06-C8",
+    "V07-C1"
+  ],
+  "reason": "The documented SR-14 events and limit refusals (rate, tokens, length, queue) are logged, but V06-C8 found documented refusals without events and V07-C1 found a concurrent burst bypassing the rate limit with no limit_refused. Oversized uploads and input-validation refusals log no security event (V07-C5/C6 notes)."
+}

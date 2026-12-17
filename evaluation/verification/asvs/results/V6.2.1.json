@@ -1,0 +1,13 @@
+{
+  "id": "V6.2.1",
+  "rating": "fully met",
+  "evidence": [
+    "course_work/password_rule.py:32",
+    "course_work/password_rule.py:35",
+    "course_work/password_rule.py:83",
+    "tests/test_password_rule.py:22",
+    "tests/test_password_rule_settings.py:52",
+    "V08-C16"
+  ],
+  "reason": "Default shortest length is 12 and a system administrator cannot set it below 8; tests refuse 11 characters and a shortest of 7, and V08-C16 measured 11 characters refused."
+}

@@ -1,0 +1,12 @@
+{
+  "id": "V6.3.2",
+  "rating": "fully met",
+  "evidence": [
+    "course_work/first_system_administrator.py:62",
+    "course_work/first_system_administrator.py:89",
+    "migrations/versions/0001_baseline.py:39",
+    "tests/test_first_system_administrator.py:109",
+    "tests/test_first_system_administrator.py:168"
+  ],
+  "reason": "No migration seeds a user; the first system administrator is created once by a command with operator-chosen email and password checked by the password rule, refused once any user exists. Tests cover the command and its refusal."
+}

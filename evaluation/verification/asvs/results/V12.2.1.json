@@ -1,0 +1,1 @@
+{"id": "V12.2.1", "rating": "fully met", "evidence": ["Caddyfile:9", "Caddyfile:10", "Caddyfile:21", "compose.production.yaml:79", "V03-C7"], "reason": "The proxy, the only port open to outside (80/443), serves TLS 1.2/1.3 only, redirects plain HTTP to HTTPS and sends HSTS; V03-C7 (met) measured refusal of TLS 1.0/1.1, the redirects and HSTS on pages and API."}

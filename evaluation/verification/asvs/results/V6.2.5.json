@@ -1,0 +1,10 @@
+{
+  "id": "V6.2.5",
+  "rating": "fully met",
+  "evidence": [
+    "course_work/password_rule.py:10",
+    "course_work/password_rule.py:83",
+    "tests/test_password_rule.py:30"
+  ],
+  "reason": "No character-class rules: only length, the unsafe list and name/email words are checked, and a test accepts a password of lowercase letters only."
+}

@@ -1,0 +1,12 @@
+{
+  "id": "V16.2.5",
+  "rating": "partially met",
+  "evidence": [
+    "course_work/security_events.py:329",
+    "course_work/security_events.py:183",
+    "tests/test_security_events.py:175",
+    "tests/test_no_question_text_in_the_log.py:60",
+    "docs/security-requirements.md:403"
+  ],
+  "reason": "Security event details are a closed set of typed short values, with secrets logged only as set or not set and question text kept out of logs (tested). Other log lines are protected by convention only, and the search of the logs for secrets is recorded as not done."
+}

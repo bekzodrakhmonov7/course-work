@@ -1,0 +1,13 @@
+{
+  "id": "V11.3.1",
+  "rating": "fully met",
+  "evidence": [
+    "course_work/data_keys.py:19",
+    "course_work/data_keys.py:78",
+    "course_work/data_keys.py:115",
+    "tests/test_storage.py:34",
+    "tests/test_storage.py:144",
+    "tests/test_two_step_sign_in.py:205"
+  ],
+  "reason": "The wiki's only encryption (attachments, authenticator secrets, wiki-wide secrets) is AES-256-GCM via cryptography's AESGCM AEAD; no ECB, CBC, RSA or PKCS#1 v1.5 padding appears anywhere in course_work. Tests show files encrypted on disk and authenticated decryption refusing data moved to another place."
+}

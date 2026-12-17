@@ -1,0 +1,12 @@
+{
+  "id": "V6.2.6",
+  "rating": "partially met",
+  "evidence": [
+    "frontend/app/login/page.tsx:255",
+    "frontend/components/change-password-modal.tsx:41",
+    "frontend/app/reset-password/page.tsx:71",
+    "frontend/app/accept-invitation/page.tsx:78",
+    "frontend/components/authenticator-modal.tsx:168"
+  ],
+  "reason": "Password inputs are type=password, with an optional show toggle. No test or criterion checks the input type."
+}

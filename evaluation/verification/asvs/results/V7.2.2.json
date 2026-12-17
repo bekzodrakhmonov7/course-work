@@ -1,0 +1,11 @@
+{
+  "id": "V7.2.2",
+  "rating": "fully met",
+  "evidence": [
+    "course_work/services/sessions.py:42",
+    "course_work/models.py:337",
+    "course_work/services/sessions.py:24",
+    "V08-C18"
+  ],
+  "reason": "A fresh random reference token is generated per sign-in and stored as a row (hash only); no static API secret or key is used for sessions. V08-C18 measured 24 distinct tokens, no JWT."
+}

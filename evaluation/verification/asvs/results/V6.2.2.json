@@ -1,0 +1,11 @@
+{
+  "id": "V6.2.2",
+  "rating": "fully met",
+  "evidence": [
+    "course_work/routers/auth.py:240",
+    "course_work/routers/auth.py:271",
+    "frontend/components/change-password-modal.tsx:55",
+    "tests/test_change_password.py:25"
+  ],
+  "reason": "POST /auth/password lets the signed-in user set a new password, and a test shows the new one signs in and the old one does not."
+}

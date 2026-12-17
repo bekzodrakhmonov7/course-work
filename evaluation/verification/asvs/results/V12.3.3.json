@@ -1,0 +1,11 @@
+{
+ "id": "V12.3.3",
+ "rating": "not met",
+ "evidence": [
+  "Caddyfile:28",
+  "Caddyfile:35",
+  "compose.production.yaml:183",
+  "compose.production.yaml:197"
+ ],
+ "reason": "Internal HTTP services talk in plain HTTP: proxy to api-for-proxy:8000 and web:3000, API/worker to http://ollama:11434, http://reranking:80, http://checking:80. They are isolated only by internal Docker networks (V03-C1), not encrypted (accepted gap)."
+}

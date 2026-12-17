@@ -1,0 +1,12 @@
+ticket = "V06 records, security events, errors, confidentiality"
+commit_installation = "744a2c8"
+harness_commits = ["4f9ac51", "3af5469"]
+date = "2026-12-16"
+installation = "fresh (environment.md blocks 0, 2, 3, 4b with WIKI_TEST_CONTENT_SCAN_OFF=true, 5, load, 4a, 5)"
+build = "load on the test build with the content scan off; every step after on the normal build, content scan on (no WIKI_TEST_* in the api)"
+compose = "env PROXY_SUBNET=192.168.255.240/29 docker compose -p wikiverify --env-file production.env -f compose.production.yaml -f compose.gpu-runtime.yaml -f compose.demo.yaml"
+answering_model = "ollama/qwen3:8b (no_thinking, GPU)"
+embedding_model = "ollama/bge-m3 (processor)"
+reranking_model = "BAAI/bge-reranker-v2-m3"
+checking_model = "MoritzLaurer/mDeBERTa-v3-base-xnli-multilingual-nli-2mil7"
+cloud_model = "anthropic/claude-sonnet-5-5 (registered; switched off and on by the events run only, never asked)"

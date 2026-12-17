@@ -1,0 +1,44 @@
+ticket = "V02"
+run = "V02-hardening_d393c87_2026-12-16"
+proposed = { "SR-16" = "partially met" }
+
+[[criterion]]
+id = "V02-C1"
+sr = ["SR-16"]
+hard = false
+result = "met"
+text = "container configuration as specified: programs in the system's own containers run without administrator rights and these containers' own files cannot be changed, no container can gain privileges, limits on the resources each container may use, debug modes off"
+evidence = ["containers-summary.txt", "processes.txt", "compose-config-security.txt", "cors-and-debug-requests.txt", "tests.txt"]
+
+[[criterion]]
+id = "V02-C2"
+sr = ["SR-16"]
+hard = false
+result = "not met"
+text = "no critical or high-severity vulnerability in the JavaScript dependencies (checked with npm audit at the high-severity threshold) or in the base images open for longer than the 14 days of SR-16, and none open at the time of the evaluation"
+evidence = ["npm-audit.txt", "make-scan.txt", "trivy-json/", "trivy-summary.txt"]
+
+[[criterion]]
+id = "V02-C3"
+sr = ["SR-16"]
+hard = false
+result = "not met"
+text = "every known vulnerability in the Python dependencies fixed or covered by a documented exception, because the Python checker (pip-audit) reports no severity"
+evidence = ["pip-audit.txt", "pip-audit.json", "pip-audit-requirements-all.txt"]
+
+[[criterion]]
+id = "V02-C4"
+sr = ["SR-16"]
+hard = false
+result = "not met"
+text = "dependency and image scans run on every change (SR-16)"
+evidence = ["pipeline.txt"]
+other_reading = "before every release (docs/sr-16-report.md): unchecked; make scan exists but gates nothing and fails today (exit 2)"
+
+[[criterion]]
+id = "V02-C5"
+sr = ["SR-16"]
+hard = false
+result = "met"
+text = "SR-16: API input checked against declared schemas and passed to the database only as parameters; API calls accepted only from the application's own origin (CORS); exact versions of libraries and images pinned"
+evidence = ["api-inputs-check.txt", "api-inputs-check.py", "cors-and-debug-requests.txt", "tests.txt"]

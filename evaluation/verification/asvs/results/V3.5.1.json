@@ -1,0 +1,13 @@
+{
+  "id": "V3.5.1",
+  "rating": "fully met",
+  "evidence": [
+    "course_work/main.py:168",
+    "course_work/main.py:81",
+    "tests/test_only_from_own_pages.py:66",
+    "tests/test_only_from_own_pages.py:78",
+    "course_work/services/sessions.py:117",
+    "V08-C9"
+  ],
+  "reason": "Every POST/PUT/PATCH/DELETE is refused with 403 unless its Origin (or Referer when no Origin) is one of the wiki's own origins, independent of CORS preflight; SameSite=strict session cookie adds to it. Tests and V08-C9 show foreign, missing and look-alike origins refused."
+}

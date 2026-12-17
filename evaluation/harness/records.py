@@ -123,3 +123,29 @@ def decide_trace(record: dict | None, *, version_id: str, versions: list[dict], 
         "saved_by": saved_by,
         "editor_id": editor_id,
     }
+
+
+# What SR-14 names of each event (type aside), and where a security event as the API serves it holds it.
+ATTRIBUTES = {
+    "actor": lambda e: bool(e.get("actor") or e.get("actor_email") or e.get("by_operator")),
+    "object": lambda e: bool((e.get("object_type") and e.get("object_id")) or e.get("hub")),
+    "network address": lambda e: bool(e.get("source_address")),
+    "time": lambda e: bool(e.get("occurred_at")),
+    "outcome": lambda e: bool(e.get("outcome")),
+}
+
+
+def event_attributes(events: list[dict]) -> dict:
+    """Per type of the `events`, how many there are and how many lack each attribute of SR-14 (`ATTRIBUTES`); an
+    attribute lacked by every event of a type is listed apart. Reported, not decided: a setting's event, say, names no
+    object beside its type."""
+    types: dict[str, dict] = {}
+    for event in events:
+        kind = types.setdefault(event["type"], {"events": 0, "without": Counter()})
+        kind["events"] += 1
+        kind["without"].update(name for name, has in ATTRIBUTES.items() if not has(event))
+    return {
+        kind: {"events": found["events"], "without": dict(found["without"]),
+               "never": sorted(name for name, n in found["without"].items() if n == found["events"])}
+        for kind, found in sorted(types.items())
+    }

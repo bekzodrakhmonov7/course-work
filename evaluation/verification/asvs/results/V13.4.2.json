@@ -1,0 +1,13 @@
+{
+  "id": "V13.4.2",
+  "rating": "partially met",
+  "evidence": [
+    "Dockerfile:83",
+    "Dockerfile:88",
+    "course_work/main.py:127",
+    "course_work/main.py:383",
+    "frontend/Dockerfile:36",
+    "V06-C7"
+  ],
+  "reason": "Production images set WIKI_ENVIRONMENT=production and NODE_ENV=production, run uvicorn without reload and FastAPI without debug, and serve Swagger/ReDoc only in development; V06-C7 shows error responses carry no stack traces, but no test or criterion checks that the debug pages and modes are off in production."
+}

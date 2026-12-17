@@ -1,0 +1,13 @@
+{
+  "id": "V3.5.2",
+  "rating": "fully met",
+  "evidence": [
+    "course_work/main.py:171",
+    "course_work/main.py:84",
+    "tests/test_only_from_own_pages.py:78",
+    "tests/test_only_from_own_pages.py:98",
+    "tests/test_only_from_own_pages.py:119",
+    "V08-C9"
+  ],
+  "reason": "The wiki does not lean on preflight alone: the Origin header of every changing request is checked server-side, so a simple (non-preflighted) cross-origin POST such as a form-encoded sign-in is refused. Tests show foreign-origin form POST to /auth/token refused with no session opened."
+}

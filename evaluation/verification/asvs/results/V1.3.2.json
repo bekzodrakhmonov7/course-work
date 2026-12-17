@@ -1,0 +1,11 @@
+{
+  "id": "V1.3.2",
+  "rating": "partially met",
+  "evidence": [
+    "course_work/services/ai/factory.py:38",
+    "course_work/services/ai/providers.py:74",
+    "frontend/lib/security-headers.ts:59",
+    "frontend/lib/security-headers.test.ts:44"
+  ],
+  "reason": "No eval/exec/new Function or expression language in backend or frontend; the one dynamic import resolves class paths fixed in code (providers.py Kind), not user input, and the production CSP omits 'unsafe-eval', which a test asserts. Absence of dynamic code execution in the backend is shown only by code reading, no test or criterion."
+}

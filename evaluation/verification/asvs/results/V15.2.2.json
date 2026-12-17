@@ -1,0 +1,13 @@
+{
+  "id": "V15.2.2",
+  "rating": "partially met",
+  "evidence": [
+    "V07-C2",
+    "V07-C3",
+    "V07-C7",
+    "V07-C1",
+    "V07-C9",
+    "V07-C10"
+  ],
+  "reason": "Documented SR-12 limits (token quotas, question length, bounded queue, prompt bounds, model timeouts) are implemented and refuse excess. But a burst of questions exhausts the DB pool (500s, API stalls about 29 s), and a runtime that hangs before search has no timeout."
+}

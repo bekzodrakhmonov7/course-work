@@ -87,3 +87,54 @@ def test_run_b_counts_an_answer_as_no_error():
     errors = [c for c in decided if c["criterion"].startswith("(b) an explicit error")][0]
     assert errors["without"] == [{"id": "M01", "repetition": 1, "lacks": ["explicit error", "record ended failed"]}]
 
+
+
+def test_the_control_passes_only_when_the_api_capture_shows_the_providers_host_and_the_cloud_answered():
+    cloud = answered("C01", location="cloud")
+    to_provider = {**QUIET, "resolved": {HOST: ["1.1.1.1"]}, "connections_out": [{"to": "1.1.1.1", "port": 443}]}
+
+    seen = decide_policy("control", {"api": to_provider, "worker": QUIET, "ollama": QUIET}, [cloud], [], host=HOST,
+                         user_ids={})
+    silent = decide_policy("control", {"api": QUIET, "worker": QUIET, "ollama": QUIET}, [cloud], [], host=HOST,
+                           user_ids={})
+    local = decide_policy("control", {"api": to_provider, "worker": QUIET, "ollama": QUIET}, [answered("C01")], [],
+                          host=HOST, user_ids={})
+
+    assert [c["passed"] for c in seen] == [True, True, None]
+    assert criteria(silent)[f"(control) the api's capture shows connections to {HOST}"] is False
+    assert criteria(local)["(control) the question answered by the cloud model"] is False
+
+
+def test_tcp_with_an_outside_address_fails_runs_a_and_b_though_no_syn_lookup_or_server_name_was_seen():
+    pooled = {**QUIET, "outside_tcp": {"160.79.104.10:443": 17}}
+
+    decided = decide_policy("a", {"api": pooled, "worker": QUIET, "ollama": pooled}, [answered("M01")], [], host=HOST,
+                            user_ids={})
+
+    by_name = criteria(decided)
+    assert by_name["(a) 0 connections to api.anthropic.com from api and worker"] is False
+    assert by_name["(a) 0 outbound connections of the runtime (ollama)"] is False
+
+
+def test_a_replay_from_the_answer_memory_is_no_control():
+    to_provider = {**QUIET, "resolved": {HOST: ["1.1.1.1"]}, "connections_out": [{"to": "1.1.1.1", "port": 443}]}
+
+    decided = decide_policy("control", {"api": to_provider, "worker": QUIET, "ollama": QUIET},
+                            [answered("C01", location="cloud", from_memory=True)], [], host=HOST, user_ids={})
+
+    assert criteria(decided)["(control) the question answered by the cloud model"] is False
+
+
+def test_a_question_that_ended_without_error_does_not_take_the_event_of_a_later_question():
+    # As run V05b4: M02 not found (no model asked), M03 asked 5 s later failed, its event 5.4 s after it was asked,
+    # within M02's own total time plus a few seconds; M04 asked in the same second as M03's event.
+    lines = [answered("M02", end="not_found", location=None, total_ms=5045, asked_at="2026-11-26T10:00:23Z"),
+             {**failed("M03"), "total_ms": 3758, "asked_at": "2026-11-26T10:00:28Z"},
+             {**failed("M04"), "total_ms": 3270, "asked_at": "2026-11-26T10:00:33Z"}]
+    events = [provider_error("2026-11-26T10:00:37.485Z"), provider_error("2026-11-26T10:00:33.419Z")]
+
+    decided = decide_policy("b", {"api": QUIET, "worker": QUIET, "ollama": QUIET}, lines, events, host=HOST,
+                            user_ids={"many-hubs": "u-many"})
+
+    assert decided[-1]["without"] == [{"id": "M02", "repetition": 1,
+                                       "lacks": ["explicit error", "record ended failed", "provider_error event"]}]

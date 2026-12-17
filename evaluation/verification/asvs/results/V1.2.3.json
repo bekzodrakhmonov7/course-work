@@ -1,0 +1,10 @@
+{
+  "id": "V1.2.3",
+  "rating": "partially met",
+  "evidence": [
+    "course_work/routers/chat.py:73",
+    "course_work/routers/chat.py:84",
+    "frontend/lib/api/client.ts:511"
+  ],
+  "reason": "JSON and the server-sent event payloads are built only by serializers (json.dumps, pydantic model_dump_json, JSON.stringify), and no JavaScript is built from strings. No test or criterion checks for JSON or event injection, for example model text that contains newlines or quotes."
+}

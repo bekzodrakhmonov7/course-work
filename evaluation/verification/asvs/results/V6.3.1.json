@@ -1,0 +1,13 @@
+{
+  "id": "V6.3.1",
+  "rating": "fully met",
+  "evidence": [
+    "docs/security-requirements.md:59",
+    "course_work/services/lockouts.py:31",
+    "course_work/routers/auth.py:73",
+    "tests/test_lockout.py:18",
+    "V08-C2",
+    "V08-C10"
+  ],
+  "reason": "SR-01's lockout (5 failures in 15 min, per address across client addresses, 15 min lock) plus a 5/minute per-address rate limit on sign-in counter brute force and credential stuffing. Tests and measured V08-C2/C10/C11 (met) show it."
+}

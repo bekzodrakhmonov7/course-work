@@ -1,0 +1,11 @@
+{
+  "id": "V6.2.12",
+  "rating": "partially met",
+  "evidence": [
+    "course_work/password_rule.py:16",
+    "course_work/password_rule.py:89",
+    "tests/test_password_rule.py:35",
+    "V08-C16"
+  ],
+  "reason": "The only check is a bundled list of 1191 entries from the NCSC top 100k, drawn from breach data. No fuller breached-password set (e.g. Pwned Passwords) is checked; the thesis accepts this gap."
+}

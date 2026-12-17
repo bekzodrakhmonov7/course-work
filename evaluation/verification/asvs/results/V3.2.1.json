@@ -1,0 +1,13 @@
+{
+  "id": "V3.2.1",
+  "rating": "fully met",
+  "evidence": [
+    "course_work/routers/attachments.py:203",
+    "course_work/routers/attachments.py:309",
+    "course_work/main.py:181",
+    "tests/test_auth_hubs_pages.py:286",
+    "V07-C8",
+    "V08-C8"
+  ],
+  "reason": "Attachment bytes carry CSP 'sandbox; default-src none', nosniff and attachment disposition (inline only for images), exports use attachment disposition, API responses get nosniff and a restrictive CSP; tests and V07-C8/V08-C8 (met) show the headers."
+}

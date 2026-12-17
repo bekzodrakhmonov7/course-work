@@ -1,0 +1,13 @@
+{
+  "id": "V1.3.1",
+  "rating": "fully met",
+  "evidence": [
+    "course_work/services/pages/_content.py:32",
+    "course_work/services/pages/_lifecycle.py:265",
+    "course_work/services/pages/_lifecycle.py:292",
+    "frontend/components/page-content/sanitize.ts:9",
+    "tests/test_pages.py:46",
+    "V07-C8"
+  ],
+  "reason": "Editor (Tiptap) HTML is cleaned on the server with nh3 against an allow-list on both create and update, and again in the browser with DOMPurify before render. Tests show script, iframe, event handlers and javascript: URLs stripped, and V07-C8 (met) measured unsafe markup stripped on create and update."
+}

@@ -1,0 +1,16 @@
+[[criterion]]
+id = "V09-C1"
+sr = []
+hard = false
+result = "met"
+text = "Each requirement reported as fully met, partially met or not met"
+evidence = "evaluation/verification/asvs/asvs-checklist.md"
+
+[[criterion]]
+id = "V09-C2"
+sr = []
+hard = false
+result = "not met"
+text = "the only Level 2 requirements not met or met only in part are those listed in Section 2.12"
+evidence = "evaluation/verification/asvs/asvs-checklist.md"
+

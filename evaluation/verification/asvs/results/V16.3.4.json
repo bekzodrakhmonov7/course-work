@@ -1,0 +1,13 @@
+{
+  "id": "V16.3.4",
+  "rating": "partially met",
+  "evidence": [
+    "course_work/services/rag/answering.py:294",
+    "course_work/services/rag/answering.py:302",
+    "course_work/services/email_links.py:82",
+    "tests/test_answering.py:57",
+    "V07-C9",
+    "V06-C8"
+  ],
+  "reason": "Model provider failures and time-outs become provider_error events and background failures (mail, indexing) are logged with stack traces. But V07-C9 and V06-C8 found a stalled model runtime producing no error and no provider_error, and no backend TLS failure logging was shown."
+}

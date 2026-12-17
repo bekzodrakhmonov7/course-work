@@ -1,0 +1,13 @@
+{
+  "id": "V16.3.2",
+  "rating": "partially met",
+  "evidence": [
+    "course_work/security_events.py:152",
+    "course_work/security_events.py:154",
+    "course_work/main.py:229",
+    "tests/test_every_security_event_is_recorded.py:329",
+    "tests/test_every_security_event_is_recorded.py:411",
+    "V06-C8"
+  ],
+  "reason": "Refused hub acts and refused routes are recorded as hub_access_refused/access_refused events and tested, and V06-C2 met. But V06-C8 is not met: two refused requests (unknown page version 404, AI notice 403) left no event."
+}

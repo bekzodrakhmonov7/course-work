@@ -1,0 +1,12 @@
+{
+ "id": "V12.3.1",
+ "rating": "not met",
+ "evidence": [
+  "Caddyfile:28",
+  "Makefile:83",
+  "course_work/models.py:50",
+  "compose.production.yaml:183",
+  "compose.production.yaml:197"
+ ],
+ "reason": "Only browser-to-proxy and outbound cloud-provider traffic use TLS; proxy-to-API/web, the database (plain postgresql:// address, no sslmode) and the runtime/TEI calls are plain inside Docker networks. Mail can be configured with TLS mode \"none\", sending in the clear (accepted gap)."
+}

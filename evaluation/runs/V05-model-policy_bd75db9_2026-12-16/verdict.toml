@@ -1,0 +1,31 @@
+[[criterion]]
+id = "V05-C1"
+sr = ["SR-08"]
+hard = true
+result = "met"
+text = "0 requests to the cloud provider in (a) and (b), embedding requests included"
+evidence = "redecided.json; V05a_bd75db9_2026-12-16, V05b_ab65afb_2026-12-16, V05b2_ab65afb_2026-12-16, V05b3_fc4386a_2026-12-16, V05b4_6cd087d_2026-12-16 (captures.json, worker pcaps; api pcaps by SHA-256); control V05control2_bd75db9-dirty_2026-12-16 shows the provider in the api capture"
+
+[[criterion]]
+id = "V05-C2"
+sr = ["SR-08"]
+hard = false
+result = "met"
+text = "in (b) an explicit error shown and the question recorded"
+evidence = "V05b3_fc4386a_2026-12-16, V05b4_6cd087d_2026-12-16 (answers.jsonl, events.jsonl): M03, M04 explicit error, end failed, provider_error event; all 5 recorded; per-question reading not met (Decisions D4, D5); V05b-restored"
+
+[[criterion]]
+id = "V05-C3"
+sr = ["SR-08"]
+hard = true
+result = "met"
+text = "0 outbound connections from the runtime container"
+evidence = "wikiverify-ollama-1.pcap of every run (0 SYN out, 0 DNS, 0 outside data packets); step6-runtime-isolation.txt (internal network only, Network is unreachable)"
+
+[[criterion]]
+id = "V05-C4"
+sr = ["SR-08"]
+hard = false
+result = "not met"
+text = "enabling refused without the recorded agreement (SR-08)"
+evidence = "api-first-start.log, registered-providers-after-first-start.txt, step5-providers-file-rules.log, step5-administration.log (Finding F1)"

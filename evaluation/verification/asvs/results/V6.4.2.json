@@ -1,0 +1,10 @@
+{
+  "id": "V6.4.2",
+  "rating": "partially met",
+  "evidence": [
+    "course_work/models.py:69",
+    "course_work/services/email_links.py:1",
+    "course_work/first_system_administrator.py:8"
+  ],
+  "reason": "No password hints or secret questions exist: the user row holds only email, password hash, name, status and role, and recovery is by emailed single-use link, with no such field found in backend or frontend. Nothing (test or criterion) checks this absence, so it is done but not shown."
+}

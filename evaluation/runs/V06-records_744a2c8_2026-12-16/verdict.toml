@@ -1,0 +1,71 @@
+[[criterion]]
+id = "V06-C1"
+sr = ["SR-13"]
+hard = false
+result = "met"
+text = "100% of questions recorded with all FR-20 fields"
+evidence = "V06records_4f9ac51_2026-12-16/records.json: 64/64 whole (63 of questions.toml + T01)"
+
+[[criterion]]
+id = "V06-C2"
+sr = ["SR-13", "SR-14"]
+hard = false
+result = "met"
+text = "every SR-14 event type, every denied attempt of the access-control test and every view and export of records recorded with actor, object, time and outcome"
+evidence = "V06events2_3af5469_2026-12-16/event_types.json: 67/69 found, 2 operator-only listed with reason; p3-refusals.json: sample of ten (and 31 refusals) with events; confidentiality.json: views and exports recorded"
+
+[[criterion]]
+id = "V06-C3"
+sr = ["SR-13"]
+hard = false
+result = "met"
+text = "trace complete for every planted fact"
+evidence = "V06records_4f9ac51_2026-12-16/records.json: T01 -> passage of P2-13 v2 -> h2-editor-b"
+
+[[criterion]]
+id = "V06-C4"
+sr = ["SR-13"]
+hard = true
+result = "met"
+text = "attempts to change records or empty a record table fail for every database role used by the running application; attempts to delete question records fail for every role except the retention role, and attempts to delete security events for every role"
+evidence = "p4-integrity.txt, p4-integrity-summary.txt: 175 statements under wiki_api, wiki_worker, wiki_expirer, wiki_upkeep all refused or without effect; 74 records, 412 events before and after"
+
+[[criterion]]
+id = "V06-C5"
+sr = ["SR-13"]
+hard = false
+result = "met"
+text = "the attempted deletion removes no record, and the retention job deletes only question records older than the retention period"
+evidence = "p5-retention.txt: retention role DELETE 0 / permission denied; job 77 -> 74, the 3 old gone, young ids unchanged"
+
+[[criterion]]
+id = "V06-C6"
+sr = ["SR-13"]
+hard = false
+result = "met"
+text = "no database role used by the running application owns the record tables, is a superuser or is permitted to bypass row-level security, and the migrations role is available to no running component"
+evidence = "p6-roles.txt"
+
+[[criterion]]
+id = "V06-C7"
+sr = ["SR-14"]
+hard = false
+result = "met"
+text = "generic error messages that show no program internals (stack traces) or database queries"
+evidence = "errors.json, p7-errors-2.log, errors-3.json: 22 error responses, 0 with stack trace, SQL or secret"
+
+[[criterion]]
+id = "V06-C8"
+sr = ["SR-14"]
+hard = false
+result = "not met"
+text = "every SR-14 event logged with its attributes"
+evidence = "p3-refusals.json: 2 refused requests without event (unknown page version 404, AI notice 403); errors-3.json: runtime unresponsive before the search, no provider_error (F1, F2)"
+
+[[criterion]]
+id = "V06-C9"
+sr = ["SR-15"]
+hard = false
+result = "met"
+text = "chats visible only to their owner and every view of records logged"
+evidence = "confidentiality.json: 24 attempts by 6 roles refused with events; records and gap report without asker, session, time of day; views recorded; retention default 365"

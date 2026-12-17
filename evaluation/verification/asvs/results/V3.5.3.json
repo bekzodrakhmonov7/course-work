@@ -1,0 +1,12 @@
+{
+  "id": "V3.5.3",
+  "rating": "partially met",
+  "evidence": [
+    "course_work/main.py:76",
+    "course_work/routers/users.py:109",
+    "course_work/routers/question_records.py:55",
+    "tests/test_only_from_own_pages.py:147",
+    "course_work/services/sessions.py:117"
+  ],
+  "reason": "All state-changing routes use POST/PUT/PATCH/DELETE and the GET routes only read (exports just log a security event), but no test or criterion checks that no GET route changes state. Sec-Fetch-* headers are not validated."
+}

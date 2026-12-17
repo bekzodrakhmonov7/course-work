@@ -1,0 +1,13 @@
+{
+  "id": "V5.2.2",
+  "rating": "fully met",
+  "evidence": [
+    "course_work/services/attachments/_lifecycle.py:549",
+    "course_work/services/attachments/_lifecycle.py:563",
+    "course_work/services/attachments/_lifecycle.py:607",
+    "course_work/services/attachments/_lifecycle.py:583",
+    "tests/test_attachment_types.py:102",
+    "V07-C8"
+  ],
+  "reason": "Every upload's type is taken from an allow-listed extension and its content must match it: magic bytes via filetype for binaries, ZIP with the expected folder for Office files, UTF-8 non-markup for text. Tests and V07-C8 (17/17 accepted types with other content refused 415) show it."
+}

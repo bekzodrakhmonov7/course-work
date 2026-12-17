@@ -1,0 +1,1 @@
+{"id": "V4.4.1", "rating": "not applicable", "evidence": [], "reason": "The wiki has no WebSocket endpoint or client: chat answers stream as Server-Sent Events over HTTPS (course_work/routers/chat.py), and the only ws:// use is the Playwright test harness, not the product."}

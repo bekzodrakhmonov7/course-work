@@ -1,0 +1,10 @@
+{
+  "id": "V6.2.8",
+  "rating": "partially met",
+  "evidence": [
+    "course_work/routers/auth.py:121",
+    "course_work/security.py:14",
+    "course_work/schemas.py:149"
+  ],
+  "reason": "The password is passed unchanged to Argon2id verification (no strip, case folding or truncation; the Schema base strips nothing). No test shows that a password differing in case or length is rejected."
+}

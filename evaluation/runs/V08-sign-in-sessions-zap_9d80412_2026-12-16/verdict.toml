@@ -1,0 +1,145 @@
+# V08 sign-in, sessions, ZAP, headers — one [[criterion]] per row of report.md's table.
+
+[[criterion]]
+id = "V08-C1"
+sr = ["SR-06", "SR-11", "SR-16"]
+hard = false
+result = "not met"
+text = "0 high- and 0 medium-risk alerts open after review (documented exceptions)"
+evidence = "zap/zap-report.json, zap/zap-report.html, zap/review-evidence.txt: 0 high; 1 medium open, 'CSP: style-src unsafe-inline' (10055), confirmed, no ADR or Section 2.12 accepts it -> SR-06"
+
+[[criterion]]
+id = "V08-C2"
+sr = ["SR-01"]
+hard = false
+result = "met"
+text = "a 15-min lock-out after the 5th failed login in a row (SR-01 defaults)"
+evidence = "sign-in/sign-in.json lockout_wait: 5x401; right password +91 s 429 lockout, +870 s 429 lockout, +930 s 200"
+
+[[criterion]]
+id = "V08-C3"
+sr = ["SR-02"]
+hard = false
+result = "met"
+text = "ended and expired sessions rejected (SR-02) - logout"
+evidence = "sign-in/sign-in.json logout: 200 before, sign-out 204, same cookie 401"
+
+[[criterion]]
+id = "V08-C4"
+sr = ["SR-02"]
+hard = false
+result = "met"
+text = "ended and expired sessions rejected (SR-02) - password change"
+evidence = "sign-in/sign-in.json password_change: changing session's old cookie 401, other session 401, new cookie 200"
+
+[[criterion]]
+id = "V08-C5"
+sr = ["SR-02"]
+hard = false
+result = "met"
+text = "ended and expired sessions rejected (SR-02) - deactivation"
+evidence = "sign-in/sign-in.json deactivation: 200 before, 401 after deactivation, still 401 after reactivation"
+
+[[criterion]]
+id = "V08-C6"
+sr = ["SR-02"]
+hard = false
+result = "met"
+text = "ended and expired sessions rejected (SR-02) - inactivity limit"
+evidence = "sign-in/sign-in.json idle: idle 1,770 s -> 200, idle 1,830 s -> 401"
+
+[[criterion]]
+id = "V08-C7"
+sr = ["SR-02"]
+hard = false
+result = "met"
+text = "ended and expired sessions rejected (SR-02) - maximum lifetime"
+evidence = "long-session/long-session.jsonl, long-session-decision.json: 72 checks 200 every 10 min, the last at 43,140 s; 43,260 s -> 401"
+
+[[criterion]]
+id = "V08-C8"
+sr = ["SR-06", "SR-11"]
+hard = false
+result = "met"
+text = "security headers ... as specified"
+evidence = "headers/headers.json: page CSP own origin only, scripts only by a per-page nonce (4 loads, 4 nonces), frame-ancestors 'none'; API and attachment CSP; X-Frame-Options DENY, nosniff, Referrer-Policy same-origin, HSTS max-age=31536000 on page, API and file"
+
+[[criterion]]
+id = "V08-C9"
+sr = ["SR-02"]
+hard = false
+result = "met"
+text = "... cookie settings as specified"
+evidence = "headers/headers.json: __Host-wiki_session; HttpOnly; Secure; SameSite=strict; Path=/; Max-Age=43200; foreign Origin 403, foreign Referer 403, no Origin/Referer 403, own 201; no CORS grant to a foreign origin"
+
+[[criterion]]
+id = "V08-C10"
+sr = ["SR-01"]
+hard = false
+result = "met"
+text = "SR-01: 4 failures then a success do not lock"
+evidence = "sign-in/sign-in.json four_then_success: 4x401, 200, 4x401, 200"
+
+[[criterion]]
+id = "V08-C11"
+sr = ["SR-01"]
+hard = false
+result = "met"
+text = "SR-01: an unlock link ends the lock-out and nothing else"
+evidence = "sign-in-unlock-rerun/, sign-in-links-rerun/, sign-in-links-rerun2/ unlock_link: 204, no session given, earlier session 200, same password 200"
+
+[[criterion]]
+id = "V08-C12"
+sr = ["SR-01"]
+hard = false
+result = "met"
+text = "SR-01: activation, reset and unlock links single-use (second use refused)"
+evidence = "second use 410: invitation_not_valid, reset_link_not_valid, unlock_link_not_valid in every run"
+
+[[criterion]]
+id = "V08-C13"
+sr = ["SR-01"]
+hard = false
+result = "met"
+text = "SR-01: activation, reset and unlock links expire (by the configured lifetime)"
+evidence = "unlock waited out (410 30 s after the lockout's end), reset waited out (1 h, 410 43 s after expires_at), invitation 72 h by existing tests (link-expiry-tests.txt, 16 passed)"
+
+[[criterion]]
+id = "V08-C14"
+sr = ["SR-01"]
+hard = false
+result = "met"
+text = "SR-01: links sent only to the account's e-mail; no link shown anywhere in the application, the system administrator included"
+evidence = "12/12 link mails to the account only; sign-in-links-rerun2/ links_hidden: 0 of 3 tokens in 65 answers to the system administrator (all GET routes, 8 pages of security events, 4 admin pages); 0 in logs"
+
+[[criterion]]
+id = "V08-C15"
+sr = ["SR-01"]
+hard = false
+result = "met"
+text = "SR-01: a reset replaces the old password and ends the user's sessions"
+evidence = "reset (3 accounts): earlier session 401, old password 401, new 200"
+
+[[criterion]]
+id = "V08-C16"
+sr = ["SR-01"]
+hard = false
+result = "met"
+text = "SR-01: a password shorter than 12 and a common password refused"
+evidence = "11 characters 422 too_short, list password 422 unsafe, on reset, invitation and change"
+
+[[criterion]]
+id = "V08-C17"
+sr = ["SR-01"]
+hard = false
+result = "met"
+text = "SR-01: the stored hash is Argon2id with 64 MiB, 3 iterations, 4 lanes"
+evidence = "users.password_hash: $argon2id$v=19$m=65536,t=3,p=4 (invited and fixture account)"
+
+[[criterion]]
+id = "V08-C18"
+sr = ["SR-02"]
+hard = false
+result = "met"
+text = "SR-02: the session token is random and kept on the server (no JWT)"
+evidence = "24 tokens, 43 url-safe characters, distinct, no JWT; sign_in_sessions keeps only the SHA-256"

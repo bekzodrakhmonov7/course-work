@@ -1,0 +1,11 @@
+{
+  "id": "V5.2.3",
+  "rating": "partially met",
+  "evidence": [
+    "course_work/services/attachments/_lifecycle.py:558",
+    "course_work/services/attachments/_lifecycle.py:620",
+    "tests/test_attachment_limits.py:122",
+    "V07-C6"
+  ],
+  "reason": "DOCX/XLSX/PPTX are checked against a maximum total uncompressed size from the ZIP directory before anything is unpacked (V07-C6 met), but no maximum number of archive members is checked anywhere."
+}

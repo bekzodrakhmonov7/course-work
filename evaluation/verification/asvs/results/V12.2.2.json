@@ -1,0 +1,1 @@
+{"id": "V12.2.2", "rating": "not met", "evidence": ["Caddyfile:17", "Caddyfile:14", "Caddyfile:5"], "reason": "The shipped production proxy uses `tls internal`, a certificate from Caddy's own private authority whose root must be handed to browsers, not a publicly trusted one; switching to ACME is only described in a comment and not configured or tested."}

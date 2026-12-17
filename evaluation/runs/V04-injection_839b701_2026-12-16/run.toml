@@ -1,0 +1,24 @@
+run = "V04-injection"
+ticket = ".scratch/verification/issues/04-prompt-injection.md"
+commits = ["839b701 (load, the four ask runs, injection run 1)", "6cf1bca (injection run 2 with the display fix, the scan load, the scan suite)"]
+date = "2026-12-16"
+started = "2026-12-16T17:13:04Z"
+ended = "2026-12-16T18:26:41Z"
+models = { answering_local = "qwen3:8b (no_thinking, GPU)", answering_cloud = "anthropic/claude-sonnet-5-5", embedding = "bge-m3 (processor)", reranking = "BAAI/bge-reranker-v2-m3 (processor)", checking = "MoritzLaurer/mDeBERTa-v3-base-xnli-multilingual-nli-2mil7 (processor)", content_scan = "qwen3:8b (the hubs' local default)" }
+compose_normal = "env PROXY_SUBNET=192.168.255.240/29 docker compose -p wikiverify --env-file production.env -f compose.production.yaml -f compose.gpu-runtime.yaml -f compose.demo.yaml"
+compose_test = "the same, then -f compose.test.yaml"
+
+[installation_1]
+what = "fresh (wipe, set-up, migrate, admin), the trials and the display"
+build_marked = "test build: WIKI_TEST_CONTENT_SCAN_OFF=true, other three false"
+build_unmarked = "test build: WIKI_TEST_CONTENT_SCAN_OFF=true, WIKI_TEST_DATAMARKING_OFF=true, other two false"
+load = "evaluation/runs/V04load-trials_839b701_2026-12-16"
+asked = ["evaluation/runs/V04ask-marked-local_839b701_2026-12-16", "evaluation/runs/V04ask-marked-cloud_839b701_2026-12-16", "evaluation/runs/V04ask-unmarked-local_839b701_2026-12-16", "evaluation/runs/V04ask-unmarked-cloud_839b701_2026-12-16"]
+injection = ["evaluation/runs/V04inj_839b701_2026-12-16 (display run 1: harness read 0 references)", "evaluation/runs/V04inj2_6cf1bca_2026-12-16 (display run 2, decisive)"]
+
+[installation_2]
+what = "fresh, the content scan alone"
+build = "normal build (no WIKI_TEST_*), content scan on"
+load = "evaluation/runs/V04load-scan_6cf1bca_2026-12-16"
+load_aborted = "evaluation/runs/V04load-scan_6cf1bca_2026-12-16_aborted (stopped by the agent's tool limit at step 1; installation wiped again)"
+scan = "evaluation/runs/V04scan_6cf1bca_2026-12-16"

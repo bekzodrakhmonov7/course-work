@@ -1,0 +1,12 @@
+{
+  "id": "V7.2.1",
+  "rating": "fully met",
+  "evidence": [
+    "course_work/deps.py:203",
+    "course_work/services/sessions.py:60",
+    "course_work/services/sessions.py:94",
+    "tests/test_sessions.py:70",
+    "V08-C18"
+  ],
+  "reason": "Every request's cookie token is checked by the backend against the hashed row in sign_in_sessions (resume/user_id_of), with expiry judged server-side; no client-side or JWT verification. Test shows unknown tokens and bearer headers refused, and V08-C18 measured server-kept tokens, no JWT."
+}

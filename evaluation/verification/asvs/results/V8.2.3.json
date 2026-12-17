@@ -1,0 +1,13 @@
+{
+  "id": "V8.2.3",
+  "rating": "fully met",
+  "evidence": [
+    "course_work/schemas.py:490",
+    "course_work/schemas.py:540",
+    "tests/test_a_hubs_model_policy.py:169",
+    "tests/test_a_hubs_model_policy.py:257",
+    "tests/test_reading_question_records.py:65",
+    "V06-C9"
+  ],
+  "reason": "Responses and inputs are explicit Pydantic field lists that differ by role (HubPublic/HubRead, models only to hub administrators, question records without asker; changing policy or embedding model refused); tests check these fields per role and V06-C9 measured records served without asker."
+}

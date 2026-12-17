@@ -1,0 +1,12 @@
+{
+  "id": "V3.2.2",
+  "rating": "fully met",
+  "evidence": [
+    "frontend/components/markdown-renderer.tsx:211",
+    "frontend/components/markdown-renderer.test.tsx:127",
+    "frontend/components/markdown-renderer.test.tsx:135",
+    "frontend/components/chat/source-links.test.tsx:60",
+    "frontend/components/page-content/render-page-html.ts:33"
+  ],
+  "reason": "Chat answers and other text are rendered through React text nodes / react-markdown without raw HTML, and tests show raw HTML shown as text; the only innerHTML use is page content intended as HTML, sanitised first."
+}

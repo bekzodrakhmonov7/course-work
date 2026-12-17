@@ -1,0 +1,13 @@
+{
+  "id": "V15.2.3",
+  "rating": "fully met",
+  "evidence": [
+    "Dockerfile:29",
+    ".dockerignore:4",
+    "course_work/main.py:383",
+    "tests/test_settings_for_tests.py:171",
+    "tests/test_deployment.py:578",
+    "V02-C1"
+  ],
+  "reason": "Production image holds only course_work/migrations without dev deps or tests; API docs exist only in dev, and test-only settings refuse to start without the test-build marker. Tests and V02-C1 (debug off, /api/docs 404) show it."
+}

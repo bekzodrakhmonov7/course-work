@@ -137,7 +137,9 @@ class Loader:
         with (self.run_folder / "passwords.toml").open("a", encoding="utf-8") as passwords:
             passwords.write(f'[{json.dumps(account.login)}]\nemail = {json.dumps(account.email)}\n'
                             f'password = {json.dumps(password)}\n\n')
-        self.sessions[account.login] = self.wiki.accept_invitation(token, account.display_name, password)
+        self.sessions[account.login] = self.wiki.accept_invitation(
+            token, account.display_name, password, email=account.email
+        )
 
     def _user_id(self, email: str) -> str:
         if email.lower() not in self.user_ids:

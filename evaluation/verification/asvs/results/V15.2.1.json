@@ -1,0 +1,10 @@
+{
+  "id": "V15.2.1",
+  "rating": "not met",
+  "evidence": [
+    "V02-C2",
+    "V02-C3",
+    "V02-C4"
+  ],
+  "reason": "Components exceed SR-16's documented 14-day remediation window: HIGH image CVEs with a fix open 51-63 days (caddy, pgvector) plus 39 Python vulnerabilities without fix or exception. make scan fails (exit 2) and no pipeline gates on it."
+}

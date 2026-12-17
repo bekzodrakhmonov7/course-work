@@ -1,0 +1,41 @@
+# The author's installation (Compose project wiki) as it was before ticket 01 of the verification stopped it.
+# Stopped 2026-12-16 (UTC, ~16:07) with, from the repository's root (no volume removed):
+#   docker compose -p wiki --env-file production.env -f compose.production.yaml -f compose.gpu-runtime.yaml -f compose.demo.yaml -f .scratch/complex-questions/notes/02-gpu/overlay-gpu-runtime.yaml stop
+# The bare `docker compose -p wiki stop` fails here: without --env-file, Compose reads .env, whose COMPOSE_FILE names
+# files that do not exist (and whose COMPOSE_PROJECT_NAME is wiki-wp1).
+# Start the same again (ticket 10), from the repository's root:
+#   docker compose -p wiki --env-file production.env -f compose.production.yaml -f compose.gpu-runtime.yaml -f compose.demo.yaml -f .scratch/complex-questions/notes/02-gpu/overlay-gpu-runtime.yaml start
+# `start` restarts these very containers, on the image ids below. Not `up`: the image names wiki-backend and
+# wiki-web are shared with project wikiverify, whose builds move them to the verification's code. The author's
+# backend image is also kept under the tag wiki-backend:author-2026-12-16. The web container's image id below is not
+# found by `docker image inspect` (so before the stop already); the stopped container keeps its own layers.
+#
+# docker compose ls (project wiki):
+#   NAME                STATUS                  CONFIG FILES
+#   wiki                running(9)              /home/beka/Work/thesis/compose.production.yaml,/home/beka/Work/thesis/compose.gpu-runtime.yaml,/home/beka/Work/thesis/compose.demo.yaml,/home/beka/Work/thesis/.scratch/complex-questions/notes/02-gpu/overlay-gpu-runtime.yaml
+#
+# Containers of project wiki: name, service, state, status, image, image id
+wiki-api-1	api	running	Up 21 hours (healthy)	wiki-backend	sha256:f885e28a013894e964eb15bdfa307300ba7484cee7c83f77f3481f71ee4485d1
+wiki-checking-1	checking	running	Up 29 hours	ghcr.io/huggingface/text-embeddings-inference:cpu-1.10.1	sha256:65757d88b73e0a897d63716e4069116e90789b3dd7524dab420133f175e3718f
+wiki-mailpit-1	mailpit	running	Up 29 hours (healthy)	axllent/mailpit:v1.34.1	sha256:1c0beb8db617aa61841cfcbb166529a6c246f606059038e3b0bf08d609fbfb3d
+wiki-ollama-1	ollama	running	Up 29 hours	ollama/ollama:0.40.21	sha256:8079c3b9ed3c128e1eb2f5f59157f5ad895b7050eb8a9fcd4c06f496b282c3fd
+wiki-postgres-1	postgres	running	Up 29 hours (healthy)	pgvector/pgvector:0.8.7-pg18	sha256:38681dc6eaf55308e2a4c6de392d131652dcfac70e1263e35cd9b5ea3fe39782
+wiki-proxy-1	proxy	running	Up 29 hours	caddy:2.11.9	sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36dbae790d12a5dfbbde1b4ab7
+wiki-reranking-1	reranking	running	Up 29 hours	ghcr.io/huggingface/text-embeddings-inference:cpu-1.10.1	sha256:65757d88b73e0a897d63716e4069116e90789b3dd7524dab420133f175e3718f
+wiki-web-1	web	running	Up 22 hours	3c4005693197	sha256:3c4005693197d20e79db11b0f7c22acfc8ad3e76d0e217159b90826d0c9a84f9
+wiki-worker-1	worker	running	Up 21 hours	wiki-backend	sha256:f885e28a013894e964eb15bdfa307300ba7484cee7c83f77f3481f71ee4485d1
+#
+# Volumes of project wiki (kept):
+#   wiki_attachments
+#   wiki_caddy-config
+#   wiki_caddy-data
+#   wiki_ollama-models
+#   wiki_postgres-data
+#   wiki_tei-models
+#
+# Other projects on this computer, not touched: wiki-wp1 (development project)
+#   wiki-wp1-ollama-1	exited
+#   wiki-wp1-checking-1	exited
+#   wiki-wp1-reranking-1	exited
+#   wiki-wp1-postgres-1	running
+#   wiki-wp1-mailpit-1	exited

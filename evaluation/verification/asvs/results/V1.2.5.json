@@ -1,0 +1,6 @@
+{
+  "id": "V1.2.5",
+  "rating": "not applicable",
+  "evidence": [],
+  "reason": "The application code (course_work, frontend app) makes no OS calls (no subprocess, os.system, child_process). Attachment text is extracted with libraries, not shell commands."
+}

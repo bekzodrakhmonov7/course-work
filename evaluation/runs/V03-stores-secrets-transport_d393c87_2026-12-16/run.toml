@@ -1,0 +1,13 @@
+run = "V03-stores-secrets-transport"
+ticket = ".scratch/verification/issues/03-stores-secrets-transport.md"
+commit = "d393c87"
+code_of = "35f3853 (V0's; d393c87 adds only the report of ticket 01)"
+date = "2026-12-16"
+duration = "16:20-17:10 UTC"
+installation = "V0, read only (project wikiverify, normal build, content scan on); throwaway project wikiverify-secrets (no published port, copies of the secret files, removed: cleanup.log)"
+build = "normal (no WIKI_TEST_*)"
+models = { answering_live = "anthropic/claude-sonnet-5-5 (wikiverify-secrets only)", indexing_once = "qwen3:8b no_thinking (processor, wikiverify-secrets)", embedding = "bge-m3 (processor)", reranking = "BAAI/bge-reranker-v2-m3", checking = "MoritzLaurer/mDeBERTa-v3-base-xnli-multilingual-nli-2mil7" }
+compose = "env PROXY_SUBNET=192.168.255.240/29 docker compose -p wikiverify --env-file production.env -f compose.production.yaml -f compose.gpu-runtime.yaml -f compose.demo.yaml"
+compose_secrets = "env PROXY_SUBNET=192.168.255.232/29 V03_SECRETS=<scratch copies> WIKI_PROVIDERS_FILE=<scratch copy> docker compose -p wikiverify-secrets --env-file production.env -f compose.production.yaml -f tools/compose.secrets.yaml [-f tools/compose.secrets-models.yaml]"
+backend_image_secrets = "sha256:17b7f2b9d452 (wiki-backend rebuilt by ticket 02; course_work+migrations hash equal to V0's running api container), tagged wikiverify-secrets-backend:v03 for the run, tag removed"
+report = "the report's text is in the final message of the ticket's subagent (writing report.md was refused to the subagent by its tool policy)"

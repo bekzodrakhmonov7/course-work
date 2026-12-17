@@ -123,3 +123,84 @@ def test_every_threshold_is_the_wiki_wide_setting_in_force_on_the_administration
         "largest_unpacked_attachment_mb": 40,
         "max_waiting_indexing_jobs": 30,
     }
+
+
+def test_a_question_past_a_daily_quota_is_refused_by_that_quota_with_its_message_and_recorded():
+    from evaluation.harness.limits import decide_tokens
+
+    detail = "You have used today's allowance of the assistant. You can ask again at 00:00 UTC tomorrow."
+    answer = refused(429, "user_daily_tokens", detail)
+
+    assert decide_tokens(answer, limit="user_daily_tokens", events=[event("user_daily_tokens")], actor="u1")["passed"]
+    assert not decide_tokens(answer, limit="hub_daily_tokens", events=[event("user_daily_tokens")], actor="u1")["passed"]
+    assert not decide_tokens(answer, limit="user_daily_tokens", events=[], actor="u1")["passed"]
+    assert not decide_tokens({"status": 200, "body": None, "at": AT}, limit="user_daily_tokens", events=[], actor="u1")[
+        "passed"]
+
+
+def test_a_quota_is_lowered_to_one_below_what_was_used_and_never_below_its_lowest_bound():
+    from evaluation.harness.limits import lowered_to, tokens_used_today
+
+    usage = {"today": {"people": [{"id": "u1", "tokens": 4321}], "hubs": [{"id": "h1", "tokens": 9000}]}}
+
+    assert tokens_used_today(usage, person="u1", hub="h1") == (4321, 9000)
+    assert tokens_used_today(usage, person="u2", hub="h2") == (0, 0)
+    assert lowered_to(4321) == 4320
+    assert lowered_to(1000) is None
+
+
+def test_the_token_quotas_are_restored_and_the_reader_acknowledges_the_notice_before_asking(monkeypatch):
+    from evaluation.harness import limits
+
+    calls = []
+    usage = {"today": {"people": [{"id": "asker", "tokens": 1645}], "hubs": [{"id": "hub", "tokens": 1645}]}}
+
+    class Admin:
+        def get(self, path):
+            return usage if path == "/admin/usage" else {"questions_per_minute": 20, "user_daily_tokens": 200000,
+                                                          "hub_daily_tokens": 2000000}
+
+        def put(self, path, json):
+            calls.append(("put", json["user_daily_tokens"], json["hub_daily_tokens"]))
+
+    class Person:
+        def __init__(self, name):
+            self.name = name
+
+        def acknowledge_notice(self):
+            calls.append((self.name, "notice"))
+
+    def ask(person, hub, question):
+        calls.append((person.name, "ask"))
+        return {"status": 429, "body": {}, "at": AT}
+
+    monkeypatch.setattr(limits, "_ask_whole", ask)
+    done = limits._token_quotas(Admin(), Person("asker"), Person("reader"), hub="hub", asker_id="asker")
+
+    assert done["user_lowered_to"] == 1644 and done["hub_lowered_to"] == 1644
+    assert calls.index(("reader", "notice")) < calls.index(("reader", "ask"))
+    assert calls[-1] == ("put", 200000, 2000000)
+
+
+def test_every_queued_page_is_indexed_once_its_held_version_is_approved_by_the_hub_administrator():
+    from evaluation.harness.limits import index_all, states_of
+
+    held = {"p2"}
+    posted = []
+
+    class Editor:
+        def get(self, path):
+            if path.endswith("/needs-attention"):
+                return [{"page_id": p, "version_id": f"v-{p}", "state": "held", "fragments": []} for p in sorted(held)]
+            return [{"id": "p1", "current_version_number": 1},
+                    {"id": "p2", "current_version_number": None if "p2" in held else 1}]
+
+        def post(self, path):
+            posted.append(path)
+            held.discard(path.split("/")[-2].removeprefix("v-"))
+
+    assert states_of([{"id": "a", "current_version_number": None}], [], ["a"]) == ["waiting"]
+    states, approved = index_all(Editor(), "h", ["p1", "p2"], timeout=60, every=0, sleep=lambda s: None)
+
+    assert states == ["done", "done"]
+    assert posted == ["/hubs/h/needs-attention/v-p2/approve"] and approved[0]["page_id"] == "p2"

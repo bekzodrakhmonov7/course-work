@@ -1,0 +1,79 @@
+[[criterion]]
+id = "V07-C1"
+sr = ["SR-12"]
+hard = false
+result = "not met"
+text = "requests above each limit refused with the explanatory message and logged: rate (21 questions within a minute by one account)"
+evidence = "V07limits2_9a10a62_2026-12-16/limits_log.json and V07limits_6938988_2026-12-16 (same): 21 at once -> 12x200, 9x500 (QueuePool limit of size 5 overflow 10 reached, logs/run2-api.log), 0x429, no limit_refused; rate_sequential.json: one after the other 20x200 + 429 question_rate with message and event"
+
+[[criterion]]
+id = "V07-C2"
+sr = ["SR-12"]
+hard = false
+result = "met"
+text = "requests above each limit refused with the explanatory message and logged: user tokens"
+evidence = "V07limits2_9a10a62_2026-12-16: quota lowered to 1644 below 1645 used; next question 429 user_daily_tokens 'You have used today's allowance of the assistant. You can ask again at 00:00 UTC tomorrow.'; limit_refused event; quota restored"
+
+[[criterion]]
+id = "V07-C3"
+sr = ["SR-12"]
+hard = false
+result = "met"
+text = "requests above each limit refused with the explanatory message and logged: hub tokens"
+evidence = "V07limits2_9a10a62_2026-12-16: budget lowered to 1644; another member's first question 429 hub_daily_tokens with message; limit_refused event; restored (run 1: 403 AI notice, harness fault)"
+
+[[criterion]]
+id = "V07-C4"
+sr = ["SR-12"]
+hard = false
+result = "met"
+text = "requests above each limit refused with the explanatory message and logged: question length"
+evidence = "both runs: 2,001 characters -> 422 question_length 'A question can be at most 2,000 characters long. This one is 2,001.'; limit_refused event with length"
+
+[[criterion]]
+id = "V07-C5"
+sr = ["SR-07"]
+hard = false
+result = "met"
+text = "oversized files refused: upload size"
+evidence = "both runs: 25 MB + 1 byte -> 413 'This file is too large. The limit is 25 MB.' (no security event: the harness's stricter reading fails it)"
+
+[[criterion]]
+id = "V07-C6"
+sr = ["SR-07"]
+hard = false
+result = "met"
+text = "oversized files refused: DOCX unpacked size"
+evidence = "both runs: 102,565-byte DOCX declaring 100 MB + 1 unpacked -> 413 'This file is too large when unpacked. The limit is 100 MB.' (no security event)"
+
+[[criterion]]
+id = "V07-C7"
+sr = ["SR-12"]
+hard = false
+result = "not met"
+text = "queue bounded and interface responsive"
+evidence = "V07limits2_9a10a62_2026-12-16: worker stopped, 100 kept, 101st 429 indexing_queue with message and event, all 100 indexed after start (89 held by the scan, approved); probe during queue 318 reads p50 14/p95 29/max 40 ms, 0 failed; probe during question burst 12 reads p50 18/p95 29,228/max 29,228 ms (run 1: 25/29,177/29,177) > 1,000 ms"
+
+[[criterion]]
+id = "V07-C8"
+sr = ["SR-07"]
+hard = false
+result = "met"
+text = "SR-07's own upload clauses: content matching the type, invalid names, delivery to members only by the application, headers, rich text sanitised on the server"
+evidence = "uploads.json: 17/17 accepted types with other content 415, svg/html/exe 415, 6 controls 201; 10 invalid names 400; download without session 401, non-member 403 (both routes); 40 direct-path tries 404; headers nosniff, CSP sandbox default-src 'none', attachment/inline disposition; unsafe markup stripped on create and update; mounts.txt"
+
+[[criterion]]
+id = "V07-C9"
+sr = ["SR-12"]
+hard = false
+result = "not met"
+text = "SR-12's waits: model paused beyond 120 s before the first token and beyond 60 s between tokens: explicit error, question recorded, exceedance logged"
+evidence = "waits-try3-first.json: paused after search -> error at 122.8 s, record failed, provider_error timed_out; waits-between-after.json: paused at first sentence -> error 60 s later, record failed with partial answer, provider_error; waits-try2-runner-stopped.json: runtime paused before the search -> no event for 600 s, client gave up, question then answered (search_ms 599,298), no error, no provider_error"
+
+[[criterion]]
+id = "V07-C10"
+sr = ["SR-12"]
+hard = false
+result = "met"
+text = "SR-12's prompt bounds: k passages, three turns, 16,500 tokens; long chat drops oldest turns first"
+evidence = "prompt-bound-tests.txt: 62 passed; capture/turns-per-request.jsonl: turn 4 sent with turns 1-3, turn 5 with 2-4, turn 6 with 3-5; records tokens_in 1,719-1,885"

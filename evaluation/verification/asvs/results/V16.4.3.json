@@ -1,0 +1,1 @@
+{"id": "V16.4.3", "rating": "not met", "evidence": ["migrations/versions/0043_security_events.py:25", "course_work/worker.py:65"], "reason": "Security events live in the wiki's own PostgreSQL database and process logs go to stdout; nothing ships logs to a logically separate system for analysis or alerting (accepted gap, Section 2.12)."}

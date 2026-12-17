@@ -1,0 +1,13 @@
+{
+  "id": "V16.3.1",
+  "rating": "fully met",
+  "evidence": [
+    "course_work/services/lockouts.py:181",
+    "course_work/services/lockouts.py:193",
+    "course_work/security_events.py:120",
+    "tests/test_every_security_event_is_recorded.py:90",
+    "tests/test_recovery_codes.py:100",
+    "V06-C2"
+  ],
+  "reason": "Every sign-in success and failure (wrong password, wrong code, no account, deactivated, locked out, in-session re-proof) is a security event and log line, with factor metadata (recovery code, remembered browser, reason). Tests and V06-C2 (all SR-14 event types found in the run) show it."
+}

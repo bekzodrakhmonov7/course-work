@@ -9,7 +9,10 @@ Each `Session` holds one person's session cookie, and speaks for that person as 
 and reads its answer's events as they arrive, acknowledges the AI notice, waits for a page's version to be indexed.
 Every request of every session of one `Wiki` is spaced so that
 together they stay under the API's limit per client address (100 a minute); a refusal by that limit, or by a route's
-own (sign-in, accepting an invitation: 5 a minute), is waited out and sent again. A sign-in lockout is not.
+own (sign-in, accepting an invitation: 5 a minute), is waited out and sent again. A sign-in lockout is not. A session
+that knows its person's password (signed in, or an invitation accepted with the email given) signs in again once when
+the API answers 401, and sends the request again: a session ends after 12 hours, and a load with the content scan on
+takes longer (verification, ticket 04).
 """
 
 from __future__ import annotations
@@ -80,11 +83,14 @@ class Wiki:
     def sign_in(self, email: str, password: str) -> Session:
         session = self.session()
         session.post("/auth/token", data={"username": email, "password": password})
+        session._credentials = (email, password)
         return session
 
-    def accept_invitation(self, token: str, full_name: str, password: str) -> Session:
+    def accept_invitation(self, token: str, full_name: str, password: str, *, email: str | None = None) -> Session:
         session = self.session()
         session.post("/invitations/accept", json={"token": token, "full_name": full_name, "password": password})
+        if email:
+            session._credentials = (email, password)
         return session
 
     def _wait_for_turn(self) -> None:
@@ -101,6 +107,8 @@ class Session:
     def __init__(self, wiki: Wiki, client: httpx.Client) -> None:
         self._wiki = wiki
         self._client = client
+        # (email, password) of a session that signs in again when its own has ended; None: it does not.
+        self._credentials: tuple[str, str] | None = None
 
     def request(
         self,
@@ -112,7 +120,9 @@ class Session:
         **kwargs,
     ) -> httpx.Response:
         """The response to a request, of a status of `expect`. A refusal by a limit is waited out and the request sent
-        again, up to `TRIES` times; `waited_out` is first given each such refusal and the seconds it is waited for."""
+        again, up to `TRIES` times; `waited_out` is first given each such refusal and the seconds it is waited for. A 401
+        of a session that knows its password: signed in again once, and the request sent again."""
+        signed_in_again = False
         for _ in range(TRIES):
             self._wiki._wait_for_turn()
             response = self._client.request(method, path, **kwargs)
@@ -121,6 +131,17 @@ class Session:
                 if waited_out:
                     waited_out(response, seconds)
                 self._wiki.sleep(seconds)
+                continue
+            if (
+                response.status_code == 401
+                and 401 not in expect
+                and self._credentials
+                and not signed_in_again
+                and path != "/auth/token"
+            ):
+                signed_in_again = True
+                email, password = self._credentials
+                self.request("POST", "/auth/token", data={"username": email, "password": password})
                 continue
             if response.status_code not in expect:
                 raise ApiError(method, path, response.status_code, response.text)

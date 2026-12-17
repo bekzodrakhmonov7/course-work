@@ -1,0 +1,12 @@
+{
+  "id": "V7.2.3",
+  "rating": "fully met",
+  "evidence": [
+    "course_work/services/sessions.py:42",
+    "course_work/models.py:337",
+    "course_work/security.py:25",
+    "tests/test_sessions.py:79",
+    "V08-C18"
+  ],
+  "reason": "Tokens come from secrets.token_urlsafe(32) (CSPRNG, 256 bits) and their hash is the table's primary key, enforcing uniqueness. V08-C18 measured 43-char url-safe distinct tokens."
+}

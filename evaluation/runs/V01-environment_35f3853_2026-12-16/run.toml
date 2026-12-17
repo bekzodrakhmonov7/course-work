@@ -1,0 +1,11 @@
+run = "V01-environment"
+ticket = ".scratch/verification/issues/01-branch-and-installation-recipe.md"
+commit = "35f3853"
+date = "2026-12-16"
+installation = "V0, fresh, project wikiverify"
+build = "load: test build (compose.test.yaml) with WIKI_TEST_CONTENT_SCAN_OFF=true, the three other settings false; left up: normal build, content scan on"
+models = { answering = "qwen3:8b (no_thinking)", embedding = "bge-m3 (processor)", reranking = "BAAI/bge-reranker-v2-m3", checking = "MoritzLaurer/mDeBERTa-v3-base-xnli-multilingual-nli-2mil7", cloud = "anthropic/claude-sonnet-5-5 (not used here)" }
+compose = "env PROXY_SUBNET=192.168.255.240/29 docker compose -p wikiverify --env-file production.env -f compose.production.yaml -f compose.gpu-runtime.yaml -f compose.demo.yaml"
+compose_test_build = "env PROXY_SUBNET=192.168.255.240/29 WIKI_TEST_CONTENT_SCAN_OFF=true docker compose -p wikiverify --env-file production.env -f compose.production.yaml -f compose.gpu-runtime.yaml -f compose.demo.yaml -f compose.test.yaml"
+load = "evaluation/runs/V0load_35f3853_2026-12-16"
+recipe = "evaluation/verification/environment.md"
