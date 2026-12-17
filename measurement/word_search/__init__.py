@@ -36,7 +36,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from course_work.config import get_settings
 from course_work.database import Base
-from course_work.models import Hub, IndexingSettings, Page, PageChunk, PageVersion
+from course_work.models import Hub, Page, PageChunk, PageVersion, WikiSettings
 from course_work.services.ai.factory import InstallationUse, Use, build_client
 from course_work.services.ai import registry
 from course_work.services.ai.model_giver import ModelGiver
@@ -230,8 +230,8 @@ async def indexed_corpus(
         async with sessions() as session:
             await registry.register(session, (provider, *with_relevance_limit(relevance_limit)), data_keys)
             # The wiki-wide setting of the measurement's own database.
-            session.add(
-                IndexingSettings(
+            await session.merge(
+                WikiSettings(
                     id=1,
                     **INDEXING_SETTINGS.defaults
                     | {"passage_size_tokens": passage_size.tokens, "passage_overlap_tokens": passage_size.overlap},

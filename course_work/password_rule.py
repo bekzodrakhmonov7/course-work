@@ -24,7 +24,6 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from course_work.models import PasswordRuleSettings
 from course_work.security_events import EventType
 from course_work.services.wiki_wide_settings import WikiWideSetting
 
@@ -39,7 +38,10 @@ LONGEST_AT_MOST = 1024
 
 # Read by whoever checks a password: `check_password(..., **await PASSWORD_RULE.get(session))`.
 PASSWORD_RULE = WikiWideSetting(
-    PasswordRuleSettings, {"shortest": MIN_LENGTH, "longest": MAX_LENGTH}, EventType.password_rule_set
+    "password_rule_settings",
+    {"shortest": MIN_LENGTH, "longest": MAX_LENGTH},
+    EventType.password_rule_set,
+    prefix="password_",
 )
 # Shorter parts of a name or an address are not looked for in a password.
 MIN_WORD_LENGTH = 4

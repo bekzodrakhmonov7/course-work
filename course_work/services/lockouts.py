@@ -13,7 +13,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from course_work import security_events
-from course_work.models import FailedSignIns, LockoutSettings, UnlockLink, User
+from course_work.models import FailedSignIns, UnlockLink, User
 from course_work.security_events import EventType, ObjectType, Outcome, SignInFailure
 from course_work.services.email_links import (
     LinkNotValid,
@@ -43,7 +43,7 @@ UNLOCK_LINKS_AT_LEAST = 1
 UNLOCK_LINKS_AT_MOST = 10
 
 LOCKOUT = WikiWideSetting(
-    LockoutSettings,
+    "lockout_settings",
     {
         "failed_sign_ins": FAILED_SIGN_INS_FOR_A_LOCKOUT,
         "window_minutes": FAILED_SIGN_IN_WINDOW_MINUTES,

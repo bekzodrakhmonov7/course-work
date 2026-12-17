@@ -21,7 +21,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from course_work.database import Base
 from course_work.models import (
     VERSIONS_ARE_NEVER_CHANGED,
-    IndexingSettings,
+    WikiSettings,
     PageChunk,
     RegisteredModel,
     RegisteredProvider,
@@ -463,10 +463,10 @@ async def test_after_the_migration_rebuild_work_waits_for_every_current_version_
     sessions = async_sessionmaker(empty_schema, expire_on_commit=False)
     storage = FakeStorageService()
     await storage.upload_file("report.pdf", b"report text")
-    # The registry (0061) and the indexing settings (0063), which came in the database later, as the code of today
+    # The registry (0061) and the wiki-wide settings (0071), which came in the database later, as the code of today
     # reads them.
     async with empty_schema.begin() as connection:
-        for table in (RegisteredProvider.__table__, RegisteredModel.__table__, IndexingSettings.__table__):
+        for table in (RegisteredProvider.__table__, RegisteredModel.__table__, WikiSettings.__table__):
             await connection.run_sync(table.create)
     await register_the_tests_providers(sessions)
     index = make_search_index(sessions, storage=storage)
@@ -815,7 +815,7 @@ async def test_a_record_made_while_the_period_not_set_was_180_days_keeps_its_tim
             )
         )
         run(text("INSERT INTO question_records_period (id, days) VALUES (1, 30)"))
-        command.upgrade(config, "head")
+        command.upgrade(config, "0070")
         return (
             run(text("SELECT kept_until FROM question_records")).scalars().all(),
             run(text("SELECT days FROM question_records_period")).scalars().all(),
@@ -885,7 +885,7 @@ async def test_settings_of_before_the_neighbours_get_the_default_two_records_no_
                 "'2027-12-01T09:00:00Z' FROM users, hubs"
             )
         )
-        command.upgrade(config, "head")
+        command.upgrade(config, "0070")
         upgraded = (
             run(text("SELECT sentences_given, neighbours_each_side FROM assistant_settings")).all(),
             run(text("SELECT reranking_scores, given_as FROM question_records")).all(),
@@ -927,7 +927,7 @@ async def test_a_record_of_before_the_answer_cut_is_not_cut_and_stays_when_it_is
                 "'answered', '2027-12-01T09:00:00Z' FROM users, hubs"
             )
         )
-        command.upgrade(config, "head")
+        command.upgrade(config, "0070")
         heads = run(text("SELECT version_num FROM alembic_version")).scalars().all()
         upgraded = run(text("SELECT answer, answer_cut FROM question_records")).all()
         command.downgrade(config, "0069")
@@ -1080,4 +1080,65 @@ async def test_the_migration_refuses_while_a_passage_has_more_than_1024_dimensio
 
     async with empty_schema.begin() as connection:
         with pytest.raises(RuntimeError, match="1 passages have vectors of more than 1024 dimensions"):
+            await connection.run_sync(migrate)
+
+
+async def test_the_wiki_wide_settings_move_into_one_row_and_come_back_when_it_is_undone(empty_schema):
+    def migrate(connection):
+        config = _alembic(connection)
+        command.upgrade(config, "0070")
+        run = connection.execute
+        run(
+            text("INSERT INTO two_step_sign_in_settings (id, required, remembered_browser_days) VALUES (1, true, NULL)")
+        )
+        run(text("INSERT INTO period_of_restoring (id, days) VALUES (1, 10)"))
+        run(
+            text(
+                "INSERT INTO mail_settings (id, host, port, tls, username, password, timeout_seconds, sender) "
+                "VALUES (1, 'mail.example.com', 587, 'starttls', NULL, 'c2VjcmV0', 30, 'wiki@example.com')"
+            )
+        )
+        command.upgrade(config, "head")
+        upgraded = run(
+            text(
+                "SELECT two_step_required, remembered_browser_days, restoring_days, mail_host, mail_tls, "
+                "mail_username, mail_password, failed_sign_ins FROM wiki_settings"
+            )
+        ).all()
+        tables = set(inspect(connection).get_table_names())
+        command.downgrade(config, "0070")
+        undone = (
+            run(text("SELECT required, remembered_browser_days FROM two_step_sign_in_settings")).all(),
+            run(text("SELECT days FROM period_of_restoring")).all(),
+            run(text("SELECT host, username, password FROM mail_settings")).all(),
+            run(text("SELECT count(*) FROM lockout_settings")).scalar(),
+        )
+        return upgraded, tables, undone
+
+    async with empty_schema.begin() as connection:
+        upgraded, tables, undone = await connection.run_sync(migrate)
+
+    # What was set is carried over, a remembering switched off as 0 days; a group never set stays empty.
+    assert [tuple(row) for row in upgraded] == [
+        (True, 0, 10, "mail.example.com", "starttls", None, "c2VjcmV0", None)
+    ]
+    assert {"period_of_restoring", "mail_settings", "switched_off_providers"}.isdisjoint(tables)
+    # Undone, each table gets back what was set, and a group never set has no row.
+    assert [[tuple(row) for row in rows] for rows in undone[:3]] == [
+        [(True, None)],
+        [(10,)],
+        [("mail.example.com", None, "c2VjcmV0")],
+    ]
+    assert undone[3] == 0
+
+
+async def test_the_migration_refuses_while_a_provider_switched_off_was_never_imported(empty_schema):
+    def migrate(connection):
+        config = _alembic(connection)
+        command.upgrade(config, "0070")
+        connection.execute(text("INSERT INTO switched_off_providers (provider) VALUES ('openai')"))
+        command.upgrade(config, "head")
+
+    async with empty_schema.begin() as connection:
+        with pytest.raises(RuntimeError, match="start the wiki once on revision 0070"):
             await connection.run_sync(migrate)

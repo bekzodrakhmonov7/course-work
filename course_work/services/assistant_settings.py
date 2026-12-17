@@ -5,7 +5,6 @@ longest question (SR-12), and the waits for the answering model's first token an
 Read at each question, so a change holds from the next one.
 """
 
-from course_work.models import AssistantSettings
 from course_work.security_events import EventType
 from course_work.services.wiki_wide_settings import WikiWideSetting
 
@@ -35,7 +34,7 @@ ANSWER_BETWEEN_TOKENS_WAIT_SECONDS = 60
 ANSWER_BETWEEN_TOKENS_WAIT_SECONDS_AT_LEAST, ANSWER_BETWEEN_TOKENS_WAIT_SECONDS_AT_MOST = 5, 300
 
 ASSISTANT = WikiWideSetting(
-    AssistantSettings,
+    "assistant_settings",
     {
         "chat_exchanges_sent": CHAT_EXCHANGES_SENT,
         "sentences_given": SENTENCES_GIVEN,

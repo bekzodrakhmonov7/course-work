@@ -16,7 +16,6 @@ from dataclasses import dataclass
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from course_work.models import IndexingSettings as IndexingSettingsRow
 from course_work.models import User
 from course_work.security_events import EventType
 from course_work.services.wiki_wide_settings import WikiWideSetting
@@ -38,7 +37,7 @@ PASSAGE_OVERLAP_TOKENS_AT_LEAST = 0
 PASSAGE_OVERLAP_TOKENS_AT_MOST = 500
 
 INDEXING_SETTINGS = WikiWideSetting(
-    IndexingSettingsRow,
+    "indexing_settings",
     {
         "delay_notice_minutes": DELAY_NOTICE_MINUTES,
         "most_waiting_versions": MOST_WAITING_VERSIONS,
