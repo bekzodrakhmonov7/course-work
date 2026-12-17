@@ -17,7 +17,7 @@ from sqlalchemy import delete
 from course_work.config import get_settings
 from course_work.data_keys import DataKeys
 from course_work.main import create_app
-from course_work.models import RegisteredProvider, SwitchedOffProvider
+from course_work.models import RegisteredProvider
 from course_work.re_encrypt import missing_keys, re_encrypt
 from course_work.services.ai.factory import Use, build_client
 from course_work.services.ai.model_giver import NO_MODEL_REGISTERED, ModelGiver
@@ -339,19 +339,6 @@ async def test_a_later_start_with_a_changed_file_changes_nothing_and_warns_namin
     # Not even a broken file is read again.
     await configured("this is no toml [")
     assert await listed(client, admin) == before
-
-
-async def test_a_provider_switched_off_before_the_import_stays_switched_off(configured, client, admin):
-    async with client.sessions() as session:
-        session.add(SwitchedOffProvider(provider="openai"))
-        await session.commit()
-
-    await configured(LOCAL + CLOUD.format(key_file=""))
-
-    switched = await listed(client, admin)
-    assert (switched["openai"]["switched_on"], switched["local"]["switched_on"]) == (False, True)
-    assert (await client.post("/admin/providers/openai/switch-on", headers=admin)).status_code == 200
-    assert (await listed(client, admin))["openai"]["switched_on"] is True
 
 
 @pytest.mark.parametrize("variable", ["LANGSMITH_TRACING", "LANGCHAIN_TRACING_V2"])

@@ -6,7 +6,7 @@ uploaded stays as it is.
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from course_work.models import AttachmentSizeLimits, User
+from course_work.models import User
 from course_work.security_events import EventType
 from course_work.services.wiki_wide_settings import WikiWideSetting
 
@@ -22,7 +22,7 @@ LARGEST_UNPACKED_MB_AT_LEAST = 1
 LARGEST_UNPACKED_MB_AT_MOST = 4096
 
 ATTACHMENT_LIMITS = WikiWideSetting(
-    AttachmentSizeLimits,
+    "attachment_limits",
     {"largest_attachment_mb": LARGEST_MB, "largest_unpacked_attachment_mb": LARGEST_UNPACKED_MB},
     EventType.attachment_limits_set,
 )

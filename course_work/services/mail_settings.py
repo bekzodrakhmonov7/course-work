@@ -10,7 +10,6 @@ from dataclasses import dataclass
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from course_work.data_keys import DataKeys
-from course_work.models import MailSettings as MailSettingsRow
 from course_work.models import MailTls
 from course_work.security_events import EventType
 from course_work.services.wiki_wide_settings import SECRET, WikiWideSetting
@@ -31,7 +30,7 @@ TIMEOUT_SECONDS_AT_LEAST, TIMEOUT_SECONDS_AT_MOST = 1, 300
 SENDER_LENGTH_AT_MOST = 320
 
 MAIL_SETTINGS = WikiWideSetting(
-    MailSettingsRow,
+    "mail_settings",
     {
         "host": HOST,
         "port": PORT,
@@ -42,6 +41,7 @@ MAIL_SETTINGS = WikiWideSetting(
         "sender": SENDER,
     },
     EventType.mail_settings_set,
+    prefix="mail_",
 )
 
 

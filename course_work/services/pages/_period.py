@@ -2,7 +2,7 @@
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from course_work.models import PeriodOfRestoring, User
+from course_work.models import User
 from course_work.security_events import EventType
 from course_work.services.wiki_wide_settings import WikiWideSetting
 
@@ -13,7 +13,9 @@ RESTORABLE_DAYS = 30
 RESTORABLE_DAYS_AT_LEAST = 1
 RESTORABLE_DAYS_AT_MOST = 365
 
-RESTORING = WikiWideSetting(PeriodOfRestoring, {"days": RESTORABLE_DAYS}, EventType.restoring_period_set)
+RESTORING = WikiWideSetting(
+    "period_of_restoring", {"days": RESTORABLE_DAYS}, EventType.restoring_period_set, prefix="restoring_"
+)
 
 
 async def restorable_days(session: AsyncSession) -> int:

@@ -9,7 +9,6 @@ from datetime import timedelta
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from course_work.models import SessionTimes as SessionTimesRow
 from course_work.models import User
 from course_work.security_events import EventType
 from course_work.services.wiki_wide_settings import WikiWideSetting
@@ -24,9 +23,10 @@ LIFETIME_HOURS_AT_LEAST = 1
 LIFETIME_HOURS_AT_MOST = 168
 
 SESSION_TIMES = WikiWideSetting(
-    SessionTimesRow,
+    "session_times",
     {"idle_minutes": IDLE_MINUTES, "lifetime_hours": LIFETIME_HOURS},
     EventType.session_times_set,
+    prefix="session_",
 )
 
 

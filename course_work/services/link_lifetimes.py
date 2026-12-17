@@ -8,7 +8,6 @@ from datetime import timedelta
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from course_work.models import LinkLifetimes as LinkLifetimesRow
 from course_work.models import User
 from course_work.security_events import EventType
 from course_work.services.wiki_wide_settings import WikiWideSetting
@@ -23,7 +22,7 @@ RESET_LINK_HOURS_AT_LEAST = 1
 RESET_LINK_HOURS_AT_MOST = 24
 
 LINK_LIFETIMES = WikiWideSetting(
-    LinkLifetimesRow,
+    "link_lifetimes",
     {"invitation_hours": INVITATION_HOURS, "reset_link_hours": RESET_LINK_HOURS},
     EventType.link_lifetimes_set,
 )

@@ -16,7 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from course_work.models import LinkInterval, PasswordReset, UnlockLink, User
+from course_work.models import PasswordReset, UnlockLink, User
 from course_work.security import hash_link_token, new_link_token
 from course_work.security_events import EventType
 from course_work.services.mail import Email, Mailer, MailError
@@ -30,7 +30,9 @@ LINK_INTERVAL_MINUTES = 1
 LINK_INTERVAL_MINUTES_AT_LEAST = 1
 LINK_INTERVAL_MINUTES_AT_MOST = 60
 
-LINK_INTERVAL = WikiWideSetting(LinkInterval, {"minutes": LINK_INTERVAL_MINUTES}, EventType.link_interval_set)
+LINK_INTERVAL = WikiWideSetting(
+    "link_interval", {"minutes": LINK_INTERVAL_MINUTES}, EventType.link_interval_set, prefix="link_interval_"
+)
 
 Link = TypeVar("Link", PasswordReset, UnlockLink)
 

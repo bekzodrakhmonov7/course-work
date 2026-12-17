@@ -132,140 +132,73 @@ class PasswordReset(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
-class LinkLifetimes(Base):
-    """How long an invitation link and a reset link work, in hours, wiki-wide. One row at most, with id 1; none means
-    they were never set."""
+class WikiSettings(Base):
+    """The wiki-wide settings (`services.wiki_wide_settings`): one row, with id 1. Each group of settings is a set of
+    columns, all empty until a system administrator sets the group, and then all written; an empty column reads as its
+    default. The groups are named by the tables they were kept in before (migration 0071)."""
 
-    __tablename__ = "link_lifetimes"
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
-    invitation_hours: Mapped[int] = mapped_column(Integer)
-    reset_link_hours: Mapped[int] = mapped_column(Integer)
-
-
-class SessionTimes(Base):
-    """How long a session lasts without a request, in minutes, and at most, in hours, wiki-wide. One row at most, with
-    id 1; none means they were never set."""
-
-    __tablename__ = "session_times"
+    __tablename__ = "wiki_settings"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
-    idle_minutes: Mapped[int] = mapped_column(Integer)
-    lifetime_hours: Mapped[int] = mapped_column(Integer)
 
+    # link_lifetimes: how long an invitation link and a reset link work, in hours.
+    invitation_hours: Mapped[int | None] = mapped_column(Integer)
+    reset_link_hours: Mapped[int | None] = mapped_column(Integer)
+    # session_times: how long a session lasts without a request, in minutes, and at most, in hours.
+    session_idle_minutes: Mapped[int | None] = mapped_column(Integer)
+    session_lifetime_hours: Mapped[int | None] = mapped_column(Integer)
+    # attachment_limits: the largest attachment and the largest an Office file may unpack to, in MB.
+    largest_attachment_mb: Mapped[int | None] = mapped_column(Integer)
+    largest_unpacked_attachment_mb: Mapped[int | None] = mapped_column(Integer)
+    # indexing_settings: after how many minutes a delayed version is noticed, how many versions of a hub may wait, and
+    # the passage size and overlap in tokens.
+    delay_notice_minutes: Mapped[int | None] = mapped_column(Integer)
+    most_waiting_versions: Mapped[int | None] = mapped_column(Integer)
+    passage_size_tokens: Mapped[int | None] = mapped_column(Integer)
+    passage_overlap_tokens: Mapped[int | None] = mapped_column(Integer)
+    # assistant_settings: what the assistant is given and waits for (`services.assistant_settings`).
+    chat_exchanges_sent: Mapped[int | None] = mapped_column(Integer)
+    sentences_given: Mapped[int | None] = mapped_column(Integer)
+    neighbours_each_side: Mapped[int | None] = mapped_column(Integer)
+    prompt_max_tokens: Mapped[int | None] = mapped_column(Integer)
+    question_max_chars: Mapped[int | None] = mapped_column(Integer)
+    answer_first_token_wait_seconds: Mapped[int | None] = mapped_column(Integer)
+    answer_between_tokens_wait_seconds: Mapped[int | None] = mapped_column(Integer)
+    # usage_limits: how much the assistant may be used (`services.usage_limits`).
+    questions_per_minute: Mapped[int | None] = mapped_column(Integer)
+    user_daily_tokens: Mapped[int | None] = mapped_column(Integer)
+    hub_daily_tokens: Mapped[int | None] = mapped_column(Integer)
+    # lockout_settings: how many failed sign-ins in a row, inside how many minutes, close sign-in for an address, for
+    # how many minutes, and how many unlock links one lockout allows.
+    failed_sign_ins: Mapped[int | None] = mapped_column(Integer)
+    window_minutes: Mapped[int | None] = mapped_column(Integer)
+    lockout_minutes: Mapped[int | None] = mapped_column(Integer)
+    unlock_links_per_lockout: Mapped[int | None] = mapped_column(Integer)
+    # password_rule_settings: the shortest and longest password that may be set, in characters.
+    password_shortest: Mapped[int | None] = mapped_column(Integer)
+    password_longest: Mapped[int | None] = mapped_column(Integer)
+    # request_limit: how many requests one network address may send a minute.
+    requests_per_minute: Mapped[int | None] = mapped_column(Integer)
+    # link_interval: the shortest time, in minutes, between two emailed links of a kind to one user.
+    link_interval_minutes: Mapped[int | None] = mapped_column(Integer)
+    # mail_settings: the mail server the wiki sends through. The password is encrypted with the data keys, in base64.
+    mail_host: Mapped[str | None] = mapped_column(String(253))
+    mail_port: Mapped[int | None] = mapped_column(Integer)
+    mail_tls: Mapped[MailTls | None] = mapped_column(Enum(MailTls, native_enum=False, length=16))
+    mail_username: Mapped[str | None] = mapped_column(String(254))
+    mail_password: Mapped[str | None] = mapped_column(String(1000))
+    mail_timeout_seconds: Mapped[int | None] = mapped_column(Integer)
+    mail_sender: Mapped[str | None] = mapped_column(String(320))
+    # two_step_sign_in_settings: whether two-step sign-in is required of every user, and for how many days a browser is
+    # remembered, 0 while remembering is switched off.
+    two_step_required: Mapped[bool | None] = mapped_column(Boolean)
+    remembered_browser_days: Mapped[int | None] = mapped_column(Integer)
+    # period_of_restoring: for how many days a deleted page can be restored.
+    restoring_days: Mapped[int | None] = mapped_column(Integer)
+    # question_records_period: for how many days a question record is kept.
+    question_records_days: Mapped[int | None] = mapped_column(Integer)
 
-class AttachmentSizeLimits(Base):
-    """The largest attachment and the largest an Office file may unpack to, in MB, wiki-wide. One row at most, with id
-    1; none means they were never set."""
-
-    __tablename__ = "attachment_limits"
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
-    largest_attachment_mb: Mapped[int] = mapped_column(Integer)
-    largest_unpacked_attachment_mb: Mapped[int] = mapped_column(Integer)
-
-
-class IndexingSettings(Base):
-    """After how many minutes a delayed version is noticed, how many versions of a hub may wait, and the passage size
-    and overlap in tokens, wiki-wide. One row at most, with id 1; none means they were never set."""
-
-    __tablename__ = "indexing_settings"
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
-    delay_notice_minutes: Mapped[int] = mapped_column(Integer)
-    most_waiting_versions: Mapped[int] = mapped_column(Integer)
-    passage_size_tokens: Mapped[int] = mapped_column(Integer)
-    passage_overlap_tokens: Mapped[int] = mapped_column(Integer)
-
-
-class AssistantSettings(Base):
-    """What the assistant is given and waits for, wiki-wide (`services.assistant_settings`). One row at most, with id
-    1; none means they were never set."""
-
-    __tablename__ = "assistant_settings"
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
-    chat_exchanges_sent: Mapped[int] = mapped_column(Integer)
-    sentences_given: Mapped[int] = mapped_column(Integer)
-    # A row stored before the neighbours were a setting holds the default of two (migration 0069).
-    neighbours_each_side: Mapped[int] = mapped_column(Integer, server_default="2")
-    prompt_max_tokens: Mapped[int] = mapped_column(Integer)
-    question_max_chars: Mapped[int] = mapped_column(Integer)
-    answer_first_token_wait_seconds: Mapped[int] = mapped_column(Integer)
-    answer_between_tokens_wait_seconds: Mapped[int] = mapped_column(Integer)
-
-
-class UsageLimits(Base):
-    """How much the assistant may be used, wiki-wide (`services.usage_limits`). One row at most, with id 1; none means
-    they were never set."""
-
-    __tablename__ = "usage_limits"
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
-    questions_per_minute: Mapped[int] = mapped_column(Integer)
-    user_daily_tokens: Mapped[int] = mapped_column(Integer)
-    hub_daily_tokens: Mapped[int] = mapped_column(Integer)
-
-
-class LockoutSettings(Base):
-    """How many failed sign-ins in a row, inside how many minutes, close sign-in for an address, for how many minutes,
-    and how many unlock links one lockout allows, wiki-wide. One row at most, with id 1; none means they were never
-    set."""
-
-    __tablename__ = "lockout_settings"
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
-    failed_sign_ins: Mapped[int] = mapped_column(Integer)
-    window_minutes: Mapped[int] = mapped_column(Integer)
-    lockout_minutes: Mapped[int] = mapped_column(Integer)
-    unlock_links_per_lockout: Mapped[int] = mapped_column(Integer)
-
-
-class PasswordRuleSettings(Base):
-    """The shortest and longest password that may be set, in characters, wiki-wide. One row at most, with id 1; none
-    means they were never set."""
-
-    __tablename__ = "password_rule_settings"
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
-    shortest: Mapped[int] = mapped_column(Integer)
-    longest: Mapped[int] = mapped_column(Integer)
-
-
-class RequestLimit(Base):
-    """How many requests one network address may send a minute, wiki-wide. One row at most, with id 1; none means it
-    was never set."""
-
-    __tablename__ = "request_limit"
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
-    per_minute: Mapped[int] = mapped_column(Integer)
-
-
-class LinkInterval(Base):
-    """The shortest time, in minutes, between two emailed links of a kind to one user, wiki-wide. One row at most,
-    with id 1; none means it was never set."""
-
-    __tablename__ = "link_interval"
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
-    minutes: Mapped[int] = mapped_column(Integer)
-
-
-class MailSettings(Base):
-    """The mail server the wiki sends through, wiki-wide. One row at most, with id 1; none means it was never set. The
-    password is encrypted with the data keys, in base64."""
-
-    __tablename__ = "mail_settings"
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
-    host: Mapped[str] = mapped_column(String(253))
-    port: Mapped[int] = mapped_column(Integer)
-    tls: Mapped[MailTls] = mapped_column(Enum(MailTls, native_enum=False, length=16))
-    username: Mapped[str | None] = mapped_column(String(254))
-    password: Mapped[str | None] = mapped_column(String(1000))
-    timeout_seconds: Mapped[int] = mapped_column(Integer)
-    sender: Mapped[str] = mapped_column(String(320))
+    __table_args__ = (CheckConstraint("id = 1", name="ck_wiki_settings_one_row"),)
 
 
 class FailedSignIns(Base):
@@ -355,18 +288,6 @@ class RememberedBrowser(Base):
     remembered_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
-class TwoStepSignInSettings(Base):
-    """The wiki-wide settings of two-step sign-in. One row at most, with id 1; none means nothing was changed yet."""
-
-    __tablename__ = "two_step_sign_in_settings"
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
-    # Whether two-step sign-in is required of every user: the requirement `required`, or `optional`.
-    required: Mapped[bool] = mapped_column(Boolean, server_default="false")
-    # For how many days a browser is remembered; empty while remembering is switched off.
-    remembered_browser_days: Mapped[int | None] = mapped_column(Integer, server_default=str(REMEMBERED_BROWSER_DAYS))
-
-
 # Whether the user has an authenticator, read in the same SELECT as the user.
 User.has_authenticator = column_property(
     select(Authenticator.user_id)
@@ -444,18 +365,6 @@ class RegisteredModel(Base):
     )
 
 
-class SwitchedOffProvider(Base):
-    """A provider switched off before the registry moved into the database: read only by the first-start import, which
-    carries it over to the provider's row (`RegisteredProvider.switched_on`)."""
-
-    __tablename__ = "switched_off_providers"
-
-    provider: Mapped[str] = mapped_column(String(200), primary_key=True)
-    # Who switched it off. The provider stays switched off if that user is deleted.
-    switched_off_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
-    switched_off_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
-
-
 class HubMembership(TimestampMixin, Base):
     __tablename__ = "hub_memberships"
 
@@ -467,15 +376,6 @@ class HubMembership(TimestampMixin, Base):
     # Who gave the member their present hub role: a hub administrator, or a system administrator naming one. None for a
     # role given before this was kept, or by a user since erased.
     granted_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
-
-
-class PeriodOfRestoring(Base):
-    """For how many days a deleted page can be restored, wiki-wide. One row at most, with id 1; none means it was never set."""
-
-    __tablename__ = "period_of_restoring"
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
-    days: Mapped[int] = mapped_column(Integer)
 
 
 class Deletion(Base):
@@ -1146,15 +1046,6 @@ $$""",
 )
 for _statement in QUESTION_RECORDS_ARE_APPEND_ONLY:
     event.listen(QuestionRecord.__table__, "after_create", DDL(_statement))
-
-
-class QuestionRecordsPeriod(Base):
-    """For how many days a question record is kept, wiki-wide. One row at most, with id 1; none means it was never set."""
-
-    __tablename__ = "question_records_period"
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
-    days: Mapped[int] = mapped_column(Integer)
 
 
 class AiNoticeAcknowledgment(Base):

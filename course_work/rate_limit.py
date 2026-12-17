@@ -10,7 +10,6 @@ from limits.strategies import MovingWindowRateLimiter
 from slowapi import Limiter
 from slowapi.util import get_remote_address
 
-from course_work.models import RequestLimit
 from course_work.security_events import EventType
 from course_work.services.wiki_wide_settings import WikiWideSetting
 
@@ -20,7 +19,9 @@ REQUESTS_PER_MINUTE = 100
 REQUESTS_PER_MINUTE_AT_LEAST = 10
 REQUESTS_PER_MINUTE_AT_MOST = 10000
 
-REQUEST_LIMIT = WikiWideSetting(RequestLimit, {"per_minute": REQUESTS_PER_MINUTE}, EventType.request_limit_set)
+REQUEST_LIMIT = WikiWideSetting(
+    "request_limit", {"per_minute": REQUESTS_PER_MINUTE}, EventType.request_limit_set, prefix="requests_"
+)
 
 # The limit in force for the request being answered, as `with_the_request_limit` read it.
 _per_minute: ContextVar[int] = ContextVar("per_minute", default=REQUESTS_PER_MINUTE)

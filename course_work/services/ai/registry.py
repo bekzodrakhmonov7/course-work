@@ -20,7 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import selectinload
 
 from course_work.data_keys import DataKeys, NotEncrypted, naming
-from course_work.models import RegisteredModel, RegisteredProvider, SwitchedOffProvider
+from course_work.models import RegisteredModel, RegisteredProvider
 
 from .providers import Model, Provider, load_providers
 
@@ -104,22 +104,14 @@ async def import_at_start(sessions: async_sessionmaker, path: Path, data_keys: D
 
 
 async def import_file(session: AsyncSession, path: Path, data_keys: DataKeys) -> None:
-    """Register the providers of the file at `path`, each provider switched off before carried over.
-    `ProvidersRefused` for a file that breaks a rule. Committed by the caller."""
-    providers = load_providers(path)
-    off = frozenset(await session.scalars(select(SwitchedOffProvider.provider)))
-    await register(session, providers, data_keys, switched_off=off)
+    """Register the providers of the file at `path`. `ProvidersRefused` for a file that breaks a rule. Committed by the
+    caller."""
+    await register(session, load_providers(path), data_keys)
 
 
-async def register(
-    session: AsyncSession,
-    providers: tuple[Provider, ...],
-    data_keys: DataKeys,
-    *,
-    switched_off: frozenset[str] = frozenset(),
-) -> None:
-    """Register `providers` after those registered, in their order, each key encrypted, those named in `switched_off`
-    switched off. They are not checked here. Committed by the caller."""
+async def register(session: AsyncSession, providers: tuple[Provider, ...], data_keys: DataKeys) -> None:
+    """Register `providers` after those registered, in their order, each key encrypted, each switched on. They are not
+    checked here. Committed by the caller."""
     for provider in providers:
         session.add(
             RegisteredProvider(
@@ -130,7 +122,6 @@ async def register(
                 access_key_encrypted=(
                     None if provider.key is None else encrypt_key(provider.name, provider.key, data_keys)
                 ),
-                switched_on=provider.name not in switched_off,
                 models=[
                     RegisteredModel(
                         name=model.name,

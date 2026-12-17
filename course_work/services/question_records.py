@@ -10,7 +10,7 @@ from sqlalchemy import delete, func, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import aliased
 
-from course_work.models import AiNoticeAcknowledgment, AnswerMemoryEntry, QuestionRecord, QuestionRecordsPeriod, User
+from course_work.models import AiNoticeAcknowledgment, AnswerMemoryEntry, QuestionRecord, User
 from course_work.security_events import EventType
 from course_work.services.wiki_wide_settings import WikiWideSetting
 
@@ -25,7 +25,9 @@ KEPT_DAYS_AT_MOST = 3650
 # How often the worker removes the records whose time has passed.
 REMOVING_EVERY_SECONDS = 3600
 
-QUESTION_RECORDS = WikiWideSetting(QuestionRecordsPeriod, {"days": KEPT_DAYS}, EventType.question_records_period_set)
+QUESTION_RECORDS = WikiWideSetting(
+    "question_records_period", {"days": KEPT_DAYS}, EventType.question_records_period_set, prefix="question_records_"
+)
 
 
 async def kept_days(session: AsyncSession) -> int:

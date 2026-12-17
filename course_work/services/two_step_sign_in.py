@@ -32,7 +32,6 @@ from course_work.models import (
     RecoveryCode,
     RememberedBrowser,
     TwoStepSignInRequirement,
-    TwoStepSignInSettings,
     User,
 )
 from course_work.security import hash_link_token, new_link_token
@@ -56,10 +55,16 @@ _RECOVERY_CODE_BYTES = 10
 REMEMBERED_BROWSER_DAYS_AT_LEAST = 1
 # A record older than this counts under no period.
 REMEMBERED_BROWSER_DAYS_AT_MOST = 30
-# The wiki-wide settings of two-step sign-in, one row of one table, each recorded by its own event.
-REQUIREMENT = WikiWideSetting(TwoStepSignInSettings, {"required": False}, EventType.two_step_sign_in_requirement_set)
+# The wiki-wide settings of two-step sign-in, each recorded by its own event. A remembering switched off is kept as 0
+# days, as an empty column means "never set".
+REQUIREMENT = WikiWideSetting(
+    "two_step_sign_in_settings", {"required": False}, EventType.two_step_sign_in_requirement_set, prefix="two_step_"
+)
 REMEMBERING = WikiWideSetting(
-    TwoStepSignInSettings, {"remembered_browser_days": REMEMBERED_BROWSER_DAYS}, EventType.remembered_browsers_period_set
+    "two_step_sign_in_settings",
+    {"remembered_browser_days": REMEMBERED_BROWSER_DAYS},
+    EventType.remembered_browsers_period_set,
+    none_kept_as={"remembered_browser_days": 0},
 )
 
 

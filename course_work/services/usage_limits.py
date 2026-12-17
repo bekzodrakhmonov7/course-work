@@ -5,7 +5,6 @@ summed from the question records. Questions already running may pass the daily t
 Read at each question, so a change holds from the next one.
 """
 
-from course_work.models import UsageLimits
 from course_work.security_events import EventType
 from course_work.services.wiki_wide_settings import WikiWideSetting
 
@@ -18,7 +17,7 @@ HUB_DAILY_TOKENS = 2_000_000
 HUB_DAILY_TOKENS_AT_LEAST, HUB_DAILY_TOKENS_AT_MOST = 1_000, 1_000_000_000
 
 USAGE_LIMITS = WikiWideSetting(
-    UsageLimits,
+    "usage_limits",
     {
         "questions_per_minute": QUESTIONS_PER_MINUTE,
         "user_daily_tokens": USER_DAILY_TOKENS,
