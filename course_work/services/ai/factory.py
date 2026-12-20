@@ -9,6 +9,7 @@ from typing import Any
 
 from course_work.services.assistant_settings import PROMPT_MAX_TOKENS
 
+from .internal_authority import verification
 from .providers import KINDS, Provider
 from .tei import CheckingClient, RerankingClient
 
@@ -73,6 +74,10 @@ def build_client(provider: Provider, model: str, use: Use | InstallationUse) -> 
         m.name == model and m.purpose == "answering" and m.no_thinking for m in provider.models
     ):
         kwargs["reasoning"] = False
+    # A runtime inside the installation answers over TLS with a certificate of the internal authority
+    # (docs/adr/0030), which the client believes beside the public ones.
+    if provider.kind == "ollama" and (verify := verification()) is not True:
+        kwargs["client_kwargs"] = {"verify": verify}
     if use is not Use.embedding and kind.llm_asked_for_usage:
         kwargs["stream_usage"] = True
     # The answer ends within the room the prompt leaves it, whatever the provider: without a cap a model may write

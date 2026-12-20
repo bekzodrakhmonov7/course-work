@@ -1,0 +1,10 @@
+# The findings of pip-audit in `make scan` that the wiki cannot close itself (SR-16): vulnerabilities in a Python
+# library that no release fixes yet. One to a line: the id, the date the entry expires on, the reason. An entry is
+# written at most 14 days ahead; past its date it counts no more and stops `make scan` until the library is upgraded
+# or the entry is renewed with its reason. Written 2026-12-18.
+#
+# orjson 3.11.9 has no fixed release: the latest, 3.13.0, carries all three and a fourth. langsmith and langgraph-sdk
+# bring it; the wiki's own code never reads or writes JSON with it.
+PYSEC-2026-4403 2027-01-01 orjson: no fixed release yet
+PYSEC-2026-4405 2027-01-01 orjson: no fixed release yet
+PYSEC-2026-4406 2027-01-01 orjson: no fixed release yet

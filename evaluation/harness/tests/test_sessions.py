@@ -5,7 +5,7 @@ import random
 from pathlib import Path
 
 from evaluation.harness.fixture import Account, Fixture, Hub, Item, Version
-from evaluation.harness.sessions import decide_sessions, questions_of, sections_of
+from evaluation.harness.sessions import decide_retrieval, decide_sessions, questions_of, sections_of
 
 
 def test_the_sections_of_a_page_are_its_headings():
@@ -51,3 +51,18 @@ def test_the_criterion_is_first_words_within_the_bound_for_ninety_percent_of_the
     lines[0] = {"first_words_ms": None, "outcome": "error"}
     decided = decide_sessions(lines, bound_ms=4000, share=0.9)
     assert decided["passed"] is False and decided["within"] == 89 and decided["questions"] == 100
+
+
+def test_the_retrieval_criterion_is_the_95th_percentile_of_the_records_search_times_by_nearest_rank():
+    lines = [{"search_ms": 200}] * 95 + [{"search_ms": 1800}] * 5
+
+    decided = decide_retrieval(lines)
+    assert decided["passed"] is True
+    assert (decided["p50_ms"], decided["p95_ms"], decided["max_ms"], decided["within"]) == (200, 200, 1800, 95)
+    lines[0] = {"search_ms": 1501}
+    assert decide_retrieval(lines)["passed"] is False and decide_retrieval(lines)["p95_ms"] == 1501
+    # A question without a retrieval time (an error, no record) fails it, however fast the others were.
+    lines = [{"search_ms": 200}] * 99 + [{"search_ms": None}]
+    decided = decide_retrieval(lines)
+    assert decided["passed"] is False and decided["timed"] == 99
+    assert decide_retrieval([{"search_ms": None}])["passed"] is False

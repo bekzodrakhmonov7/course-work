@@ -1,7 +1,8 @@
 """The mail server the wiki sends through, set by a system administrator: host, port, TLS mode, user name, password,
 timeout and sender address; today's values until set (GLOSSARY "Wiki-wide setting"). The password is kept encrypted with
 the data keys and read back only as set or not (ADR-0026). A change holds from the next mail sent, and a test mail tells
-whether the settings in force work.
+whether the settings in force work. An installation refuses the TLS mode none, but for the mail catcher of a
+demonstration (ADR-0029).
 
 Over the HTTP API with a recording mailer.
 """
@@ -10,6 +11,7 @@ import os
 
 import pytest
 
+from course_work.config import get_settings
 from course_work.data_keys import DataKeys
 from course_work.re_encrypt import ReEncrypted, missing_keys, re_encrypt
 from course_work.services.storage import FileStorage
@@ -198,3 +200,49 @@ async def test_the_re_encrypt_command_moves_the_password_to_the_newest_data_key(
     client.app.state.data_keys = newest_only
     await client.post(TEST_MAIL, headers=root)
     assert client.mailer.servers[-1].password == "hunter22"
+
+
+IN_THE_CLEAR = "An installation sends no mail in the clear: set the TLS mode to starttls or tls."
+
+
+@pytest.fixture
+def run_as(monkeypatch):
+    """Sets the wiki's environment as an installation's configuration would: `run_as("production")`, and with
+    `mail_catcher=True` as the demonstration's file does."""
+
+    def set_(environment: str, *, mail_catcher: bool = False) -> None:
+        monkeypatch.setenv("WIKI_ENVIRONMENT", environment)
+        monkeypatch.setenv("WIKI_MAIL_CATCHER", "true" if mail_catcher else "false")
+        get_settings.cache_clear()
+
+    yield set_
+    monkeypatch.undo()
+    get_settings.cache_clear()
+
+
+async def test_an_installation_refuses_the_tls_mode_none_whatever_the_server_and_takes_the_other_two(client, run_as):
+    root = await _root(client)
+    run_as("production")
+
+    for server in ({}, {"host": "mail.example.com", "port": 25}, {"host": "mailpit", "port": 1025}):
+        refused = await _set(client, root, tls="none", **server)
+        assert (refused.status_code, refused.json()["detail"]) == (422, IN_THE_CLEAR)
+    assert (await client.get(MAIL, headers=root)).json() == DEFAULTS
+    assert await security_events(client, type="mail_settings_set") == []
+
+    for mode in ("starttls", "tls"):
+        taken = await _set(client, root, host="mail.example.com", port=587, tls=mode)
+        assert (taken.status_code, taken.json()["tls"]) == (200, mode)
+
+
+async def test_the_demonstration_takes_the_tls_mode_none_for_its_mail_catcher_and_for_no_other_server(client, run_as):
+    root = await _root(client)
+    run_as("production", mail_catcher=True)
+
+    for server in ({"host": "mail.example.com", "port": 1025}, {"host": "mailpit", "port": 25}, {}):
+        refused = await _set(client, root, tls="none", **server)
+        assert (refused.status_code, refused.json()["detail"]) == (422, IN_THE_CLEAR)
+
+    taken = await _set(client, root, host="mailpit", port=1025, tls="none")
+
+    assert (taken.status_code, taken.json()) == (200, {**DEFAULTS, "host": "mailpit", "port": 1025})

@@ -1,6 +1,6 @@
 import { request, type APIRequestContext, type APIResponse } from "@playwright/test";
 import { startFirefoxInContainer } from "./firefox-in-container";
-import { FIREFOX_SERVER_PORT, baseUrl, credentials, firefoxInContainer, TEST_PAGE } from "./settings";
+import { FIREFOX_SERVER_PORT, baseUrl, credentials, edgeInContainer, firefoxInContainer, TEST_PAGE } from "./settings";
 
 /** How long the page may take to be indexed: the embedding model may run on the processor. */
 const INDEXING_WAIT_MS = 15 * 60 * 1000;
@@ -78,7 +78,10 @@ async function makeHubAndPage(): Promise<void> {
 
 /** The run's hub and page, and Firefox's container when Firefox runs there; returns what stops the container. */
 export default async function globalSetup(): Promise<(() => Promise<void>) | undefined> {
-  const stop = firefoxInContainer() ? await startFirefoxInContainer(FIREFOX_SERVER_PORT) : undefined;
+  const stop =
+    firefoxInContainer() || edgeInContainer()
+      ? await startFirefoxInContainer(FIREFOX_SERVER_PORT, edgeInContainer())
+      : undefined;
   try {
     await makeHubAndPage();
   } catch (e) {

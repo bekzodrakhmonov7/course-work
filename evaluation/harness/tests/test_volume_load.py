@@ -4,6 +4,7 @@ index it are written to the run folder."""
 import tomllib
 from pathlib import Path
 
+from evaluation.harness.api import ApiError
 from evaluation.harness.fixture import Account, Fixture, Hub, Item, Version
 from evaluation.harness.plan import Step
 from evaluation.harness.volume import Sizes, Volume, VolumeLoader
@@ -38,9 +39,15 @@ class Installation:
         self.clock = clock
         self.saved = 0
         self.waiting = [2, 1, 0]
+        # How often the next saves are refused because the hub's queue of waiting versions is full.
+        self.full = 0
 
     def post(self, path, **kwargs):
         assert path == "/hubs/hub-1/pages"
+        if self.full:
+            self.full -= 1
+            self.clock.now += 1200  # the client gave up after waiting twenty minutes
+            raise ApiError("POST", path, 429, '{"code":"indexing_queue","retry_at":null,"waiting":100,"most":100}')
         self.saved += 1
         self.clock.now += 1  # each save takes a second
         return {"id": f"page-{self.saved}", "index_status": {"version_id": f"v-{self.saved}"}}
@@ -56,7 +63,7 @@ class Installation:
         raise AssertionError(path)
 
 
-def test_the_counts_reached_and_the_time_to_index_are_written_to_the_run_folder(tmp_path):
+def loader_of(tmp_path, *, full=0):
     for name in ("one.html", "two.html"):
         (tmp_path / name).write_text("<p>text</p>", encoding="utf-8")
     fixture = Fixture(
@@ -81,13 +88,50 @@ def test_the_counts_reached_and_the_time_to_index_are_written_to_the_run_folder(
     loader.sessions = {"root": installation, "ed": installation}
     loader.hub_ids = {"V01": "hub-1"}
 
-    loader.run([
-        Step("save_page", "ed", "V01-P0001", version=1),
-        Step("save_page", "ed", "V01-P0002", version=1),
-        Step("wait", "", "first versions"),
-        Step("approve_held", "", "first versions"),
-        Step("state_check", "", "volume"),
-    ])
+    installation.full = full
+    return loader, installation
+
+
+STEPS = [
+    Step("save_page", "ed", "V01-P0001", version=1),
+    Step("save_page", "ed", "V01-P0002", version=1),
+    Step("wait", "", "first versions"),
+    Step("approve_held", "", "first versions"),
+    Step("state_check", "", "volume"),
+]
+
+
+def test_a_save_refused_because_the_hubs_queue_is_full_is_sent_again_until_there_is_room(tmp_path):
+    loader, installation = loader_of(tmp_path, full=3)
+
+    loader.run(STEPS)
+
+    report = tomllib.loads((tmp_path / "volume.toml").read_text(encoding="utf-8"))
+    assert installation.saved == 2
+    assert report["completed"] is True
+    assert report["reached"]["pages"] == 2
+    assert report["indexing"]["seconds_to_save"] == 2 + 3 * 1200
+
+
+def test_a_save_refused_for_another_reason_stops_the_load(tmp_path):
+    loader, installation = loader_of(tmp_path)
+
+    def refused(path, **kwargs):
+        raise ApiError("POST", path, 429, '{"code":"user_daily_tokens"}')
+
+    installation.post = refused
+    try:
+        loader.run(STEPS)
+    except ApiError:
+        pass
+    else:
+        raise AssertionError("the load went on")
+
+
+def test_the_counts_reached_and_the_time_to_index_are_written_to_the_run_folder(tmp_path):
+    loader, installation = loader_of(tmp_path)
+
+    loader.run(STEPS)
 
     report = tomllib.loads((tmp_path / "volume.toml").read_text(encoding="utf-8"))
     assert report["seed"] == 5
@@ -101,4 +145,6 @@ def test_the_counts_reached_and_the_time_to_index_are_written_to_the_run_folder(
     # save ended at 1002.
     assert report["indexing"]["seconds_to_save"] == 2
     assert report["indexing"]["seconds_to_index"] == 2 + 2 * 5
+    # Nothing was held: every version was current at the first look after that.
+    assert report["indexing"]["seconds_to_current"] == 2 + 2 * 5
     assert report["completed"] is True

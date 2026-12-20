@@ -3,17 +3,23 @@
 #
 #   make demo      the six containers and the mail catcher; its screen is at http://127.0.0.1:8025
 #
-# Nothing else differs from production. Not for an installation: the mail catcher keeps every message for whoever
-# opens its screen.
+# Nothing else differs from production but one setting of the API. Not for an installation: the mail catcher keeps
+# every message for whoever opens its screen.
 #
 # The wiki's mail goes to the mail catcher once a system administrator sets, on the Mail page under Settings, the host
-# mailpit, the port 1025, the TLS mode none and no user name or password: it asks for none and speaks no TLS.
+# mailpit, the port 1025, the TLS mode none and no user name or password: it asks for none and speaks no TLS. An
+# installation refuses the TLS mode none (ADR-0029); the setting below, which this file alone gives, lets the API send
+# in the clear to this mail catcher, by its name and port, and to no other server.
 services:
+  api:
+    environment:
+      WIKI_MAIL_CATCHER: "true"
+
   # Takes mail on `internal`, port 1025, published nowhere. Its screen is published on the machine's own address
   # only. Docker publishes no port of a container that is on internal networks only, so the mail catcher is also on
   # a network of its own with a way out, which no other container is on.
   mailpit:
-    image: axllent/mailpit:v1.34.1
+    image: axllent/mailpit:v1.35.1
     restart: unless-stopped
     ports:
       - "127.0.0.1:8025:8025"
@@ -23,6 +29,12 @@ services:
     mem_limit: ${MAILPIT_MEMORY:-128m}
     cpus: ${MAILPIT_CPUS:-0.25}
     pids_limit: ${MAILPIT_PIDS:-64}
+    # The bounded log of every container of the wiki (compose.production.yaml, docs/log-inventory.md).
+    logging:
+      driver: json-file
+      options:
+        max-size: ${LOG_MAX_SIZE:-10m}
+        max-file: "${LOG_MAX_FILES:-5}"
 
 networks:
   demo:

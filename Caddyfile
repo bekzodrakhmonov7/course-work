@@ -3,6 +3,45 @@
 {
 	# The authority's root is handed to browsers, not installed in this container.
 	skip_install_trust
+
+	# The reverse proxy logs no request it serves; one that fails at it is logged with its address and headers, to
+	# the container's output and nowhere else (docs/log-inventory.md). The token of an emailed link is in the address
+	# of the page it opens, and in the Referer of what that page then asks: neither reaches the log.
+	log {
+		format filter {
+			request>uri query {
+				replace token REDACTED
+			}
+			request>headers>Referer delete
+		}
+	}
+}
+
+# Where the certificate comes from, one of these three by its name (WIKI_CERTIFICATE; README, "The certificate").
+
+# A publicly trusted certificate, asked of a public authority (ACME) and renewed by the reverse proxy itself: the
+# domain must reach this server on 80 and 443. Nothing is written here because that is what the reverse proxy does
+# when left to itself. No public authority issues for localhost, so for that name alone it uses its own authority.
+(certificate-public) {
+}
+
+# The reverse proxy's own authority, which needs no outside service and which no browser trusts until its root is
+# handed out: for an installation with no public name.
+(certificate-internal) {
+	tls internal
+}
+
+# A certificate and its key supplied as files (./certificates).
+(certificate-files) {
+	tls /certificates/wiki.crt /certificates/wiki.key
+}
+
+# The API and the web client are reached over TLS, each checked by a certificate of the installation's internal
+# authority (`make secrets`, docs/adr/0030); neither answers in plain HTTP.
+(over-internal-tls) {
+	transport http {
+		tls_trust_pool file /run/secrets/internal_ca
+	}
 }
 
 # Plain HTTP only redirects, whatever host was asked for.
@@ -11,10 +50,8 @@ http:// {
 }
 
 {$WIKI_DOMAIN:localhost} {
-	# The certificate comes from the reverse proxy's own authority, which needs no outside service. Change this one
-	# line for another: remove it for a publicly trusted certificate (ACME; the domain must reach this server on 80
-	# and 443), or name a certificate and its key supplied as files: tls /certificates/wiki.crt /certificates/wiki.key
-	tls internal
+	# Where the certificate comes from: WIKI_CERTIFICATE of production.env names one of the three above.
+	import certificate-{$WIKI_CERTIFICATE:public}
 
 	# Browsers use only HTTPS for this address for a year. Without includeSubDomains and preload: the wiki does not
 	# decide for the organisation's other sites, and preload cannot be undone quickly.
@@ -25,13 +62,16 @@ http:// {
 	handle_path /api/* {
 		# The health route is for the container's own check, not for outside.
 		respond /health 404
-		reverse_proxy api-for-proxy:8000 {
+		reverse_proxy https://api-for-proxy:8000 {
 			flush_interval -1
+			import over-internal-tls
 		}
 	}
 
 	# Everything else is the web client's.
 	handle {
-		reverse_proxy web:3000
+		reverse_proxy https://web {
+			import over-internal-tls
+		}
 	}
 }

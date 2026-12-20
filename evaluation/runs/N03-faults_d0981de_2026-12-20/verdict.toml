@@ -1,0 +1,41 @@
+ticket = "N03"
+
+[[criterion]]
+id = "N03-C1"
+nfr = ["NFR-04"]
+hard = false
+result = "met"
+text = "Previous version stays current until the job completes after restart"
+evidence = "fault-1, fault-2, fault-3 (timeline.jsonl, result.json: previous_stays_current). Worker killed 20.5 s into the indexing of version 2 and started 30 s later: 223 readings after the fault, version 1 current with its passage and version 2 with none in every one; the work row stayed `indexing`, was taken again when its ten minutes ended and done at attempt 2, 663 s after the worker started. Database restarted 20.6 s in (37 readings), API restarted 62.6 s in (26 readings): the same, done at attempt 1."
+
+[[criterion]]
+id = "N03-C2"
+nfr = ["NFR-04"]
+hard = false
+result = "met"
+text = "no data lost that had already been saved"
+evidence = "before.json / after.json of each of the 11 fault folders (1, 2, 3, 4a, 4b, 5, 5b, 5c, 6, 7, 7b): every row of users, hubs, memberships, pages, page versions, attachments, attachment versions, chat sessions, chat messages, question records and security events present before the fault is present with the same hash after it (0 missing, 0 changed), the passages of every other page (count and hash per page) and the 1,002 files of the attachment store (SHA-256) too."
+
+[[criterion]]
+id = "N03-C3"
+nfr = ["NFR-04"]
+hard = false
+result = "met"
+text = "and no duplicate passages"
+evidence = "fault-1, fault-2, fault-3 result.json (no_duplicate_passages): version 2 of each page has 105 passages at 105 distinct positions, the same count and the same text at each position as the same content indexed without a fault as a page of its own (clean.jsonl)."
+
+[[criterion]]
+id = "N03-C4"
+nfr = ["NFR-04"]
+hard = false
+result = "met"
+text = "error shown and question recorded (the provider stopped, and paused beyond the waiting time of SR-12, during a question)"
+evidence = "fault-6: provider stopped at the first sentence (two sentences arrived); the stream ended with the event error \"The AI provider returned an error. Please try again.\"; record end `failed` with the answer as far as it came; security event provider_error. fault-7: provider paused 2.3 s into the question for 148 s; error event \"The AI model did not respond in time. Please try again.\" after 132.8 s; record end `failed`; provider_error with timed_out. fault-7b: the same in Chrome by Playwright, the banner with that sentence, web-client.png; record end `failed`."
+
+[[criterion]]
+id = "N03-C5"
+nfr = ["NFR-04"]
+hard = false
+result = "not met"
+text = "error shown and question recorded (the database and the API service restarted during a question)"
+evidence = "fault-4a (database, after the first sentence): error event shown, NO question record (api.log: \"The question record could not be kept: gaierror\"). fault-4b (database, before the first words): error event shown, record end `failed`. fault-5 (API, after the first sentence): the API finished the answer before it stopped (6 s), answer complete and recorded `answered`, no error to show. fault-5b (API, before the first words): the API was killed after the 10 s it is given to stop; the connection broke without an error event, NO question record. fault-5c: the same in Chrome, banner \"network error\", web-client.png, NO question record."

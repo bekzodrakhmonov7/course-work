@@ -47,7 +47,7 @@ describe("MailSection", () => {
     expect((await field("Host")).value).toBe("127.0.0.1");
     expect((await field("Port")).value).toBe("1025");
     expect((await tlsMode("None")).checked).toBe(true);
-    expect(screen.getByText("In the clear, not encrypted.")).toBeTruthy();
+    expect(screen.getByText(/^In the clear, not encrypted\./)).toBeTruthy();
     expect((await field("User name")).value).toBe("");
     expect((await field("Timeout")).value).toBe("10");
     expect((await field("Sender address")).value).toBe("Wiki <wiki@localhost>");

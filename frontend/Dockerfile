@@ -8,7 +8,7 @@
 # It runs as the user 1000 (the base image's `node`) and writes to one place only: /app/.next/cache. With a
 # read-only file system, give it temporary space there.
 
-FROM node:24.23.0-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f AS base
+FROM node:24.24.0-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 AS base
 ENV NEXT_TELEMETRY_DISABLED=1
 
 

@@ -135,10 +135,12 @@ SECRETS = tuple(f"WIKI_{name.upper()}" for name in SECRET_SETTINGS)
 # The API container's environment, run from the repository's root: where the installation's configuration is read.
 DEFAULT_ENVIRONMENT = "docker compose --env-file production.env -f compose.production.yaml exec -T api env"
 # The local runtime's models with their digests, asked from the API container, the runtime being on the internal
-# network only.
+# network only. It answers there over TLS alone, at https://ollama, checked by the installation's internal authority,
+# whose certificate the API container holds (docs/adr/0030).
 DEFAULT_OLLAMA_TAGS = (
     "docker compose --env-file production.env -f compose.production.yaml exec -T api python -c "
-    "\"import urllib.request; print(urllib.request.urlopen('http://ollama:11434/api/tags').read().decode())\""
+    "\"import ssl, urllib.request; print(urllib.request.urlopen('https://ollama/api/tags', "
+    "context=ssl.create_default_context(cafile='/run/secrets/internal_ca')).read().decode())\""
 )
 
 

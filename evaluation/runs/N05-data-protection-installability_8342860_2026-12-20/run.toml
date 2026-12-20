@@ -1,0 +1,30 @@
+run = "N05-data-protection-installability"
+commit = "8342860"          # the head when the ticket began; the wiki's code is unchanged since e6a5330. Harness commits during the ticket: 0dda493 and the one that adds evaluation/verification/n05/
+date = "2026-12-20"
+build = "normal build (content scan on, malware scan on, no setting for tests)"
+
+[part_a]
+installation = "project wikiverify as N04 left it: fresh, blocks 0, 2-6 of nfr-environment.md without the GPU overlay (env.sh of N04's folder)"
+compose = "env PROXY_SUBNET=192.168.255.240/29 WIKI_PROVIDERS_FILE=./evaluation/verification/nfr-providers.toml docker compose -p wikiverify --env-file production.env -f compose.production.yaml -f compose.demo.yaml"
+person = "n04.member@kestrava.example (N04's member): editor of Kestrava office, made a viewer of a second hub (Kestrava finance) by nfr_n05.py prepare"
+command = ".venv/bin/python evaluation/verification/nfr_n05.py --out <this folder> --ca-file var/wikiverify-root.crt --member-file <N04's setup.json> prepare | export | pseudonymise"
+
+[part_b_virtual_machine]
+host = "Ubuntu Server 24.04.5 cloud image as published (noble-server-cloudimg-amd64.img, SHA-256 in clean-host/work/cloud-image.sha256), kernel 6.8.0-155, qemu-system-x86_64 with KVM run from a container (evaluation/verification/n05/vmhost), 16 processors, 18 GB, 90 GB disk, no GPU, address 10.77.0.2 on a bridge of its own"
+prerequisites = "Docker 29.10.2, Compose v5.8.1 (Docker's apt repository), GNU Make 4.3"
+repository = "git clone -b verification of a bundle of this repository, head 0dda493; nothing else from this computer"
+guide = "guides/operator-guide.md sections 2 and 3, typed word for word; transcript clean-host/work/guide-transcript.log"
+compose = "docker compose --env-file production.env -f compose.production.yaml (project wiki, through make secrets | models | setup | admin | up)"
+settings_beyond_the_guide = "providers.toml: https://ollama, https://reranking, https://checking; production.env: RERANKING_MEMORY=12g, CHECKING_MEMORY=4g; database volume made anew once; relevance limit 0.0006, checking limit 0.1543 entered as system administrator"
+gpu = "none"
+
+[part_b_container]
+host = "ubuntu:24.04, privileged, Docker installed inside by Docker's instructions; evaluation/verification/n05/clean-host-container.sh nogpu (the trial of the command prepared for the GPU clause), three runs"
+gpu = "none; the with-GPU clause is unchecked: this computer's NVIDIA libraries fail until a reboot"
+
+[models]
+answering = "ollama/qwen3:8b as providers.example.toml registers it (no no_thinking), 100% CPU, context 20596, 8.6 GB"
+embedding = "ollama/bge-m3 (processor)"
+reranking = "BAAI/bge-reranker-v2-m3 (TEI cpu-1.10.1, processor)"
+checking = "MoritzLaurer/mDeBERTa-v3-base-xnli-multilingual-nli-2mil7 (TEI cpu-1.10.1, processor)"
+runtime_image = "ollama/ollama:0.40.24"

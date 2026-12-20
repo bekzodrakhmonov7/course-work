@@ -17,6 +17,8 @@ from tests.api import add_user, signed_in, wiki_client
 async def production(sessions, monkeypatch):
     """The wiki as a production installation builds it."""
     monkeypatch.setenv("WIKI_ENVIRONMENT", "production")
+    # A production installation does not start without its malware scanner (docs/adr/0031); none is asked here.
+    monkeypatch.setenv("WIKI_MALWARE_SCANNER", "clamav:3310")
     get_settings.cache_clear()
     try:
         async with wiki_client(sessions) as client:

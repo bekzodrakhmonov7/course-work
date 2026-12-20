@@ -1,0 +1,6 @@
+#!/bin/sh
+# One command of the guide, typed in the clean host, in the repository's folder once it exists; command and output
+# are appended to work/guide-transcript.log. sh g '<command>'
+D=$(dirname "$0")
+{ printf '\n$ %s\n' "$1"; } >> "$D/work/guide-transcript.log"
+"$D/vm" "cd wiki 2>/dev/null; $1" 2>&1 | tee -a "$D/work/guide-transcript.log"

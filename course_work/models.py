@@ -1263,6 +1263,10 @@ class SecurityEventType(str, enum.Enum):
     usage_viewed = "usage_viewed"
     # A member taking an attachment's bytes as a download; an image shown in a page is not one.
     attachment_downloaded = "attachment_downloaded"
+    # The malware scan (docs/adr/0031): the scanner reported an attachment's bytes, or gave no verdict on them; either
+    # way they were not stored or not handed over.
+    malware_flagged = "malware_flagged"
+    malware_scan_failed = "malware_scan_failed"
     limit_refused = "limit_refused"
     # The data keys (ADR-0026), changed by the operator: a newer key seen when the api starts, and the stored data
     # re-encrypted to the newest.
@@ -1334,3 +1338,15 @@ class SecurityEvent(Base):
 
 for _statement in SECURITY_EVENTS_APPEND_ONLY:
     event.listen(SecurityEvent.__table__, "after_create", DDL(_statement))
+
+
+class UnsentSecurityEvent(Base):
+    """A security event not yet sent to the log destination (GLOSSARY "Log destination", docs/adr/0032): written with
+    its event by `course_work.security_events`, removed by the worker once the destination has taken the event. The
+    event itself is never touched."""
+
+    __tablename__ = "unsent_security_events"
+
+    # The number of the event (`security_events.id`). Not a foreign key: nothing of this table may stand between the
+    # events and the triggers that keep them (docs/adr/0018), which a TRUNCATE of a referenced table would not reach.
+    event_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)

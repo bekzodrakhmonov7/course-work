@@ -1,11 +1,13 @@
 import { expect, test } from "@playwright/test";
 import { Audit } from "./checks";
-import { ANSWER_WAIT_MS, TEST_PAGE, credentials, firefoxInContainer } from "./settings";
+import { ANSWER_WAIT_MS, TEST_PAGE, credentials, edgeInContainer, firefoxInContainer } from "./settings";
 
 /** The browser of each project of playwright.config.ts, as the report names it. */
 const BROWSERS: Record<string, string> = {
   chrome: "Google Chrome",
-  msedge: "Microsoft Edge",
+  msedge: edgeInContainer()
+    ? "Microsoft Edge: the stable Linux build, installed in a container on the same computer"
+    : "Microsoft Edge",
   firefox: firefoxInContainer()
     ? "Firefox: Playwright's Linux build in a container on the same computer"
     : "Firefox (Playwright's build)",

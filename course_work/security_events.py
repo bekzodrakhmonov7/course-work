@@ -4,8 +4,10 @@
 rolls back, and writes the event's line to the application log once it is committed. A refused or failed act whose
 transaction rolls back keeps its event by `record_alone`, which commits it in a session of its own. An event's details
 are a closed set of short values per type, checked here: a count, a flag, a moment, an id or a value of an enumeration
-of the code, or a name from the configuration, never text a user wrote. Nothing removes an event; the database refuses
-to change one (`APPEND_ONLY`).
+of the code, or a name from the configuration or from the malware scanner's signatures, never text a user wrote.
+Nothing removes an event; the database refuses to change one (`APPEND_ONLY`). With each event goes a row that says
+it is not yet sent to the log destination, which the worker removes once it is
+(`course_work.services.log_destination`).
 
 An event's network address is the request's, as the app sees it, unless the caller names one.
 """
@@ -34,6 +36,7 @@ from course_work.models import (
     ModelPolicy,
     QuestionEnd,
     SecurityEvent,
+    UnsentSecurityEvent,
     User,
 )
 from course_work.models import SecurityEventObject as ObjectType
@@ -85,7 +88,7 @@ class Flag:
 
 class Name:
     """The type of a detail that is a name from the configuration or the code: a provider's model, a setting, the
-    class of a refusal. Given as a str."""
+    class of a refusal, a signature of the malware scanner's. Given as a str."""
 
 
 _CHANGED = ("_before", "_after")
@@ -201,6 +204,10 @@ DETAILS: dict[EventType, dict[str, type]] = {
     EventType.usage_viewed: {"from": datetime, "to": datetime},
     # The version by its ids and number, never the file's name.
     EventType.attachment_downloaded: _VERSION,
+    # The scanner's name for what it reported, and what the bytes are: the version handed over or indexed by its ids
+    # and number, an upload by its page alone, for it was not stored.
+    EventType.malware_flagged: {**_VERSION, "signature": Name},
+    EventType.malware_scan_failed: _VERSION,
     # A question too long also gives its length, never its text.
     EventType.limit_refused: {"limit": Limit, "length": int},
     # The operator's: the number of the key, and of the items re-encrypted to it.
@@ -302,6 +309,8 @@ async def record(
         details=_details(event_type, details or {}),
     )
     session.add(event)
+    # Kept with the event until the worker has sent it to the log destination (docs/adr/0032).
+    session.add(UnsentSecurityEvent(event_id=number))
     _pending(session).append((event, "operator" if by_operator else actor.email if actor else actor_email))
 
 

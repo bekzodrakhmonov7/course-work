@@ -49,7 +49,7 @@ export const CRITERIA: Criterion[] = [
     id: "2.4.7",
     name: "Focus Visible",
     category: "focus",
-    script: "the focused element's outline or box-shadow differs from its unfocused state",
+    script: "the outline or box-shadow of the focused element, or of a container around it, differs from its unfocused state",
     byHand: false,
   },
   {

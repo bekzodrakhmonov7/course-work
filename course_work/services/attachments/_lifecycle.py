@@ -21,6 +21,7 @@ from sqlalchemy.orm import aliased, with_expression
 
 from course_work.models import VERSIONS_BEEN_CURRENT, Attachment, AttachmentVersion, IndexingWork, Page, User
 from course_work.services.indexing_queue import make_room
+from course_work.services.malware_scan import Flagged, NoVerdict
 
 from ._limits import attachment_limits
 from ._names import LONGEST_NAME, folded, with_version
@@ -40,6 +41,10 @@ logger = logging.getLogger(__name__)
 NOT_ACCEPTED = f"This type of file is not accepted. Accepted: {', '.join(ACCEPTED_EXTENSIONS)}."
 DOES_NOT_MATCH = "The content of this file does not match its name."
 NAME_NOT_VALID = "This file name is not valid."
+# The two refusals of the malware scan (docs/adr/0031). Neither names what the scanner reported: the security event
+# does.
+MALWARE_FLAGGED = "The malware scan flagged this file, so the wiki refuses it."
+NOT_SCANNED = "This file could not be scanned for malware just now, so the wiki refuses it. Try again later."
 
 _T = TypeVar("_T")
 
@@ -113,6 +118,35 @@ class StorageFailed(AttachmentError):
     """Storage did not do what the operation needed. Nothing was changed."""
 
 
+class RefusedByTheMalwareScan(AttachmentError):
+    """The malware scan did not pass the bytes, so they were not stored, or not handed over (docs/adr/0031).
+
+    `version` is the stored version they are, None for an upload. Whoever answers the refusal records its security
+    event; nothing of the scanner's is in the message.
+    """
+
+    def __init__(self, message: str, version: AttachmentVersion | None):
+        super().__init__(message)
+        self.version_id = version.id if version else None
+        self.version_number = version.version_number if version else None
+        self.attachment_id = version.attachment_id if version else None
+
+
+class MalwareFlagged(RefusedByTheMalwareScan):
+    """The malware scanner reported the bytes, under the name `signature`."""
+
+    def __init__(self, signature: str, version: AttachmentVersion | None = None):
+        super().__init__(MALWARE_FLAGGED, version)
+        self.signature = signature
+
+
+class NotScanned(RefusedByTheMalwareScan):
+    """The malware scanner gave no verdict on the bytes: unscanned, they are refused."""
+
+    def __init__(self, version: AttachmentVersion | None = None):
+        super().__init__(NOT_SCANNED, version)
+
+
 @dataclass(frozen=True)
 class Download:
     """The bytes of one attachment version, with the name and content type to hand them over under."""
@@ -155,6 +189,9 @@ class Attachments:
         the one table of what may be an attachment, and of which of them are
         searchable: the search index asks it (`is_searchable`), and an
         attachment of a type that is not searchable has no passages;
+      - no bytes are stored, and none handed over, that the malware scan has not passed: the storage handed in
+        scans them (`course_work.services.malware_scan`), and what it reports or cannot scan is refused here as
+        `MalwareFlagged` or `NotScanned`, an upload leaving nothing behind (docs/adr/0031);
       - an attachment never exists without its bytes: adding stores the bytes
         before the row, deleting removes the row before the bytes. Bytes may
         outlive their row (they are logged, and nothing refers to them);
@@ -191,7 +228,7 @@ class Attachments:
 
     Dependencies, handed in once:
       session       the request's database session
-      storage       the attachment storage (a `Storage`)
+      storage       the attachment storage (a `Storage`), behind the malware scan where the installation has one
       defer         `defer(func, *args)` runs `await func(*args)` after the
                     response is sent (FastAPI's `background_tasks.add_task`)
       now           the clock indexing work is made due by
@@ -315,7 +352,8 @@ class Attachments:
         extension says (`ContentMismatch`), and a Word, Excel or PowerPoint file
         must not unpack to more than the limit on unpacked size (`TooLarge`),
         checked in that order so that one file gets one reason. The name is
-        never cleaned or replaced.
+        never cleaned or replaced. A file that passes them is scanned for malware
+        as it is stored (`MalwareFlagged`, `NotScanned`).
 
         When the page has an attachment of that name, compared trimmed and
         folded (`folded`), the file becomes its next version, and the attachment
@@ -328,7 +366,7 @@ class Attachments:
         `version_count` is the number of the version this upload created.
 
         The bytes are stored first, under a path of their own. If storage
-        fails, `StorageFailed` is raised and nothing was added; if the rows
+        fails or the malware scan refuses them, nothing was added; if the rows
         then cannot be written, the bytes are erased again and the database's
         error is raised as it is.
         """
@@ -440,6 +478,7 @@ class Attachments:
             lambda storage: storage.download_file(version.storage_path),
             "Failed to retrieve file from storage",
             version.attachment_id,
+            version,
         )
         return Download(
             version_id=version.id,
@@ -501,10 +540,17 @@ class Attachments:
         ask: Callable[[Storage], Awaitable[_T]],
         refusal: str,
         attachment_id: UUID,
+        version: AttachmentVersion | None = None,
     ) -> _T:
-        """What storage answers to `ask`; `StorageFailed(refusal)` if it fails."""
+        """What storage answers to `ask`; `StorageFailed(refusal)` if it fails, and the malware scan's refusal, of
+        `version` when the bytes are a stored one's, if the scan in front of it does not pass the bytes."""
         try:
             return await ask(self._storage)
+        except Flagged as flagged:
+            raise MalwareFlagged(flagged.signature, version) from flagged
+        except NoVerdict as no_verdict:
+            logger.error("Attachments: %s (attachment %s): %s", refusal, attachment_id, no_verdict)
+            raise NotScanned(version) from no_verdict
         except Exception as error:
             logger.error(
                 "Attachments: %s (attachment %s): %s: %s",

@@ -1541,3 +1541,31 @@ def test_passages_and_sentences_given_read_each_answer_of_a_chat_session_of_seve
         ("C04#1", WHO_APPROVES, "session-3"),
     ]
     assert (command.folder / "passages.json").exists() and (command.folder / "sentences_given.json").exists()
+
+
+def test_the_runtimes_models_are_asked_over_tls_checked_by_the_internal_authority(monkeypatch, capsys):
+    """The command `ask` reads the local runtime's models by, as given when none is named: the runtime answers the
+    API container at https://ollama alone, its certificate checked by the internal authority's (docs/adr/0030)."""
+    import shlex
+    import ssl
+    import urllib.request
+
+    from evaluation.harness.asking import DEFAULT_OLLAMA_TAGS
+
+    *command, code = shlex.split(DEFAULT_OLLAMA_TAGS)
+    assert command[-5:] == ["exec", "-T", "api", "python", "-c"]
+    asked = {}
+
+    class Answer:
+        def read(self):
+            return b'{"models": []}'
+
+    def urlopen(address, context=None):
+        asked["address"], asked["context"] = address, context
+        return Answer()
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(ssl, "create_default_context", lambda cafile=None: ("checked by", cafile))
+    exec(code, {})
+    assert asked == {"address": "https://ollama/api/tags", "context": ("checked by", "/run/secrets/internal_ca")}
+    assert capsys.readouterr().out == '{"models": []}\n'

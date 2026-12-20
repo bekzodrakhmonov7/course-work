@@ -9201,6 +9201,8 @@
           "security_events_viewed",
           "usage_viewed",
           "attachment_downloaded",
+          "malware_flagged",
+          "malware_scan_failed",
           "limit_refused",
           "data_key_added",
           "stored_data_re_encrypted"

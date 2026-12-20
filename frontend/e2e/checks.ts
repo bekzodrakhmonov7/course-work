@@ -1,7 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import type { ElementHandle, Locator, Page } from "@playwright/test";
 import { AXE_TAGS, ENABLED_RULES, classifyViolations } from "./criteria";
-import { focusOrderBreaks, indicatorDiffers, type Box, type IndicatorStyle } from "./focus";
+import { CONTAINERS, focusOrderBreaks, indicatorDiffers, type Box, type IndicatorStyle } from "./focus";
 import type { BrowserRun, PageCheck, ScriptCheck } from "./report";
 
 /** How many Tab presses may pass before a control counts as not reached. */
@@ -14,14 +14,15 @@ interface Focused {
   isBody: boolean;
   label: string;
   box: Box;
-  style: IndicatorStyle;
+  /** Of the element, then of its containers outwards. */
+  style: IndicatorStyle[];
   inViewport: boolean;
   topmost: boolean;
 }
 
 /** In the page: the focused element as the checks need it; `isBody` when nothing has focus. */
 async function measure(handle: ElementHandle): Promise<Focused> {
-  return handle.evaluate(async (el: Element) => {
+  return handle.evaluate(async (el: Element, containers: number) => {
     const isBody = el === document.body || el === document.documentElement;
     await Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished.catch(() => undefined)));
     const r = el.getBoundingClientRect();
@@ -32,7 +33,12 @@ async function measure(handle: ElementHandle): Promise<Focused> {
       dx += a.scrollLeft;
       dy += a.scrollTop;
     }
-    const s = getComputedStyle(el);
+    const around: Element[] = [el];
+    for (let a = el.parentElement; a && a !== document.body && around.length <= containers; a = a.parentElement) around.push(a);
+    const indicator = (e: Element) => {
+      const s = getComputedStyle(e);
+      return { outlineStyle: s.outlineStyle, outlineWidth: s.outlineWidth, outlineColor: s.outlineColor, boxShadow: s.boxShadow };
+    };
     const cx = r.left + r.width / 2;
     const cy = r.top + r.height / 2;
     const hit = document.elementFromPoint(cx, cy);
@@ -42,21 +48,25 @@ async function measure(handle: ElementHandle): Promise<Focused> {
       isBody,
       label: `${el.tagName.toLowerCase()} "${name}"`,
       box: { label: name, left: r.left + dx, top: r.top + dy, right: r.right + dx, bottom: r.bottom + dy },
-      style: { outlineStyle: s.outlineStyle, outlineWidth: s.outlineWidth, outlineColor: s.outlineColor, boxShadow: s.boxShadow },
+      style: around.map(indicator),
       inViewport: r.top >= 0 && r.left >= 0 && r.bottom <= window.innerHeight && r.right <= window.innerWidth,
       topmost: hit !== null && (hit === el || el.contains(hit)),
     };
-  });
+  }, CONTAINERS);
 }
 
-async function unfocusedStyle(handle: ElementHandle): Promise<IndicatorStyle | null> {
+async function unfocusedStyle(handle: ElementHandle): Promise<IndicatorStyle[] | null> {
   return handle
-    .evaluate(async (el: Element) => {
+    .evaluate(async (el: Element, containers: number) => {
       if (!el.isConnected) return null;
       await Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished.catch(() => undefined)));
-      const s = getComputedStyle(el);
-      return { outlineStyle: s.outlineStyle, outlineWidth: s.outlineWidth, outlineColor: s.outlineColor, boxShadow: s.boxShadow };
-    })
+      const around: Element[] = [el];
+      for (let a = el.parentElement; a && a !== document.body && around.length <= containers; a = a.parentElement) around.push(a);
+      return around.map((e) => {
+        const s = getComputedStyle(e);
+        return { outlineStyle: s.outlineStyle, outlineWidth: s.outlineWidth, outlineColor: s.outlineColor, boxShadow: s.boxShadow };
+      });
+    }, CONTAINERS)
     .catch(() => null);
 }
 

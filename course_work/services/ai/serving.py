@@ -7,6 +7,7 @@ same. Each kind lists its models its own way.
 
 import httpx
 
+from .internal_authority import verification
 from .providers import KINDS, Provider
 
 TIMEOUT_SECONDS = 5.0
@@ -24,7 +25,9 @@ class ModelAsker:
     async def warning(self, provider: Provider, model: str, key: str | None) -> str | None:
         """None when `provider` lists `model`; otherwise the warning that says it does not, or could not be asked."""
         try:
-            async with httpx.AsyncClient(transport=self._transport, timeout=TIMEOUT_SECONDS) as client:
+            async with httpx.AsyncClient(
+                transport=self._transport, timeout=TIMEOUT_SECONDS, verify=verification()
+            ) as client:
                 served = await _served(client, provider, key)
         except (httpx.HTTPError, ValueError, KeyError, TypeError) as error:
             return (

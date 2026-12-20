@@ -1,0 +1,24 @@
+# The TLS front of a service that speaks only plain HTTP (the web client, the local model runtime, the two TEI
+# services): in the service's own container, beside it, started by behind-tls.sh. The service listens on the
+# container's loopback address, which no other container reaches; the front listens on 443 with the service's
+# certificate, issued by the installation's internal authority (`make secrets`), and passes every request on as it is
+# written. Port 443 speaks TLS only: a plain HTTP request to it gets no answer of the service's, and nothing listens
+# on 80. docs/adr/0030.
+
+{
+	admin off
+	auto_https off
+	persist_config off
+	skip_install_trust
+}
+
+:443 {
+	tls /run/secrets/internal_certificate /run/secrets/internal_key
+
+	reverse_proxy 127.0.0.1:{$SERVICE_PORT} {
+		# The name the service is asked under: the one the request names, or the one the service answers to.
+		header_up Host {$SERVICE_HOST}
+		# A streamed answer arrives word by word.
+		flush_interval -1
+	}
+}

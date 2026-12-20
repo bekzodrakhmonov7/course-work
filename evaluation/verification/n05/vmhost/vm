@@ -1,0 +1,3 @@
+#!/bin/sh
+# Runs a command in the clean host (the virtual machine), as its user `ubuntu`: sh vm '<command>'
+exec docker exec -i n05-vmhost ssh -q -i /vm/id_ed25519 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ServerAliveInterval=30 ubuntu@10.77.0.2 "$@"

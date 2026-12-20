@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
+from evaluation.harness.api import ApiError
 from evaluation.harness.fixture import Account, Fixture, Hub, Item, Version
 from evaluation.harness.generated_text import FIRST_NAMES, LAST_NAMES, TEAMS, Text
 from evaluation.harness.loader import Loader
@@ -155,6 +156,10 @@ class VolumeLoader(Loader):
 
       seconds_to_save   until the last save was answered
       seconds_to_index  until the installation's indexing overview showed no version of the volume's hubs waiting
+                        (with the content scan on: every version scanned, and held or current)
+      seconds_to_current  until every held version was approved and every version of the volume was current
+
+    A hub may have 100 versions waiting to be indexed: a save refused by that limit is sent again until there is room.
     """
 
     def __init__(self, volume: Volume, *, clock: Callable[[], float] = time.monotonic, **kwargs) -> None:
@@ -192,14 +197,30 @@ class VolumeLoader(Loader):
     def _save_page(self, step: Step) -> None:
         if self.started is None:
             self._mark("first_save")
-        super()._save_page(step)
+        self._with_room(super()._save_page, step)
         self._mark("last_save")
 
     def _upload(self, step: Step) -> None:
         if self.started is None:
             self._mark("first_save")
-        super()._upload(step)
+        self._with_room(super()._upload, step)
         self._mark("last_save")
+
+    def _with_room(self, save: Callable[[Step], None], step: Step) -> None:
+        told = False
+        while True:
+            try:
+                return save(step)
+            except ApiError as refused:
+                if refused.status != 429 or '"indexing_queue"' not in refused.body.replace(" ", ""):
+                    raise
+                if not told:
+                    self._log("     the hub's indexing queue is full: the save is sent again until there is room")
+                    told = True
+
+    def _approve_held(self, step: Step) -> None:
+        super()._approve_held(step)
+        self._mark("current")
 
     def _wait(self, step: Step) -> None:
         hubs = set(self.hub_ids.values())
@@ -246,7 +267,7 @@ class VolumeLoader(Loader):
             "# seconds from the start of the first save",
             "[indexing]",
         ]
-        names = {"last_save": "seconds_to_save", "indexed": "seconds_to_index"}
+        names = {"last_save": "seconds_to_save", "indexed": "seconds_to_index", "current": "seconds_to_current"}
         lines += [f"{names[key]} = {round(value, 1)}" for key, value in self.times.items() if key in names]
         lines += [f"{key}_at = {json.dumps(value)}" for key, value in self.wall.items()]
         (self.run_folder / "volume.toml").write_text("\n".join(lines) + "\n", encoding="utf-8")

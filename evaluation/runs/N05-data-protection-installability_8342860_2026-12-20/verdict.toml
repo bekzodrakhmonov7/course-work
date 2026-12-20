@@ -1,0 +1,113 @@
+ticket = "N05"
+
+[[criterion]]
+id = "N05-C1"
+nfr = ["NFR-10"]
+hard = false
+result = "not met"
+text = "\"export complete\""
+evidence = "The person's own export against the database, per kind of Table 4: account 1/1, memberships 2/2 (two hubs), chats 6/6, chat messages 20/20, question records 10/10, page versions 3/3, attachment versions 1/1; sessions 0 of 11: the export has no place for them. Ids of memberships, records and versions equal. By the README's own list (no sessions): complete. `data/export-compared.json`, `export-own.json`"
+
+[[criterion]]
+id = "N05-C2"
+nfr = ["NFR-10"]
+hard = false
+result = "met"
+text = "\"name and e-mail removed from the account\""
+evidence = "Account after: \"Former user d51657ab\", `former-user-<id>@pseudonymised.example`, inactive; 11 sessions → 0, the open session 401; asked again: the same pseudonym; asked by the member: 403. `data/pseudonymise.json`"
+
+[[criterion]]
+id = "N05-C3"
+nfr = ["NFR-10"]
+hard = false
+result = "met"
+text = "name and e-mail \"nowhere else left\" (ticket: every table, the attachment store, what the API shows)"
+evidence = "Before: e-mail in `users`, `invitations`; name in `users`; both in the API's account, 21 security events, 3 versions. After: 0 hits of e-mail, its part before @, name and first name in 43 tables (each row as JSON), the attachment store (names, metadata, bytes) and the API's lists; these show the pseudonym (security events 22, versions 3, members of both hubs). Question records name no asker, before or after (`asker_id` points at the account). 14 existing tests pass (`data/existing-tests.txt`). `data/pseudonymise.json`, `api-shows-*.json`"
+
+[[criterion]]
+id = "N05-C4"
+nfr = ["NFR-10"]
+hard = false
+result = "not met"
+text = "\"personal data are held only in accounts, sessions, memberships, chats, records and version authorship\" (Table 4)"
+evidence = "The API's process log names the person by e-mail beside the account's id in every security-event line: 23 lines with the member's address, still there after pseudonymisation (F-A2). In the database also: invitations, failed sign-ins, security events (actor, address typed, source address), password resets, AI-notice acknowledgment (F-A4). `data/logs/api.log`"
+
+[[criterion]]
+id = "N05-C5"
+nfr = ["NFR-10"]
+hard = false
+result = "met"
+text = "\"removed after the retention period (SR-15)\" (Table 4)"
+evidence = "Cited, not run again: V06-C5 met (\"the retention job deletes only question records older than the retention period\", `V06-records_744a2c8_2026-12-16/p5-retention.txt`). Expired sessions are deleted (`services/sessions.py:41`). Chat messages have no period (F-A3)"
+
+[[criterion]]
+id = "N05-C6"
+nfr = ["NFR-10"]
+hard = false
+result = "met"
+text = "\"hubs with employees' personal data are 'local only' or use only the cloud providers that the system administrator has registered (SR-08)\" (Table 4)"
+evidence = "Cited: V05-C1 (hard) met, 0 requests to the cloud provider from a \"local only\" hub, embedding included; V05-C3 met. V05-C4 (registration without the recorded agreement) is not met there and stays SR-08's"
+
+[[criterion]]
+id = "N05-C7"
+nfr = ["NFR-09"]
+hard = false
+result = "not met"
+text = "\"installation from the developer guide on a clean Linux x86-64 host ... without a GPU\""
+evidence = "`guides/operator-guide.md` sections 2–3 typed word for word: six places where it fails or lacks a step (F-B1, B2, B4, B5, B6, B7), and the guide is not in the repository (F-B0). `clean-host/work/guide-transcript.log`"
+
+[[criterion]]
+id = "N05-C8"
+nfr = ["NFR-09"]
+hard = false
+result = "not met"
+text = "\"all services start\""
+evidence = "With the limits the repository ships: `make up` ends \"Healthy\" in 74 s, then `checking` (2g) and `reranking` (4g) are killed for memory again and again: 11 and 10 restarts within 3.5 min. With `RERANKING_MEMORY=12g`, `CHECKING_MEMORY=4g`: 10 services running, 0 restarts, `tls-front` ended 0. `work/08-crash-loop.txt`, `12-after-memory-2.txt`, `22-host-checks.txt`"
+
+[[criterion]]
+id = "N05-C9"
+nfr = ["NFR-09"]
+hard = false
+result = "met"
+text = "\"only the reverse proxy is reachable from outside (ports 80 and 443)\""
+evidence = "nmap from outside the host, TCP 1–65535: open 80, 443 and 22 (the host's own ssh, there before the installation); 65,532 closed. `ss -ltnup`: nothing else beyond the loopback. Only `wiki-proxy-1` publishes ports (80, 443). Container host (no ssh): 80 and 443 only. `work/23-nmap-tcp.txt`, `22-host-checks.txt`, `26-live-checks.txt`"
+
+[[criterion]]
+id = "N05-C10"
+nfr = ["NFR-09"]
+hard = false
+result = "met"
+text = "\"secrets exist only as files\""
+evidence = "33 values of 15 secret files: 0 in `docker inspect` of 11 containers (environment and whole output), 0 in the Compose configuration, `production.env`, `providers.toml`, 0 in the file system, history and configuration of the 7 images; control: found in `/run/secrets` (9 lines). `work/22-host-checks.txt` §4"
+
+[[criterion]]
+id = "N05-C11"
+nfr = ["NFR-09"]
+hard = false
+result = "met"
+text = "\"a question is answered by the local model\" (without a GPU)"
+evidence = "After the steps of C7: \"The replacement costs 12 euros.\" with its quote, `ollama/qwen3:8b`, on premises, `100% CPU`, 34.8 s (first sentence 34.1 s; page indexed in 142 s). Container host: 27.8 s. `work/20-question.json`, `20-ollama-ps.txt`, `21-question-records.txt`"
+
+[[criterion]]
+id = "N05-C12"
+nfr = ["NFR-09"]
+hard = false
+result = "met"
+text = "\"with every cloud provider disabled\" / \"no function needs an external cloud service\" (Table 4)"
+evidence = "The guide's default registers 0 cloud providers, 0 key files. Capture on the host's only link during the answered question (3 min 20 s): 0 packets sent by the host, 0 DNS lookups (control: a lookup and a request made on purpose are seen). No provider's name among the 40 DNS names of the whole installation. Container host: 187 packets, all to the asking computer. `work/24-capture-summary.txt`, `25-dns-names-asked.txt`"
+
+[[criterion]]
+id = "N05-C13"
+nfr = ["NFR-09"]
+hard = false
+result = "met"
+text = "\"Installed with Docker Compose on one Linux server ... configured through settings read at start-up\" (Table 4)"
+evidence = "One Compose project on one host; `production.env` is read at `make up` (the two memory limits took effect at the next `make up`); `providers.toml` at the first start only (F-B6). `work/27-state-at-end.txt`"
+
+[[criterion]]
+id = "N05-C14"
+nfr = ["NFR-09"]
+hard = false
+result = "unchecked"
+text = "\"installation ... on a clean Linux x86-64 host with ... a GPU\": all services start, a question is answered by the local model"
+evidence = "This computer's GPU fails until a reboot: `nvidia-smi`: \"Driver/library version mismatch\"; a container with `--gpus all`: `libEGL_nvidia.so.620.73.04: no such file`. Prepared: one command (below)"

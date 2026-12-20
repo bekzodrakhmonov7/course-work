@@ -1,31 +1,52 @@
 # The whole wiki, as it is installed: the reverse proxy (Caddy), the web client, the API, the indexing worker, the
-# database (PostgreSQL 18 with pgvector), the local model runtime (Ollama), and the reranking model and the checking
-# model (two TEI services). Started through the Makefile:
+# database (PostgreSQL 18 with pgvector), the local model runtime (Ollama), the reranking model and the checking
+# model (two TEI services), and the malware scanner (ClamAV) with the container that fetches its signatures. Started
+# through the Makefile:
 #
 #   make secrets   every secret file, with random values (./secrets)
 #   make models    the default models, fetched into the local runtime's volume, and the two TEI services' models
 #   make setup     the database accounts and the migrations
 #   make admin     the first system administrator
-#   make up        the eight containers; the wiki is at https://localhost, or https://$WIKI_DOMAIN
+#   make up        the ten containers; the wiki is at https://localhost, or https://$WIKI_DOMAIN
 #
 # Only the reverse proxy is reached from outside, on ports 80 and 443. The network `internal` has no way out and holds
-# every container; `outside` has one and holds only the reverse proxy, the API and the worker (cloud providers, the
-# mail server). The reverse proxy reaches the API on `proxy-api`, which holds the two alone. A secret is a file under
-# ./secrets, given to the containers named here and to no other, and never an environment variable. Ordinary settings
-# are in production.env (production.env.example), which holds no secret.
+# every container but the one that fetches the scanner's signatures, alone on a network of its own with a way out;
+# `outside` has one and holds only the reverse proxy, the API and the worker (cloud providers, the mail server). The
+# reverse proxy reaches the API on `proxy-api`, which holds the two alone. A secret is a file under ./secrets, given
+# to the containers named here and to no other, and never an environment variable. Ordinary settings are in
+# production.env (production.env.example), which holds no secret.
+#
+# Between the containers every HTTP request is over TLS, the answering service checked by a certificate of the
+# installation's internal authority (`make secrets`, docs/adr/0030): the reverse proxy to the API and to the web
+# client, the API and the worker to the local model runtime and to the two TEI services. The API ends TLS itself; the
+# other four speak only plain HTTP, so each listens on its own loopback address, behind a TLS front in its own
+# container (tls-front/). None of the five answers another container in plain HTTP.
 #
 # No container may gain privileges and each has limits of memory, processor and processes, changed in production.env
 # by <SERVICE>_MEMORY, <SERVICE>_CPUS and <SERVICE>_PIDS. The wiki's own containers (the web client and those of the
 # Python image) also run as a user other than root (all but the fetching of the TEI models, run once), on a read-only
-# file system with temporary space in memory where they write, with every capability dropped; the reverse proxy, the database and the runtime otherwise run as their
+# file system with temporary space in memory where they write, with every capability dropped, and so do the malware
+# scanner and the fetching of its signatures; the reverse proxy, the database and the runtime otherwise run as their
 # images ship them. tests/test_deployment.py keeps these rules.
 #
 # The project has a name of its own, so on one machine it shares no volume with the development project
 # (compose.development.yaml).
 name: wiki
 
+# Where a container's output goes, the only place its log is kept: Docker's json-file driver, in files of the server
+# under Docker's data, bounded. A full file is closed and a new one begun, and the oldest goes once there are
+# LOG_MAX_FILES; so a container keeps at most LOG_MAX_SIZE times LOG_MAX_FILES of its output (production.env). The
+# log inventory (docs/log-inventory.md) names every service here; tests/test_log_inventory.py keeps the two together.
+x-bounded-log: &bounded-log
+  driver: json-file
+  options:
+    max-size: ${LOG_MAX_SIZE:-10m}
+    max-file: "${LOG_MAX_FILES:-5}"
+
+# Every service takes this, alone or through the two below, so every container's log is the bounded one.
 x-may-not-gain-privileges: &may-not-gain-privileges
   security_opt: ["no-new-privileges:true"]
+  logging: *bounded-log
 
 # The rules of the wiki's own containers, beside their user and the places they write to.
 x-own-container: &own-container
@@ -58,11 +79,29 @@ x-backend-environment: &backend-environment
   WIKI_PUBLIC_URL: https://${WIKI_DOMAIN:-localhost}
   WIKI_CORS_ORIGINS: https://${WIKI_DOMAIN:-localhost}
   WIKI_PROVIDERS_FILE: /app/providers.toml
+  # The malware scanner every attachment passes before it is stored or handed over (docs/adr/0031): the service
+  # `clamav` below. Set here and not in production.env, so that an installation cannot be started without it.
+  WIKI_MALWARE_SCANNER: clamav:3310
 
 # The data keys (ADR-0026), given only to the containers that encrypt or decrypt with them: the API and the worker,
 # which do not start without them. The commands run in the API's container (`exec api`) have them too.
 x-data-keys: &data-keys
   WIKI_DATA_KEYS_FILE: /run/secrets/data_keys
+
+# What every container that connects to the database is told (ADR-0029): only over TLS, and only to the server that
+# shows the database's certificate under the name asked for. The wiki's own connections (asyncpg) and PostgreSQL's
+# commands (pg_dump, pg_restore) both read these; the database refuses a connection without TLS (pg_hba.conf).
+x-database-tls: &database-tls
+  PGSSLMODE: verify-full
+  PGSSLROOTCERT: /run/secrets/postgres_certificate
+
+# What a service that speaks only plain HTTP waits for: its TLS front (tls-front/), put into the volume `tls-front` by
+# the container of that name before the service starts. The service starts as `behind-tls.sh <its port> <its
+# command>`, with its certificate and key at /run/secrets/internal_certificate and /run/secrets/internal_key.
+x-behind-tls: &behind-tls
+  tls-front:
+    condition: service_completed_successfully
+    restart: true
 
 services:
   # Ends HTTPS and is the only container with published ports. Port 80 only redirects. What is under /api/ goes to
@@ -76,6 +115,8 @@ services:
     pids_limit: ${PROXY_PIDS:-128}
     environment:
       WIKI_DOMAIN: ${WIKI_DOMAIN:-localhost}
+      # Where the certificate comes from: public (ACME), internal or files (README, "The certificate").
+      WIKI_CERTIFICATE: ${WIKI_CERTIFICATE:-public}
     ports:
       - "80:80"
       - "443:443"
@@ -83,37 +124,57 @@ services:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       # Empty unless the certificate is supplied as files (README, "The certificate").
       - ./certificates:/certificates:ro
-      # Its internal authority and the certificates it issued, and the configuration it keeps for itself.
+      # The certificates it was issued or issued itself, its internal authority, and what it keeps for itself.
       - caddy-data:/data
       - caddy-config:/config
     networks: [internal, outside, proxy-api]
     depends_on: [web, api]
+    # The internal authority's certificate, by which it checks the API and the web client (Caddyfile).
+    secrets: [internal_ca]
 
-  # Holds no secret and no setting: the API's address is built in as the relative /api.
+  # Holds no setting: the API's address is built in as the relative /api. Its server speaks only plain HTTP, so it
+  # listens on the loopback address, behind its TLS front, which answers the reverse proxy on 443 with the web
+  # client's certificate; that and its key are its only secrets.
   web:
     <<: *own-container
     image: wiki-web
     build: frontend
     restart: unless-stopped
-    # The user of the image; it writes only its cache of optimised images.
+    # The user of the image; it writes only its cache of optimised images, and its TLS front a folder of its own.
     user: "1000:1000"
-    tmpfs: ["/app/.next/cache:uid=1000,gid=1000,mode=0700"]
+    tmpfs: ["/app/.next/cache:uid=1000,gid=1000,mode=0700", "/tmp/tls-front:uid=1000,gid=1000,mode=0700"]
     mem_limit: ${WEB_MEMORY:-512m}
     cpus: ${WEB_CPUS:-1}
     pids_limit: ${WEB_PIDS:-128}
+    entrypoint: [/tls-front/behind-tls.sh, "3000", node, server.js]
+    environment:
+      HOSTNAME: 127.0.0.1
+    volumes:
+      - tls-front:/tls-front:ro
+    secrets:
+      - source: internal_web_certificate
+        target: internal_certificate
+      - source: internal_web_key
+        target: internal_key
     networks: [internal]
+    depends_on: *behind-tls
 
   api:
     <<: *backend
     restart: unless-stopped
     environment:
-      <<: [*backend-environment, *data-keys]
+      <<: [*backend-environment, *data-keys, *database-tls]
       WIKI_DATABASE_URL_FILE: /run/secrets/database_url_api
       # The address a request came from is the one the reverse proxy reports, and only the reverse proxy is
       # believed: a request from another container's address counts as that container's, whatever it says of
       # itself. Sign-in lockout and the limits of requests count by this address.
       FORWARDED_ALLOW_IPS: &proxy-subnet ${PROXY_SUBNET:-192.168.255.248/29}
-    secrets: [data_keys, database_url_api, provider_keys]
+      # The API answers over TLS only, with its own certificate; a plain HTTP request to its port is not answered.
+      UVICORN_SSL_CERTFILE: /run/secrets/internal_api_certificate
+      UVICORN_SSL_KEYFILE: /run/secrets/internal_api_key
+      # The internal authority's certificate, by which the runtime and the two TEI services are checked.
+      WIKI_INTERNAL_CA_FILE: /run/secrets/internal_ca
+    secrets: [data_keys, database_url_api, provider_keys, postgres_certificate, internal_ca, internal_api_certificate, internal_api_key]
     volumes:
       - *providers-file
       - attachments:/var/lib/wiki/attachments
@@ -128,7 +189,14 @@ services:
       postgres:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
+      test:
+        - CMD
+        - python
+        - -c
+        - |
+          import ssl, urllib.request
+          authority = ssl.create_default_context(cafile='/run/secrets/internal_ca')
+          urllib.request.urlopen('https://127.0.0.1:8000/health', context=authority)
       interval: 10s
       timeout: 5s
       retries: 12
@@ -143,10 +211,20 @@ services:
     # The document converter's models take some 130 threads.
     pids_limit: ${WORKER_PIDS:-512}
     environment:
-      <<: [*backend-environment, *data-keys]
+      <<: [*backend-environment, *data-keys, *database-tls]
       WIKI_WORKER_DATABASE_URL_FILE: /run/secrets/database_url_worker
       WIKI_EXPIRER_DATABASE_URL_FILE: /run/secrets/database_url_expirer
-    secrets: [data_keys, database_url_worker, database_url_expirer, provider_keys]
+      WIKI_INTERNAL_CA_FILE: /run/secrets/internal_ca
+      # Where the worker sends the security events is WIKI_LOG_DESTINATION_HOST of production.env (docs/adr/0032).
+      WIKI_LOG_DESTINATION_FOLDER: /run/secrets/log_destination
+    secrets:
+      - data_keys
+      - database_url_worker
+      - database_url_expirer
+      - provider_keys
+      - postgres_certificate
+      - internal_ca
+      - log_destination
     volumes:
       - *providers-file
       # The worker reads attachments and never writes them.
@@ -156,20 +234,74 @@ services:
       postgres:
         condition: service_healthy
 
+  # The log shipper (Fluent Bit, log-shipper.yaml; docs/adr/0032): sends the process logs of this project's containers
+  # to the log destination, over TLS, proving itself with the client certificate. Started by `make up` only where
+  # WIKI_LOG_DESTINATION_HOST is set in production.env. It reads the files Docker writes the containers' logs to, which
+  # are root's, so it runs as root, with no capability, on a read-only file system, and is given no socket of Docker.
+  # It is alone on its network: it reaches the log destination and no container of the wiki.
+  log-shipper:
+    <<: *own-container
+    image: fluent/fluent-bit:5.2.2
+    profiles: [logs]
+    restart: unless-stopped
+    user: "0:0"
+    command: ["-c", "/fluent-bit/etc/log-shipper.yaml"]
+    mem_limit: ${LOG_SHIPPER_MEMORY:-128m}
+    cpus: ${LOG_SHIPPER_CPUS:-0.25}
+    pids_limit: ${LOG_SHIPPER_PIDS:-64}
+    environment:
+      WIKI_PROJECT: ${COMPOSE_PROJECT_NAME}
+      WIKI_DOMAIN: ${WIKI_DOMAIN:-localhost}
+      WIKI_LOG_DESTINATION_HOST: ${WIKI_LOG_DESTINATION_HOST:-}
+      WIKI_LOG_DESTINATION_PORT: ${WIKI_LOG_DESTINATION_PORT:-6514}
+    secrets: [log_destination]
+    volumes:
+      - ./log-shipper.yaml:/fluent-bit/etc/log-shipper.yaml:ro
+      # Where Docker keeps each container's log file and description; DOCKER_CONTAINERS names another place.
+      - ${DOCKER_CONTAINERS:-/var/lib/docker/containers}:/var/lib/docker/containers:ro
+      # What is read and not yet sent, and how far each file was read.
+      - log-shipper-state:/state
+    networks: [logs]
+
   # Publishes no port: only the containers on `internal` reach it. Its superuser's password is a file; the wiki's
-  # own accounts are made by `make setup`.
+  # own accounts are made by `make setup`. It takes connections over TLS only (ADR-0029): TLS is on, with the
+  # certificate and key of `make secrets`, and pg_hba.conf refuses whatever comes without it. Both are told on the
+  # command, so they hold whatever the data volume's own configuration says: for a new installation and for one
+  # upgraded. PostgreSQL takes a private key only from a file of its own user's, so the key is first copied, by root,
+  # into memory as that user's; then the image starts as it always does.
   postgres:
     <<: *may-not-gain-privileges
     image: pgvector/pgvector:0.8.7-pg18
     restart: unless-stopped
+    entrypoint:
+      - /bin/sh
+      - -euc
+      - |
+        install -o postgres -g postgres -m 600 /run/secrets/postgres_key /run/postgres-tls/key
+        exec docker-entrypoint.sh "$$@"
+      - postgres-over-tls
+    command:
+      - postgres
+      - -c
+      - ssl=on
+      - -c
+      - ssl_cert_file=/run/secrets/postgres_certificate
+      - -c
+      - ssl_key_file=/run/postgres-tls/key
+      - -c
+      - ssl_min_protocol_version=TLSv1.3
+      - -c
+      - hba_file=/etc/postgresql/pg_hba.conf
+    tmpfs: [/run/postgres-tls]
     mem_limit: ${POSTGRES_MEMORY:-2g}
     cpus: ${POSTGRES_CPUS:-2}
     pids_limit: ${POSTGRES_PIDS:-256}
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
-    secrets: [postgres_password]
+    secrets: [postgres_password, postgres_certificate, postgres_key]
     volumes:
+      - ./pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
       # From PostgreSQL 18 the image keeps its data in /var/lib/postgresql/18/docker and declares the volume one
       # level up.
       - postgres-data:/var/lib/postgresql
@@ -180,26 +312,51 @@ services:
       timeout: 3s
       retries: 10
 
-  # The on-premises provider of models, reached as http://ollama:11434 (the address providers.toml gives it). On
-  # `internal` only: whatever it does, it opens no connection to the outside.
+  # The on-premises provider of models, reached as https://ollama (the address providers.toml gives it). On
+  # `internal` only: whatever it does, it opens no connection to the outside. The runtime speaks only plain HTTP, so
+  # it listens on the loopback address (11434), behind its TLS front on 443, which asks it under the name the runtime
+  # answers to there.
   ollama:
     <<: *may-not-gain-privileges
-    image: &ollama-image ollama/ollama:0.40.21
+    image: &ollama-image ollama/ollama:0.40.24
     restart: unless-stopped
     mem_limit: ${OLLAMA_MEMORY:-12g}
     cpus: ${OLLAMA_CPUS:-8}
     pids_limit: ${OLLAMA_PIDS:-512}
+    entrypoint: [/tls-front/behind-tls.sh, "11434", ollama, serve]
+    environment:
+      OLLAMA_HOST: 127.0.0.1:11434
+      SERVICE_HOST: localhost
     volumes:
       - ollama-models:/root/.ollama
+      - tls-front:/tls-front:ro
+    secrets:
+      - source: internal_ollama_certificate
+        target: internal_certificate
+      - source: internal_ollama_key
+        target: internal_key
     networks: [internal]
+    depends_on: *behind-tls
 
   # The reranking model and the checking model, one TEI service each (TEI holds one model), reached as
-  # http://reranking:80 and http://checking:80 (the addresses providers.toml gives them). On `internal` only, like the
+  # https://reranking and https://checking (the addresses providers.toml gives them). On `internal` only, like the
   # runtime: each serves the model fetched by `make models` into `tei-models`, by its folder there, never fetching.
+  # Like the runtime, each listens on the loopback address (80), behind its TLS front on 443.
   reranking:
     <<: *may-not-gain-privileges
     image: &tei-image ${TEI_IMAGE:-ghcr.io/huggingface/text-embeddings-inference:cpu-1.10.1}
     restart: unless-stopped
+    # TEI's image for the processor starts the service itself; its images for a GPU start it through a script that
+    # chooses the build for the GPU found. Whichever the image has is started, on the loopback address.
+    entrypoint: &tei-behind-tls
+      - /tls-front/behind-tls.sh
+      - "80"
+      - /bin/sh
+      - -c
+      - if [ -x /entrypoint.sh ]; then exec /entrypoint.sh "$$@"; else exec text-embeddings-router "$$@"; fi
+      - tei
+      - --hostname
+      - 127.0.0.1
     command: ["--model-id", "/data/${RERANKING_MODEL:-BAAI/bge-reranker-v2-m3}"]
     environment: &tei-environment
       HF_HUB_OFFLINE: "1"
@@ -208,12 +365,20 @@ services:
     pids_limit: ${RERANKING_PIDS:-256}
     volumes:
       - tei-models:/data:ro
+      - tls-front:/tls-front:ro
+    secrets:
+      - source: internal_reranking_certificate
+        target: internal_certificate
+      - source: internal_reranking_key
+        target: internal_key
     networks: [internal]
+    depends_on: *behind-tls
 
   checking:
     <<: *may-not-gain-privileges
     image: *tei-image
     restart: unless-stopped
+    entrypoint: *tei-behind-tls
     command: ["--model-id", "/data/${CHECKING_MODEL:-MoritzLaurer/mDeBERTa-v3-base-xnli-multilingual-nli-2mil7}"]
     environment: *tei-environment
     mem_limit: ${CHECKING_MEMORY:-2g}
@@ -221,7 +386,97 @@ services:
     pids_limit: ${CHECKING_PIDS:-256}
     volumes:
       - tei-models:/data:ro
+      - tls-front:/tls-front:ro
+    secrets:
+      - source: internal_checking_certificate
+        target: internal_certificate
+      - source: internal_checking_key
+        target: internal_key
     networks: [internal]
+    depends_on: *behind-tls
+
+  # Started before the four services that answer behind a TLS front, at every start, and ended at once: it puts the
+  # front, the program of the reverse proxy's own image with tls-front/Caddyfile and tls-front/behind-tls.sh, into the
+  # volume they mount read-only. On no network. The program takes its name only when whole, so a service that is
+  # running keeps the one it started with until it is started again.
+  tls-front:
+    <<: *may-not-gain-privileges
+    image: caddy:2.11.9
+    restart: "no"
+    mem_limit: ${TLS_FRONT_MEMORY:-64m}
+    cpus: ${TLS_FRONT_CPUS:-0.25}
+    pids_limit: ${TLS_FRONT_PIDS:-32}
+    entrypoint:
+      - /bin/sh
+      - -euc
+      - |
+        cp /usr/bin/caddy /tls-front/caddy.new
+        cp /source/Caddyfile /source/behind-tls.sh /tls-front/
+        chmod 755 /tls-front/caddy.new /tls-front/behind-tls.sh
+        chmod 644 /tls-front/Caddyfile
+        mv -f /tls-front/caddy.new /tls-front/caddy
+    volumes:
+      - ./tls-front:/source:ro
+      - tls-front:/tls-front
+    network_mode: none
+
+  # The malware scanner (ClamAV's clamd), reached as clamav:3310 by the API and the worker, which send it the bytes of
+  # every attachment before they are stored, handed over or read for the search index (docs/adr/0031). On `internal`
+  # only: whatever it is sent, it opens no connection to the outside, and it is given neither the attachment files
+  # nor any secret. It runs as the image's user for it, under the rules of the wiki's own containers, keeps what it
+  # scans in memory only, and reads its signatures from the volume `signatures` writes; it waits for the first ones
+  # before it starts, and until it answers no attachment is taken or handed over. Its settings: clamav/clamd.conf.
+  clamav:
+    <<: *own-container
+    # The image without signatures of its own, by its version and by its digest: a tag can be moved, a digest not.
+    image: &clamav-image >-
+      clamav/clamav:1.5.5_base@sha256:ee425afd8686954aa1cb6588d92d38ede7b26323e8a1c16b4a9fa1d05032463a
+    restart: unless-stopped
+    user: "100:101"
+    entrypoint:
+      - /bin/sh
+      - -euc
+      - |
+        until [ -e /var/lib/clamav/main.cvd ] || [ -e /var/lib/clamav/main.cld ]; do sleep 5; done
+        exec clamd --foreground
+    # A file being scanned waits in /tmp and counts towards the container's memory, beside the signatures (1 GB).
+    tmpfs: [/tmp]
+    mem_limit: ${CLAMAV_MEMORY:-3g}
+    cpus: ${CLAMAV_CPUS:-2}
+    pids_limit: ${CLAMAV_PIDS:-128}
+    volumes:
+      - ./clamav/clamd.conf:/etc/clamav/clamd.conf:ro
+      - clamav-signatures:/var/lib/clamav:ro
+    networks: [internal]
+    healthcheck:
+      test: ["CMD-SHELL", "[ \"$$(echo PING | nc -w 3 127.0.0.1 3310)\" = PONG ]"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5m
+
+  # Keeps the scanner's signatures current (ClamAV's freshclam): the same image, asking the ClamAV project's mirror
+  # every hour and writing into the volume the scanner reads. It is the one long-running container that only
+  # fetches: alone on a network with a way out, so no container of the wiki reaches it and the scanner itself never
+  # needs a way out, and it is never sent a file. Its settings: clamav/freshclam.conf.
+  signatures:
+    <<: *own-container
+    image: *clamav-image
+    restart: unless-stopped
+    user: "100:101"
+    entrypoint: ["freshclam", "--daemon", "--foreground", "--stdout"]
+    tmpfs: [/tmp]
+    # It loads each new set of signatures once, to test it, before the scanner is given it.
+    mem_limit: ${SIGNATURES_MEMORY:-2g}
+    cpus: ${SIGNATURES_CPUS:-1}
+    pids_limit: ${SIGNATURES_PIDS:-64}
+    volumes:
+      - ./clamav/freshclam.conf:/etc/clamav/freshclam.conf:ro
+      - clamav-signatures:/var/lib/clamav
+    networks: [signatures]
+    # The image's own check asks for a scanner, which this container does not run.
+    healthcheck:
+      disable: true
 
   # `make models`, run once each and removed; `make up` starts neither. The first prints the names of the default
   # models as the configuration of providers gives them, on no network at all. The second fetches the models it is
@@ -231,7 +486,7 @@ services:
     <<: *backend
     profiles: [models]
     # Only the defaults of the provider that is this project's runtime: another provider's are not fetched into it.
-    command: ["python", "-m", "course_work.default_models", "--local-runtime", "http://ollama:11434"]
+    command: ["python", "-m", "course_work.default_models", "--local-runtime", "https://ollama"]
     environment:
       <<: *backend-environment
     secrets: [provider_keys]
@@ -293,7 +548,7 @@ services:
     profiles: [setup]
     command: ["python", "-m", "course_work.database_accounts"]
     environment:
-      <<: *backend-environment
+      <<: [*backend-environment, *database-tls]
       WIKI_SUPERUSER_DATABASE_URL_FILE: /run/secrets/database_url_superuser
       WIKI_OWNER_DATABASE_URL_FILE: /run/secrets/database_url_owner
       WIKI_DATABASE_URL_FILE: /run/secrets/database_url_api
@@ -305,6 +560,7 @@ services:
       - database_url_api
       - database_url_worker
       - database_url_expirer
+      - postgres_certificate
     networks: [internal]
     depends_on:
       postgres:
@@ -315,9 +571,9 @@ services:
     profiles: [setup]
     command: ["alembic", "upgrade", "head"]
     environment:
-      <<: *backend-environment
+      <<: [*backend-environment, *database-tls]
       WIKI_OWNER_DATABASE_URL_FILE: /run/secrets/database_url_owner
-    secrets: [database_url_owner, provider_keys]
+    secrets: [database_url_owner, provider_keys, postgres_certificate]
     networks: [internal]
     depends_on:
       postgres:
@@ -331,9 +587,9 @@ services:
     profiles: [setup]
     command: ["python", "-m", "course_work.first_system_administrator"]
     environment:
-      <<: *backend-environment
+      <<: [*backend-environment, *database-tls]
       WIKI_DATABASE_URL_FILE: /run/secrets/database_url_api
-    secrets: [database_url_api, provider_keys]
+    secrets: [database_url_api, provider_keys, postgres_certificate]
     volumes:
       - *providers-file
     networks: [internal]
@@ -349,6 +605,9 @@ services:
   backup:
     <<: *backend
     profiles: [backup]
+    # Its standard output is the backup, not a log: Docker keeps no copy of it. What it says goes to the terminal.
+    logging:
+      driver: none
     entrypoint:
       - /bin/bash
       - -euo
@@ -362,7 +621,8 @@ services:
         fi
         pg_dump --format=custom --file=/tmp/database.dump --dbname="$$(cat /run/secrets/database_url_owner)"
         tar --create -C /tmp database.dump -C /var/lib/wiki attachments | age --encrypt --recipients-file "$$recipient"
-    secrets: [backup_recipient, database_url_owner]
+    environment: *database-tls
+    secrets: [backup_recipient, database_url_owner, postgres_certificate]
     volumes:
       - attachments:/var/lib/wiki/attachments:ro
     networks: [internal]
@@ -414,7 +674,8 @@ services:
           || { put_back; refuse "the backup could not be restored; nothing was changed"; }
         rm -rf "$$present"
         echo "restore: the database and the attachments are those of the backup" >&2
-    secrets: [database_url_superuser]
+    environment: *database-tls
+    secrets: [database_url_superuser, postgres_certificate]
     volumes:
       - attachments:/var/lib/wiki/attachments
     networks: [internal]
@@ -435,14 +696,22 @@ networks:
         - subnet: *proxy-subnet
   # The container that fetches the models (`make models`), alone.
   fetching:
+  # The container that fetches the malware scanner's signatures, alone.
+  signatures:
+  # The log shipper, alone: its way to the log destination.
+  logs:
 
 volumes:
   postgres-data:
   ollama-models:
   tei-models:
+  # The TLS front of the services that speak only plain HTTP, written anew at every start (the service `tls-front`).
+  tls-front:
   attachments:
+  clamav-signatures:
   caddy-data:
   caddy-config:
+  log-shipper-state:
 
 # Written by `make secrets`, which overwrites none that exists. Each database address holds its account's password.
 secrets:
@@ -462,6 +731,12 @@ secrets:
     file: ./secrets/database_url_superuser
   postgres_password:
     file: ./secrets/postgres_password
+  # The database's certificate, which every container that connects to it trusts, and its private key, which the
+  # database alone is given (database-certificate.sh).
+  postgres_certificate:
+    file: ./secrets/postgres_certificate
+  postgres_key:
+    file: ./secrets/postgres_key
   # The mail server's password; empty when the mail server asks for none.
   # A folder: the access key files of the providers, named in providers.toml as /run/secrets/provider_keys/<file>.
   provider_keys:
@@ -470,3 +745,33 @@ secrets:
   # "Backups"); `make secrets` does not write it.
   backup_recipient:
     file: ./secrets/backup_recipient
+  # The installation's internal authority (docs/adr/0030): its certificate, given to the containers that call a
+  # service, and each service's own certificate, issued by it, with its key. The authority's key, internal_ca.key, is
+  # given to no container.
+  internal_ca:
+    file: ./secrets/internal_ca.crt
+  internal_api_certificate:
+    file: ./secrets/internal_api.crt
+  internal_api_key:
+    file: ./secrets/internal_api.key
+  internal_web_certificate:
+    file: ./secrets/internal_web.crt
+  internal_web_key:
+    file: ./secrets/internal_web.key
+  internal_ollama_certificate:
+    file: ./secrets/internal_ollama.crt
+  internal_ollama_key:
+    file: ./secrets/internal_ollama.key
+  internal_reranking_certificate:
+    file: ./secrets/internal_reranking.crt
+  internal_reranking_key:
+    file: ./secrets/internal_reranking.key
+  internal_checking_certificate:
+    file: ./secrets/internal_checking.crt
+  internal_checking_key:
+    file: ./secrets/internal_checking.key
+  # A folder, empty until a log destination is set: the authority the destination's certificate is checked against
+  # (ca.crt) and the certificate and key the wiki proves itself with (client.crt, client.key), put there by the
+  # operator (README, "Sending the logs away").
+  log_destination:
+    file: ./secrets/log_destination

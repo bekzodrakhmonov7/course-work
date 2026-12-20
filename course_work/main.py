@@ -1,6 +1,7 @@
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from functools import partial
+from uuid import UUID
 
 import uvicorn
 from fastapi import Depends, FastAPI, Request
@@ -13,7 +14,7 @@ from slowapi.middleware import SlowAPIMiddleware
 from starlette.background import BackgroundTask
 
 from course_work import __version__, refused_access
-from course_work.config import get_settings, origin_of, warn_of_moved_settings
+from course_work.config import get_settings, origin_of, warn_of_moved_settings, warn_of_the_mail_catcher
 from course_work.deps import get_current_user, get_now
 from course_work.database import AsyncSessionLocal, refuse_an_unbound_account
 from course_work.hub_access import HubAccessRefused, HubNotFound
@@ -37,7 +38,7 @@ from course_work.services.pages import NotFound, PageError
 from course_work.services.password_resets import ResetLinkNotValid
 from course_work.services.search_index import DoclingExtractor, SearchIndex
 from course_work.services.sessions import COOKIE_NAME, user_id_of
-from course_work.services.storage import get_storage_service
+from course_work.services.malware_scan import scanned_storage
 from course_work.services.two_step_sign_in import (
     AuthenticatorUnreadable,
     CodeNeeded,
@@ -55,6 +56,10 @@ _ATTACHMENT_REFUSALS = (
     (attachment_rules.TooLarge, 413),
     (attachment_rules.UnsupportedType, 415),
     (attachment_rules.StorageFailed, 502),
+    # The malware scan (docs/adr/0031): a file it flagged cannot be taken or handed over; one it could not scan may
+    # be asked for again.
+    (attachment_rules.MalwareFlagged, 422),
+    (attachment_rules.NotScanned, 503),
 )
 
 # The HTTP status that tells the client about each refused invitation operation,
@@ -103,15 +108,40 @@ async def _record_limit_refused(sessions, session_token: str | None, now: dateti
     )
 
 
+async def _record_malware_scan_refusal(request: Request, refusal: attachment_rules.RefusedByTheMalwareScan) -> None:
+    """The event of bytes the malware scan did not pass (docs/adr/0031), kept in a session of its own: of the version
+    asked for, or of the page an upload was meant for, by whose session the request carried."""
+    flagged = isinstance(refusal, attachment_rules.MalwareFlagged)
+    page_id = UUID(request.path_params["page_id"])
+    version_id = refusal.version_id
+    await record_alone(
+        request.app.state.sessions,
+        EventType.malware_flagged if flagged else EventType.malware_scan_failed,
+        actor_id=getattr(request.state, "refusal_actor_id", None),
+        target=(ObjectType.attachment_version, version_id) if version_id else (ObjectType.page, page_id),
+        hub=UUID(request.path_params["hub_id"]),
+        outcome=Outcome.refused if flagged else Outcome.failure,
+        details={
+            "version_number": refusal.version_number,
+            "page_id": page_id,
+            "attachment_id": refusal.attachment_id,
+            **({"signature": refusal.signature} if flagged else {}),
+        },
+    )
+
+
 def create_app() -> FastAPI:
     settings = get_settings()
     warn_of_moved_settings()
+    warn_of_the_mail_catcher(settings)
     # Without the data keys the API does not start, naming the setting of their file (ADR-0026).
     data_keys = settings.required_data_keys()
     # A normal installation with a setting for tests only refuses to start here, naming it.
     for_tests = settings_for_tests(settings)
     # Request tracing to an outside service would send every prompt past the model policy: the api does not start.
     refuse_tracing()
+    # Outside development the API does not start without its malware scanner, naming the setting (docs/adr/0031).
+    storage = scanned_storage(settings)
     model_giver = ModelGiver(AsyncSessionLocal, data_keys=data_keys)
 
     @asynccontextmanager
@@ -141,11 +171,12 @@ def create_app() -> FastAPI:
     app.state.now = partial(datetime.now, UTC)
     app.state.settings_for_tests = for_tests
     app.state.data_keys = data_keys
+    app.state.storage = storage
     app.state.search_index = SearchIndex(
         session_factory=AsyncSessionLocal,
         extractor=DoclingExtractor(),
         model_giver=model_giver,
-        storage=get_storage_service(),
+        storage=storage,
         settings_for_tests=for_tests,
     )
 
@@ -254,6 +285,8 @@ def create_app() -> FastAPI:
         # A refused attachment operation; one that names no status below broke a rule (400).
         if isinstance(exc, attachment_rules.NotFound):
             await refused_access.record(request, AccessRefusal.not_found)
+        if isinstance(exc, attachment_rules.RefusedByTheMalwareScan):
+            await _record_malware_scan_refusal(request, exc)
         status_code = next(
             (code for refusal, code in _ATTACHMENT_REFUSALS if isinstance(exc, refusal)), 400
         )

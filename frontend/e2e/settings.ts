@@ -7,13 +7,19 @@
  *   WIKI_E2E_REPORT_DIR  where the report is written, e2e-report/ when unset
  *   WIKI_E2E_FIREFOX     "container" when unset: Playwright's Linux Firefox in its container on Docker
  *                        (e2e/firefox-in-container.ts); "local": Playwright's Firefox where the tests run
+ *   WIKI_E2E_EDGE        "local" when unset: the Microsoft Edge installed where the tests run; "container": the stable
+ *                        Linux build of Microsoft Edge, installed into the same container (where no Edge is installed)
  */
 
 export function firefoxInContainer(): boolean {
   return (process.env.WIKI_E2E_FIREFOX || "container") === "container";
 }
 
-/** The port of Playwright's browser server in the Firefox container. */
+export function edgeInContainer(): boolean {
+  return process.env.WIKI_E2E_EDGE === "container";
+}
+
+/** The port of Playwright's browser server in the browsers' container. */
 export const FIREFOX_SERVER_PORT = 9333;
 
 export function baseUrl(): string {
