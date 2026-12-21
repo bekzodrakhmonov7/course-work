@@ -1,0 +1,24 @@
+{
+  "judge": "claude-opus-5-5",
+  "ragas": "0.4.4",
+  "metric": "faithfulness",
+  "judged_at": "2026-12-21T15:37:51Z",
+  "value": 0.9650949268596327,
+  "n": 51,
+  "counts": {
+    "answers": 55,
+    "not_judged": 4,
+    "nan": 0
+  },
+  "not_judged": {
+    "no_verified_sentence": [
+      "C09",
+      "G07",
+      "C42",
+      "G10"
+    ]
+  },
+  "nan": [],
+  "criterion": ">= 0.85",
+  "verdict": "met"
+}

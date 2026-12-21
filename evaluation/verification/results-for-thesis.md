@@ -72,8 +72,29 @@ Fixed set (`questions.toml`): 49 answerable, 14 not covered.
 
 Complex set: qwen3:8b 115/144 correct (79.9%, target 80% not met), Claude 42/48 (88%).
 
-Against Table 15: correct ≥ 80% met by both on the fixed set; "not found" ≥ 90% of uncovered questions met by
-neither (50%, 86%); complete answer ≤ 20 s met; first words ≤ 4 s not met by either.
+Faithfulness, judged on 21 December with Ragas 0.4.4, the judge Claude Opus 5.5: of the first run's answers that
+did not end "not found", how far the answer's verified sentences are supported by the passages given to the model.
+Sources: `faithfulness.json` (the mean) and `faithfulness.csv` (each answer) in
+`evaluation/runs/VER{frozen,complex}{local,cloud}_c686150_2026-12-18/`.
+
+| | qwen3:8b (first run) | Claude Sonnet (1 run) |
+|---|---|---|
+| Fixed set: mean faithfulness | 0.991 over 44 answers | 0.996 over 48 answers |
+| Fixed set: not judged, no verified sentence | 12 of 56 | 1 of 49 |
+| Complex set: mean faithfulness | 0.965 over 51 answers | 0.987 over 52 answers |
+| Complex set: not judged, no verified sentence | 4 of 55 | 1 of 53 |
+| Mean ≥ 0.85 | met | met |
+
+To state with it: every question was asked (63 and 58) and none failed; the answers that ended "not found" are
+left out by the criterion itself (7 and 14 on the fixed set, 3 and 5 on the complex set), and an answer without a
+verified sentence has no claim to judge, so it is listed and not counted. The judged sentences are those the
+checking model had already accepted, so the figure confirms that check and is not a measure of the answering model
+alone; it says nothing about correctness. Lowest answers: local model, complex set, C04 0.50, C35 0.57, C39 0.64;
+on the fixed set no answer is below 0.80.
+
+Against Table 15: correct ≥ 80% met by both on the fixed set; mean faithfulness ≥ 0.85 met by both on both sets;
+"not found" ≥ 90% of uncovered questions met by neither (50%, 86%); complete answer ≤ 20 s met; first words ≤ 4 s
+not met by either.
 
 Why answers failed (traced in the run folders; for the text on wrong answers):
 
