@@ -47,8 +47,10 @@
 # provider or at a provider not of kind tei, a tei provider holds another model, or request tracing to an outside service (LANGSMITH_TRACING, LANGCHAIN_TRACING_V2) is switched on.
 
 # In the production project (compose.production.yaml) this file is mounted read-only into the API and the worker, the
-# local runtime answers at http://ollama:11434, its name on the internal network, and a key file put in
-# ./secrets/provider_keys is named /run/secrets/provider_keys/<file>.
+# local runtime answers at https://ollama, its name on the internal network, and a key file put in
+# ./secrets/provider_keys is named /run/secrets/provider_keys/<file>. There the runtime and the two TEI services answer
+# over TLS only, each with a certificate of the installation's internal authority (`make secrets`), which the API and
+# the worker check them by (docs/adr/0030): an address that begins http:// gets no answer from them.
 
 [[providers]]
 name = "ollama"
@@ -61,7 +63,7 @@ models = [
 ]
 
 # The reranking model and the checking model, each at a TEI service of its own (compose.production.yaml, `reranking`
-# and `checking`, answering there at http://reranking:80 and http://checking:80). Their limits are placeholders until
+# and `checking`, answering there at https://reranking and https://checking). Their limits are placeholders until
 # measured: enter the numbers the measurements print.
 
 [[providers]]

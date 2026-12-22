@@ -1,0 +1,100 @@
+# The log shipper of the production project (compose.production.yaml, the service log-shipper; docs/adr/0032): Fluent
+# Bit, which sends the process logs of the project's containers to the log destination, as the worker sends the
+# security events. It runs only where WIKI_LOG_DESTINATION_HOST is set (README, "Sending the logs away").
+#
+# It reads the files Docker's json-file logging driver writes, read-only, and never Docker's socket. What it has read
+# and not yet sent waits on its volume, and it remembers there how far it read each file: a destination out of reach
+# or a restart loses nothing that Docker still keeps. It sends syslog (RFC 5424) over TLS with octet counting
+# (RFC 5425), checks the destination's certificate and name against secrets/log_destination/ca.crt, and proves itself
+# with client.crt and client.key.
+
+service:
+  flush: 1
+  log_level: info
+  storage.path: /state/waiting
+  storage.max_chunks_up: 32
+
+parsers:
+  # A line as the json-file driver writes it: {"log": ..., "stream": ..., "time": ...}.
+  - name: json-file
+    format: json
+    time_key: time
+    time_format: "%Y-%m-%dT%H:%M:%S.%L%z"
+
+pipeline:
+  inputs:
+    - name: tail
+      tag: container
+      path: /var/lib/docker/containers/*/*-json.log
+      path_key: file
+      parser: json-file
+      db: /state/read.db
+      # Its own lines name only what fails, not every file it watches.
+      log_level: warn
+      read_from_head: true
+      # A container started later is found within ten seconds.
+      refresh_interval: 10
+      # A line Docker cut at 16 KB arrives as its parts, each a message.
+      buffer_max_size: 64k
+      skip_long_lines: true
+      mem_buf_limit: 8m
+      storage.type: filesystem
+
+  filters:
+    # Docker keeps beside each log file what the container is (config.v2.json): the lines of another project's
+    # containers are dropped, and each line kept is named by its container.
+    - name: lua
+      match: container
+      call: of_the_project
+      code: |
+        local project = os.getenv("WIKI_PROJECT")
+        local names = {}
+        local function name_of(folder)
+          local file = io.open(folder .. "config.v2.json", "r")
+          if not file then return nil end
+          local text = file:read("*a")
+          file:close()
+          if not text:find('"com.docker.compose.project":"' .. project .. '"', 1, true) then return false end
+          return text:match('"Name":"/([^"]+)"') or false
+        end
+        function of_the_project(tag, timestamp, record)
+          local folder = record["file"] and record["file"]:match("^(.*/)[^/]*$")
+          if not folder then return -1, timestamp, record end
+          local name = names[folder]
+          if name == nil then
+            name = name_of(folder)
+            -- A file not readable yet is asked again with the next line.
+            if name == nil then return -1, timestamp, record end
+            names[folder] = name
+          end
+          if not name then return -1, timestamp, record end
+          local line = (record["log"] or ""):gsub("[\r\n]+$", "")
+          return 1, timestamp, { container = name, stream = record["stream"], log = line }
+        end
+
+  outputs:
+    - name: syslog
+      match: container
+      host: ${WIKI_LOG_DESTINATION_HOST}
+      port: ${WIKI_LOG_DESTINATION_PORT}
+      mode: tls
+      tls.verify: on
+      tls.verify_hostname: on
+      tls.vhost: ${WIKI_LOG_DESTINATION_HOST}
+      tls.min_version: TLSv1.2
+      tls.ca_file: /run/secrets/log_destination/ca.crt
+      tls.crt_file: /run/secrets/log_destination/client.crt
+      tls.key_file: /run/secrets/log_destination/client.key
+      syslog_format: rfc5424
+      syslog_framing: octet_counting
+      syslog_maxsize: 65536
+      # Facility 16 (local0), severity 6 (informational): what a process wrote, not a security event.
+      syslog_facility_preset: 16
+      syslog_severity_preset: 6
+      syslog_hostname_preset: ${WIKI_DOMAIN}
+      syslog_appname_key: container
+      syslog_msgid_preset: process-log
+      syslog_message_key: log
+      # A destination out of reach is tried again for as long as it takes.
+      retry_limit: no_limits
+      storage.total_limit_size: 256m

@@ -13,6 +13,8 @@ from collections.abc import Sequence
 
 import httpx
 
+from .internal_authority import verification
+
 # The inputs TEI takes in one request by default (`--max-client-batch-size`).
 MAX_INPUTS = 32
 TIMEOUT_SECONDS = 30.0
@@ -31,7 +33,9 @@ class _Client:
 
     async def _post(self, path: str, body: dict) -> object:
         try:
-            async with httpx.AsyncClient(transport=self._transport, timeout=TIMEOUT_SECONDS) as client:
+            async with httpx.AsyncClient(
+                transport=self._transport, timeout=TIMEOUT_SECONDS, verify=verification()
+            ) as client:
                 response = await client.post(f"{self.address}{path}", json=body)
                 response.raise_for_status()
                 return response.json()

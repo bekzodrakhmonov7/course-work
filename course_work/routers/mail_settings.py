@@ -3,7 +3,7 @@
 
 from html import escape
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from course_work import security_events
@@ -14,7 +14,7 @@ from course_work.models import User
 from course_work.schemas import MailSettingsChange, MailSettingsPublic, MailTestOutcome
 from course_work.security_events import EventType, Outcome
 from course_work.services.mail import Email, Mailer, MailError
-from course_work.services.mail_settings import MAIL_SETTINGS
+from course_work.services.mail_settings import IN_THE_CLEAR_REFUSED, MAIL_SETTINGS, in_the_clear_is_refused
 
 router = APIRouter(prefix="/admin/mail", tags=["admin"])
 
@@ -37,6 +37,9 @@ async def change_mail_settings(
 ) -> MailSettingsPublic:
     """Sets the mail server, from the next mail sent. The password is set when given, cleared when given as null, and
     kept when left out."""
+    # An installation refuses the TLS mode none, but for the mail catcher of a demonstration (ADR-0029).
+    if in_the_clear_is_refused(payload.host, payload.port, payload.tls, get_settings()):
+        raise HTTPException(status_code=422, detail=IN_THE_CLEAR_REFUSED)
     values = payload.model_dump(exclude={"password"})
     if "password" in payload.model_fields_set:
         values["password"] = payload.password

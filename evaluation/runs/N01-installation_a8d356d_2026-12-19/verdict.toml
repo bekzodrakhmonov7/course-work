@@ -1,0 +1,3 @@
+# N01 decides no criterion of Table 15 (ticket N01): it builds installation N0 and fixes the harness for the build.
+ticket = "N01"
+criteria_decided = 0

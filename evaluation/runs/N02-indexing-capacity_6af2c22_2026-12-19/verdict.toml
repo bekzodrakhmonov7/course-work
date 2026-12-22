@@ -1,0 +1,33 @@
+ticket = "N02"
+
+[[criterion]]
+id = "N02-C1"
+nfr = ["NFR-02"]
+hard = false
+result = "met"
+text = "PDF searchable within 10 min"
+evidence = "pdf-scan-on/result.json, events.jsonl, questions.json: content scan on (normal build), held by the scan 266.0 s after the upload was accepted (112 fragments), approved at once by the script (1.5 s), current after 501.6 s; a passage of the PDF found for 3/3 marker questions. Content scan off (pdf-scan-off/): current after 238.3 s, 3/3."
+
+[[criterion]]
+id = "N02-C2"
+nfr = ["NFR-02"]
+hard = false
+result = "met"
+text = "and interface responsive meanwhile"
+evidence = "pdf-scan-on/result.json, probe.json: 474 reads during indexing (web client page, API page, API list of the hub's 300 pages; every 3 s), 0 failed, p50 27 ms, p95 229 ms, longest 538 ms; bound p95 <= 1 s. Scan off: 57 reads, 0 failed, p95 211 ms, longest 688 ms."
+
+[[criterion]]
+id = "N02-C3"
+nfr = ["NFR-03"]
+hard = false
+result = "not met"
+text = "at the test volume, retrieval <= 1.5 s at the 95th percentile with one question at a time (NFR-03)"
+evidence = "evaluation/runs/D7retrieval_31bea97_2026-12-20/decisions.json, answers.jsonl: 100 questions one after another at 200,679 passages; search_ms of the question records: fastest 2,073 ms, p50 2,714 ms, p95 3,718 ms (nearest rank), longest 6,928 ms; 0 of 100 within 1.5 s."
+
+[[criterion]]
+id = "N02-C4"
+nfr = ["NFR-03"]
+hard = false
+result = "not met"
+text = "with 10 concurrent sessions, first words of the answer (first token) <= 4 s for >= 90% of answerable questions (NFR-03)"
+evidence = "evaluation/runs/D7sessions_31bea97_2026-12-20/decisions.json, answers.jsonl: 100 questions, ten sessions at once; 0 of 100 with first words within 4 s; 95 ended with the error 'The reranking model cannot be reached' (record end failed), 1 was stopped at the client's 120 s, 4 got first words after 48 to 85 s."

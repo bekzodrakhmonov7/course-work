@@ -15,8 +15,9 @@ from email.message import EmailMessage
 from html import escape
 from typing import Protocol
 
+from course_work.config import get_settings
 from course_work.models import MailTls
-from course_work.services.mail_settings import MailServer
+from course_work.services.mail_settings import IN_THE_CLEAR_REFUSED, MailServer, in_the_clear_is_refused
 
 
 class MailError(Exception):
@@ -99,6 +100,10 @@ class SmtpMailer:
         self._server = server
 
     async def send(self, email: Email) -> None:
+        server = self._server
+        # Asked here too, not only when the settings are set: every mail of the wiki leaves through this method.
+        if in_the_clear_is_refused(server.host, server.port, server.tls, get_settings()):
+            raise MailError(IN_THE_CLEAR_REFUSED)
         message = EmailMessage()
         message["From"] = self._server.sender
         message["To"] = email.to

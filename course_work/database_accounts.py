@@ -84,6 +84,14 @@ def _password_of(account: str) -> str:
     return url.password
 
 
+# Until the transaction ends, the database's log gets no statement: not one that fails, is slow, or is a change of
+# the structure. Only a superuser may set these, which the caller of `create_accounts` is.
+KEEP_THE_STATEMENT_OUT_OF_THE_LOG = (
+    "SET LOCAL log_min_error_statement = 'panic'; SET LOCAL log_statement = 'none'; "
+    "SET LOCAL log_min_duration_statement = -1; SET LOCAL log_min_duration_sample = -1"
+)
+
+
 async def create_accounts(connection: asyncpg.Connection, passwords: dict[str, str]) -> None:
     """Create or update the accounts on the cluster `connection` reaches, as its superuser. Roles belong to the whole
     cluster, not to one database: whatever databases share it share them."""
@@ -91,7 +99,13 @@ async def create_accounts(connection: asyncpg.Connection, passwords: dict[str, s
         exists = await connection.fetchval("SELECT 1 FROM pg_roles WHERE rolname = $1", account)
         verb = "ALTER" if exists else "CREATE"
         quoted = password.replace("'", "''")
-        await connection.execute(f"{verb} ROLE {account} LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEROLE PASSWORD '{quoted}'")
+        # The statement holds the password, and the database writes a statement to its log when it fails, when it is
+        # slow or when statements are logged: for this one it is told to write none (docs/log-inventory.md).
+        async with connection.transaction():
+            await connection.execute(KEEP_THE_STATEMENT_OUT_OF_THE_LOG)
+            await connection.execute(
+                f"{verb} ROLE {account} LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEROLE PASSWORD '{quoted}'"
+            )
     if not await connection.fetchval("SELECT 1 FROM pg_roles WHERE rolname = $1", UPKEEP):
         await connection.execute(f"CREATE ROLE {UPKEEP} NOLOGIN NOSUPERUSER NOBYPASSRLS")
     # The API may switch to it (SET) but holds none of its rights without switching (INHERIT FALSE).

@@ -927,6 +927,7 @@ async def test_a_record_of_before_the_answer_cut_is_not_cut_and_stays_when_it_is
                 "'answered', '2027-12-01T09:00:00Z' FROM users, hubs"
             )
         )
+        # The revision that joins the two, whatever has been added after it.
         command.upgrade(config, "0070")
         heads = run(text("SELECT version_num FROM alembic_version")).scalars().all()
         upgraded = run(text("SELECT answer, answer_cut FROM question_records")).all()

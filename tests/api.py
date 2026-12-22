@@ -45,6 +45,7 @@ from course_work.services.ai.serving import ModelAsker
 from course_work.services.attachments import Attachments
 from course_work.services.indexing import IndexingWorker
 from course_work.services.mail import Email
+from course_work.services.malware_scan import ScannedStorage
 from course_work.services.pages import Pages
 from course_work.services.question_records import KEPT_DAYS
 from course_work.services.search_index import SearchIndex
@@ -94,6 +95,7 @@ async def wiki_client(
     embedding=None,
     scan_verdicts=None,
     settings_for_tests: SettingsForTests = NONE,
+    scanner=None,
 ) -> AsyncIterator[WikiClient]:
     """The application over the test database, with no users yet.
 
@@ -101,7 +103,9 @@ async def wiki_client(
     `client.providers`: the on-premises provider's embedding model and what its answering model answers the content scan
     with are `embedding` and `scan_verdicts` when given, as `make_search_index` takes them. A saved page is searchable once the worker has run:
     `run_the_worker`. The API and the worker take `settings_for_tests`, none unless given; the test's own search index
-    takes none.
+    takes none. With a malware `scanner` (`tests.fakes.FakeScanner`), the API and the worker each store and read
+    attachments behind the malware scan, as two processes of an installation do; `client.storage` stays the storage
+    itself, behind no scan.
     """
 
     # The API connects as its database account, the worker as its own; the test arranges and inspects as the owner,
@@ -118,8 +122,11 @@ async def wiki_client(
     # (`client.search_index`) looks as the owner, whom no rule binds.
     search_index = make_search_index(sessions, storage=storage, extractor=extractor, providers=providers)
     for_tests = {"providers": providers, "settings_for_tests": settings_for_tests}
-    api_search_index = make_search_index(api_sessions, storage=storage, extractor=extractor, **for_tests)
-    worker_search_index = make_search_index(worker_sessions, storage=storage, extractor=extractor, **for_tests)
+    api_storage = worker_storage = storage
+    if scanner is not None:
+        api_storage, worker_storage = ScannedStorage(storage, scanner), ScannedStorage(storage, scanner)
+    api_search_index = make_search_index(api_sessions, storage=api_storage, extractor=extractor, **for_tests)
+    worker_search_index = make_search_index(worker_sessions, storage=worker_storage, extractor=extractor, **for_tests)
     app = create_app()
     app.dependency_overrides[get_db] = override_get_db
     # What the app opens a session of its own from, a refused act's security event among them.
@@ -132,7 +139,7 @@ async def wiki_client(
 
     app.dependency_overrides[get_model_giver] = model_giver
     app.state.model_giver = providers.model_giver
-    app.dependency_overrides[get_storage] = lambda: storage
+    app.dependency_overrides[get_storage] = lambda: api_storage
     # A provider asked whether it serves a model is a fake: `client.provider_services`.
     provider_services = FakeProviderServices()
     app.dependency_overrides[get_model_asker] = lambda: ModelAsker(transport=provider_services.transport)

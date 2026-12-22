@@ -1,0 +1,81 @@
+ticket = "N04"
+
+[[criterion]]
+id = "N04-C1"
+nfr = ["NFR-05"]
+hard = false
+result = "not met"
+text = "Three-interaction criterion met"
+evidence = "walkthrough/walkthrough.json and screenshots (Chrome, a member with the role editor). From the hub's page, one entry with its submit counted as one: asking 2 (a person's first question 3, the AI notice: walkthrough-run-1-first-question/), opening a reference 1, editing 3, uploading 5 (page, Edit page, Attach file, Choose a file, file + Upload & Insert). Every act apart: 3 (4), 1, 4, 6. From the list of hubs, where signing in lands: one more each."
+
+[[criterion]]
+id = "N04-C2"
+nfr = ["NFR-05"]
+hard = false
+result = "unchecked"
+text = "all first-use participants complete both tasks without help"
+evidence = "Needs at least two people who have not used the system. Prepared for the author: first-use-sheet.md (the two tasks, what counts as help, what to note)."
+
+[[criterion]]
+id = "N04-C3"
+nfr = ["NFR-06"]
+hard = false
+result = "not met"
+text = "no horizontal scrolling at a window width of 320 CSS pixels"
+evidence = "browsers/report.md, run.json: on the chat with the answer scrollWidth 327 > clientWidth 320 in Chrome, Edge and Firefox; the other 7 pages of the flows 320 = 320. by-hand/by-hand.json, *-320.png: the sidebar stays open at 320 and leaves the page 80 pixels, content is cut; with the sidebar collapsed no page scrolls."
+
+[[criterion]]
+id = "N04-C4"
+nfr = ["NFR-06"]
+hard = false
+result = "not met"
+text = "no violations of the WCAG 2.2 success criteria listed in NFR-06 in the core flows"
+evidence = "browsers/report.md (run 2; axe-core 4.14.1, the script's checks), in Chrome, Edge and Firefox alike: fail 1.4.3 (color-contrast: sidebar group label, time-ago text), 2.5.3 (label-content-name-mismatch: hub switcher), 2.1.4 (G then A opens /admin/users), 1.4.10 (C3); pass 2.1.1, 2.1.2, 2.4.3, 2.4.7, 2.4.11, 3.2.1, 1.3.1, 3.3.2, 4.1.2. The three violations found earlier (1.4.3, 2.5.3, 2.1.4) are still there. By script in Chrome (by-hand/by-hand.json): 1.4.11 fails (field borders 1.48:1, Rename and Delete chat icons 2.46-2.56:1; 98 components measured); 2.4.6 judged not met from the listed names (icon buttons named by the icon's ligature, e.g. left_panel_close)."
+
+[[criterion]]
+id = "N04-C5"
+nfr = ["NFR-07"]
+hard = false
+result = "met"
+text = "works in the three browsers of NFR-07"
+evidence = "browsers/run.json: the core flows (sign in, hub, page, question, reference, sign out) done by keyboard to the last page in Google Chrome 159.0.8154.112 (installed), Microsoft Edge 159.0.4402.72 (the stable Linux build, installed into Playwright's container: no Edge can be installed on this host) and Firefox 159.0 (Playwright 1.65.1's build, same container). The tests' status is failed only by the accessibility violations of C4."
+
+[[criterion]]
+id = "N04-C6"
+nfr = ["NFR-07"]
+hard = false
+result = "met"
+text = "versioned OpenAPI 3 document published"
+evidence = "openapi/openapi.log, openapi.json: GET https://localhost/api/openapi.json, 200 for a signed-in member, 401 without a session; openapi 3.1.0, info.version 0.1.0 (the wiki's version in pyproject.toml); 90 paths, 118 operations, 127 schemas; 0 errors against the OpenAPI 3.1 schema (openapi-spec-validator 0.9.0); equal to frontend/lib/api/openapi.json."
+
+[[criterion]]
+id = "N04-C7"
+nfr = ["NFR-11"]
+hard = false
+result = "met"
+text = "no secrets, question texts, passages or answers in application logs"
+evidence = "logs/counts.json, flows.json (script evaluation/verification/nfr_n04.py logs): after the browser tests, the walkthrough, three marker questions, a failed sign-in, a password reset and an invitation opened by their links, and requests while the API and the web client were stopped: 0 occurrences of 121 needles in the logs of all 21 services and 12 containers (395 kB): 37 of the secret files (whole, by line, database passwords), 5 session tokens, 4 link tokens, 1 tried password, 3 marker words, 3 questions, 8 passage sentences, 1 answer sentence, 59 certificate lines. The proxy writes REDACTED for Cookie and token=."
+
+[[criterion]]
+id = "N04-C8"
+nfr = ["NFR-11"]
+hard = false
+result = "met"
+text = "health endpoint present"
+evidence = "health/health.log: GET /health of the API answers 200 {\"status\":\"ok\"}; Compose's healthcheck of the service api asks it every 10 s (health-addendum.log)."
+
+[[criterion]]
+id = "N04-C9"
+nfr = ["NFR-11"]
+hard = false
+result = "met"
+text = "and reachable only from the internal network"
+evidence = "health/health.log: from this host through the proxy https://localhost/api/health 404, /health 404, //health, %68ealth and x/../health 404, /api/health/ 307 to an address that does not resolve outside, port 80 308; only the proxy publishes ports (80, 443) and the mail catcher 127.0.0.1:8025. From inside: 200 from api (127.0.0.1:8000), from worker (https://api:8000/health) and from a new container on wikiverify_internal."
+
+[[criterion]]
+id = "N04-C10"
+nfr = ["NFR-11"]
+hard = false
+result = "not met"
+text = "reports whether the system is working (Table 4, NFR-11; no procedure of its own in Table 15)"
+evidence = "health/health.log: database stopped: 500; API stopped: no answer, Docker unhealthy; worker stopped: 200 ok; model runtime stopped: 200 ok. course_work/main.py:426 returns a constant. Read as the API and its database only: met."

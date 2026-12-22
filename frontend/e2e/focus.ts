@@ -51,7 +51,22 @@ function outline(s: IndicatorStyle): string {
     : "none";
 }
 
-/** Whether the element's outline or box-shadow when focused differs from its unfocused state. */
-export function indicatorDiffers(focused: IndicatorStyle, unfocused: IndicatorStyle): boolean {
+function differs(focused: IndicatorStyle, unfocused: IndicatorStyle): boolean {
   return outline(focused) !== outline(unfocused) || focused.boxShadow !== unfocused.boxShadow;
+}
+
+/** How many elements around the focused one are compared with it: its parent and the parent of that. */
+export const CONTAINERS = 2;
+
+/**
+ * Whether the outline or box-shadow when focused differs from the unfocused state: the element's own, or that of a
+ * container drawn around it (the question box's ring is on the frame that holds the field). Each list is the element,
+ * then its containers outwards; a single style is the element alone.
+ */
+export function indicatorDiffers(
+  focused: IndicatorStyle | IndicatorStyle[],
+  unfocused: IndicatorStyle | IndicatorStyle[]
+): boolean {
+  const [f, u] = [[focused].flat(), [unfocused].flat()];
+  return f.some((style, i) => u[i] !== undefined && differs(style, u[i]));
 }

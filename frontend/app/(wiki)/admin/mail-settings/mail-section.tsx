@@ -31,7 +31,7 @@ const TLS_MODES: { value: TlsMode; label: string }[] = [
 const TLS_NOTE: Record<TlsMode, string> = {
   starttls: "Upgraded after connecting, usually port 587.",
   tls: "Encrypted from the start, usually port 465.",
-  none: "In the clear, not encrypted.",
+  none: "In the clear, not encrypted. An installation refuses it, but for the mail catcher of a demonstration.",
 };
 
 /** How mail goes under each TLS mode, in the footer's sentence. */

@@ -73,6 +73,17 @@ def warn_of_moved_settings(environment: Mapping[str, str] = os.environ) -> None:
             )
 
 
+def warn_of_the_mail_catcher(settings: "Settings") -> None:
+    """Log a warning where an installation says it is the demonstration (`mail_catcher`): mail to its mail catcher
+    goes unencrypted."""
+    if settings.mail_catcher and settings.environment != "development":
+        logger.warning(
+            "WIKI_MAIL_CATCHER is set: this is the demonstration, and mail to its mail catcher (mailpit, port 1025) "
+            "is sent without TLS. Not for an installation: start the wiki with `make up`, and remove the setting "
+            "from the environment file if it is there."
+        )
+
+
 class SecretFileUnreadable(RuntimeError):
     """A secret file was named and is missing, cannot be read or is empty. Says the file, never what is in one."""
 
@@ -112,9 +123,20 @@ class Settings(BaseSettings):
     # emails are built on it.
     public_url: str = "http://localhost:3000"
 
+    # Whether the installation is the demonstration, whose mail catcher takes mail without TLS: true only in
+    # compose.demo.yaml. Anywhere but in development the wiki sends no mail in the clear, but to that mail catcher
+    # where this says it is there (course_work/services/mail_settings.py, ADR-0029).
+    mail_catcher: bool = False
+
     # Where the bytes of attachments are kept on disk. A relative path is taken
     # from the project root.
     attachments_dir: str = "var/attachments"
+
+    # The malware scanner every attachment's bytes pass before they are stored or handed over (docs/adr/0031): the
+    # address of a ClamAV `clamd`, as host or host:port (3310 unless named). None by default, for development only,
+    # where attachments are then not scanned: any other installation that names none refuses to start
+    # (course_work/services/malware_scan.py).
+    malware_scanner: str | None = None
 
     # The settings for tests only (course_work/settings_for_tests.py): read only by the test build; a normal installation
     # with any of them set refuses to start.
@@ -126,8 +148,21 @@ class Settings(BaseSettings):
     # The configuration file that registers the providers and their models (see providers.example.toml). A
     # relative path is taken from the project root.
     providers_file: str = "providers.toml"
+    # The certificate of the installation's internal authority (`make secrets`, docs/adr/0030), by which the wiki
+    # checks the providers that answer inside the installation over TLS: the local model runtime and the two TEI
+    # services. Not a secret. None, as in development, and only the public authorities are believed.
+    internal_ca_file: Path | None = None
     # The tokenizer passages are measured by; their size and overlap are a wiki-wide setting.
     ai_chunk_tokenizer: str = "sentence-transformers/all-MiniLM-L6-v2"
+
+    # The log destination (GLOSSARY, docs/adr/0032): the organisation's own log system, on another machine, which the
+    # worker sends every security event to, by syslog over TLS (RFC 5425). No host: nothing is sent, and the events
+    # stay in the wiki's database only. The folder holds the authority the destination's certificate is checked
+    # against (ca.crt) and the certificate and key the wiki proves itself with (client.crt, client.key). A relative
+    # path is taken from the working directory.
+    log_destination_host: str = ""
+    log_destination_port: int = 6514
+    log_destination_folder: Path = Path("secrets/log_destination")
 
     # The secret files. A secret is read from its file when one is named, the whitespace around it left out, and from
     # the environment or the environment file otherwise, as in development. A file named and missing, unreadable or

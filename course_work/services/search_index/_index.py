@@ -13,6 +13,7 @@ from sqlalchemy import ColumnElement, delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from course_work import security_events
 from course_work.database import act_for, asking_in
 from course_work.models import (
     ATTACHMENT,
@@ -30,7 +31,9 @@ from course_work.services.ai.factory import Use
 from course_work.services.ai.model_giver import Choice, ModelGiver, ModelRefused
 from course_work.services.ai.providers import Location
 from course_work.services.attachments import is_searchable
+from course_work.security_events import EventType, ObjectType, Outcome
 from course_work.services.content_scan import Fragment, ask_the_model, not_approved, scan
+from course_work.services.malware_scan import Flagged
 from course_work.settings_for_tests import NONE, SettingsForTests
 
 from course_work.services.indexing_settings import PassageSize, indexing_tuning
@@ -56,6 +59,9 @@ UNREADABLE_PAGE = (
     "The text of this version could not be read. Save the page again, "
     "and if it fails again, tell a system administrator."
 )
+# Why a version the malware scanner reported is never indexed (docs/adr/0031); what it reported is in the security
+# event.
+MALWARE_FLAGGED = "The malware scan flagged this file. It is not searchable and is handed to nobody."
 # Why the passages of a version wait: its hub is without its embedding model (GLOSSARY "Hub without its embedding
 # model").
 WITHOUT_EMBEDDING_MODEL = "the hub's embedding model is unavailable"
@@ -164,7 +170,9 @@ class SearchIndex:
                        return passage texts of the `PassageSize` given and raise ExtractionError
       model_giver      the module that gives a model: asked for the hub's embedding model and its answering model,
                        which makes the scan, immediately before each request to them
-      storage          the attachment storage (`.download_file(path)`)
+      storage          the attachment storage (`.download_file(path)`), behind the malware scan where the
+                       installation has one: bytes it reports are a permanent `failed`, bytes it cannot scan a
+                       transient one
       settings_for_tests  those of the four settings for tests only that are on (course_work/settings_for_tests.py):
                        here the content scan off, `search` without the hub filter, and `search` by meaning only;
                        none unless given
@@ -508,16 +516,34 @@ class SearchIndex:
         path, content_type, filename = version.storage_path, version.content_type, attachment.filename
         size = (await indexing_tuning(session)).passage_size
 
+        flagged = {"target": (ObjectType.attachment_version, version.id), "hub": page.hub_id, "details": {
+            "version_number": version.version_number, "page_id": page.id, "attachment_id": attachment.id,
+        }}
+
         async def read() -> list[str]:
             # A type that is not searchable (the table of attachment types says which) gives no passages.
-            return await self._read_file(path, content_type, filename, size) if is_searchable(content_type) else []
+            if not is_searchable(content_type):
+                return []
+            try:
+                return await self._read_file(path, content_type, filename, size)
+            except Flagged as reported:
+                # The storage is behind the malware scan (docs/adr/0031): a version it reports is never indexed and
+                # never current, and that is a security event.
+                flagged["details"]["signature"] = reported.signature
+                await security_events.record_alone(
+                    self._sessions, EventType.malware_flagged, outcome=Outcome.refused, **flagged
+                )
+                raise _SyncFailed(MALWARE_FLAGGED, permanent=True) from reported
 
         return _Loaded(attachment.id, page.id, page.hub_id, version.version_number, read)
 
     async def _read_file(self, path: str, content_type: str, filename: str, size: PassageSize) -> list[str]:
         try:
             data = await self._storage.download_file(path)
+        except Flagged:
+            raise
         except Exception as exc:
+            # The malware scanner giving no verdict among them: the version waits, unread, and is tried again.
             raise _SyncFailed(f"download failed ({type(exc).__name__})") from exc
         texts = await self._extract(UNREADABLE_FILE, self._extractor.file, data, content_type, filename, size)
         if not texts:

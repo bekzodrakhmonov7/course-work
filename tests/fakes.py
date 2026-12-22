@@ -1,4 +1,5 @@
-"""Test adapters for the seams behind the search index, the providers' models, attachment storage and email."""
+"""Test adapters for the seams behind the search index, the providers' models, attachment storage, the malware scanner
+and email."""
 
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -24,6 +25,7 @@ from course_work.services.ai.providers import load_providers
 from course_work.services.ai.tei import ModelUnreachable
 from course_work.services.indexing_settings import PassageSize
 from course_work.services.mail import Email, MailError
+from course_work.services.malware_scan import Flagged, NoVerdict
 from course_work.services.mail_settings import MailServer
 from course_work.services.search_index import ExtractionError, SearchIndex
 from course_work.settings_for_tests import NONE
@@ -62,6 +64,25 @@ class FakeStorageService:
         if self.fail_deletes:
             raise RuntimeError("Storage is unavailable")
         self._files.pop(path, None)
+
+
+class FakeScanner:
+    """A malware scanner that reports the bytes holding `marker`, under the name `SIGNATURE`, and passes every other.
+    Set `unreachable` to give no verdict at all, as a scanner that is down does. `scanned` keeps what it was asked."""
+
+    SIGNATURE = "Test.Malware-1"
+
+    def __init__(self, marker: bytes = b"known malware"):
+        self.marker = marker
+        self.unreachable = False
+        self.scanned: list[bytes] = []
+
+    async def scan(self, data: bytes) -> None:
+        if self.unreachable:
+            raise NoVerdict("the malware scanner did not answer (ConnectionRefusedError)")
+        self.scanned.append(data)
+        if self.marker in data:
+            raise Flagged(self.SIGNATURE)
 
 
 class RecordingMailer:

@@ -1,0 +1,30 @@
+ticket = "N06"
+run = "N06-modularity"
+commit = "e6a5330"
+adapter_branch = "nfr-08-dummy-provider"
+adapter_commit = "00e518a"
+date = "2026-12-19"
+
+[[criterion]]
+id = "N06-C1"
+nfr = ["NFR-08"]
+hard = false
+result = "not met"
+text = "One adapter added and no other module changed."
+evidence = "diff-stat.txt, adapter.diff: added course_work/services/ai/dummy.py and tests/test_a_dummy_provider.py; changed course_work/services/ai/providers.py (+9, the kind's entry in KINDS). Strict reading (any other file changed): not met. Lenient reading (a registration entry only): met. The adapter works: openapi-and-dummy-tests.txt"
+
+[[criterion]]
+id = "N06-C2"
+nfr = ["NFR-08"]
+hard = false
+result = "met"
+text = "automated tests cover authorisation and the retrieval filter"
+evidence = "authz-retrieval-tests.txt: 12 files, 267 passed, 0 failed (authorisation 166, retrieval filter 101)"
+
+[[criterion]]
+id = "N06-C3"
+nfr = ["NFR-08"]
+hard = false
+result = "met"
+text = "every chat, retrieval and record function is available through the public API"
+evidence = "public-api.txt: web client 114 calls, 114 in the OpenAPI document, no fetch outside its API client; harness 70 distinct calls to the wiki, 70 in the document; openapi-and-dummy-tests.txt: the repository's document is the one the API builds"

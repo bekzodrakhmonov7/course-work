@@ -86,6 +86,8 @@ const TYPES: Record<SecurityEventType, string> = {
   security_events_viewed: "Security events viewed",
   usage_viewed: "Usage viewed",
   attachment_downloaded: "Attachment downloaded",
+  malware_flagged: "Malware scan flagged a file",
+  malware_scan_failed: "Malware scan gave no verdict",
   limit_refused: "Refused by a limit",
   data_key_added: "Data key added",
   stored_data_re_encrypted: "Stored data re-encrypted",

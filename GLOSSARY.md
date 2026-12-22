@@ -54,6 +54,10 @@ _Avoid_: quarantined version, suspicious content, blocked upload
 The check a new version's text passes before the version can become current, looking for text that looks like instructions aimed at the assistant. It has two parts: a fixed list of patterns, the same in every hub, and a judgement by the hub's scan's model. A version whose scan could not be made waits; it is never made current unscanned.
 _Avoid_: moderation, filter, guardrail, injection check
 
+**Malware scan**:
+The check every attachment's bytes pass before the wiki stores them, hands them over or reads them for the search index: a scanner of known malware, run by the installation itself on its own server, so that no file leaves the organisation to be scanned. A file the scanner flags is refused, and so is one it gives no verdict on, because it cannot be reached or the file passes its limits; neither is ever taken for clean. An attachment stored before the scan existed, or brought back by a restore, is scanned before it is first handed over. It tells malware that is already known, by signatures the installation keeps current; it has nothing to do with the content scan, which reads text for instructions aimed at the assistant.
+_Avoid_: antivirus check, virus scan, content scan (that is the other one), quarantine
+
 **Change summary**:
 A short note on what a version changed, written by the editor who saved it or left empty. The wiki writes it itself for a page's first version and for a restore.
 _Avoid_: commit message, edit note, comment
@@ -321,7 +325,7 @@ A value the operator sets on the server, outside the wiki, for what the wiki nee
 _Avoid_: configuration, environment, wiki-wide setting
 
 **Security event**:
-The wiki's record of one act that matters to its security: a sign-in or a failed one, a lockout, an unlock or reset link sent or used, a change of two-step sign-in, an invitation, a change of an account, a role, a hub, a membership, a provider, a model, a period or a link lifetime, a flag or a decision of the content scan, a refusal of access in a hub, a request refused for want of a session, of the role of a system administrator or of being the person asked about, or for what it names not being found where its address looks (whether it exists elsewhere or nowhere), a refusal by a limit, an error of a provider, the reading or export of a hub's question records, an export of a person's own data, a pseudonymisation of an account, a download of an attachment (an image shown in a page is not one), a data key added and the stored data re-encrypted. It names the kind of act, who acted (the email given, for someone without an account, or the operator, for an act on the server that no user of the wiki made), what it was about, the hub, how it ended (succeeded, failed or refused), the network address and the time, with a few short values of its kind; never a question, an answer or any text a user wrote. Kept with the act it records, or on its own when the act was refused; never changed or removed. System administrators read them; reading them is not itself one.
+The wiki's record of one act that matters to its security: a sign-in or a failed one, a lockout, an unlock or reset link sent or used, a change of two-step sign-in, an invitation, a change of an account, a role, a hub, a membership, a provider, a model, a period or a link lifetime, a flag or a decision of the content scan, a file flagged or left without a verdict by the malware scan, a refusal of access in a hub, a request refused for want of a session, of the role of a system administrator or of being the person asked about, or for what it names not being found where its address looks (whether it exists elsewhere or nowhere), a refusal by a limit, an error of a provider, the reading or export of a hub's question records, an export of a person's own data, a pseudonymisation of an account, a download of an attachment (an image shown in a page is not one), a data key added and the stored data re-encrypted. It names the kind of act, who acted (the email given, for someone without an account, or the operator, for an act on the server that no user of the wiki made), what it was about, the hub, how it ended (succeeded, failed or refused), the network address and the time, with a few short values of its kind; never a question, an answer or any text a user wrote. Kept with the act it records, or on its own when the act was refused; never changed or removed. System administrators read them; reading them is not itself one. Where the installation names a log destination, each is also sent there.
 _Avoid_: audit log, log entry, audit event, activity
 
 **Usage**:
@@ -349,6 +353,18 @@ _Avoid_: question length limit, max length, character limit
 **Backup**:
 One file holding the wiki's database and its attachment files, taken one after the other while the wiki runs, encrypted to a public key whose private half only the operator holds, away from the server. It is made without being asked anything, so it can be scheduled, and never unencrypted; it never holds the data keys. A restore brings the database and the attachments back together, and needs the private key and the data keys of the installation the backup came from, saying so when the data keys do not fit. Where backups are kept, and for how long, is the organisation's choice.
 _Avoid_: dump, snapshot, export (that is a person's own data, or a hub's question records)
+
+**Log destination**:
+The organisation's own log system, on another machine than the wiki's, that an installation names to have its logs sent to as they are made: every security event, by the worker, and every line of the process logs, by the log shipper. They go by syslog over TLS; the wiki checks the destination's certificate and proves itself with its own. What has arrived there, nobody who breaks into the wiki can rewrite; searching it and alerting on it are done there. An installation that names none keeps its logs on its own server only.
+_Avoid_: SIEM, log server, collector, remote log, audit sink
+
+**Log shipper**:
+The container of an installation that sends the process logs to the log destination. It runs only where a log destination is named, reads the files Docker keeps the containers' output in, and reaches no container of the wiki.
+_Avoid_: log agent, forwarder, log collector, sidecar
+
+**Process log**:
+What the containers of an installation write as they run, line by line: the API's and the worker's application log, and the output of the reverse proxy, the web client, the database and the model services. Kept by Docker on the server, and sent to the log destination where one is named. A security event writes a line there too, but the event itself is the record.
+_Avoid_: application log (that is the API's and the worker's part of it), system log, container log
 
 **Operator**:
 The person who runs the installation on the server: sets it up, starts and upgrades it, makes and restores backups, and adds data keys and re-encrypts what is stored. Not a user of the wiki, and has no account in it; an act of theirs that is a security event names the operator, not a user.

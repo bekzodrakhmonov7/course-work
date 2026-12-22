@@ -1,0 +1,34 @@
+[[providers]]
+name = "ollama"
+kind = "ollama"
+address = "https://ollama"
+location = "on_premises"
+models = [
+    { name = "qwen3:8b", purpose = "answering", default = true, no_thinking = true },
+    { name = "bge-m3", purpose = "embedding", dimensions = 1024, default = true },
+]
+
+[[providers]]
+name = "reranking"
+kind = "tei"
+address = "https://reranking"
+location = "on_premises"
+models = [{ name = "BAAI/bge-reranker-v2-m3", purpose = "reranking", default = true, limit = 0.5 }]
+
+[[providers]]
+name = "checking"
+kind = "tei"
+address = "https://checking"
+location = "on_premises"
+models = [
+    { name = "MoritzLaurer/mDeBERTa-v3-base-xnli-multilingual-nli-2mil7", purpose = "verification", default = true, limit = 0.5 },
+]
+
+[[providers]]
+name = "anthropic"
+kind = "anthropic"
+location = "cloud"
+key_file = "/run/secrets/provider_keys/anthropic.key"
+models = [
+    { name = "claude-sonnet-5-5", purpose = "answering", takes_no_temperature = true },
+]

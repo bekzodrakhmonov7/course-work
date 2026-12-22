@@ -1,0 +1,25 @@
+run = "N04-usability-browsers-logs"
+commit = "0aff9a7"          # the harness at the end (folder named by 420c0d8, the head when the installation was built; the wiki's code is 420c0d8's, unchanged since e6a5330)
+date = "2026-12-20"
+recipe = "evaluation/verification/nfr-environment.md, blocks 0, 2, 3, 4a, 5, 6 WITHOUT -f compose.gpu-runtime.yaml (env.sh, install.sh of this folder): fresh installation, the D7 volume N03 left wiped"
+build = "normal build (content scan on, malware scan on, no setting for tests)"
+compose = "env PROXY_SUBNET=192.168.255.240/29 WIKI_PROVIDERS_FILE=./evaluation/verification/nfr-providers.toml docker compose -p wikiverify --env-file production.env -f compose.production.yaml -f compose.demo.yaml"
+gpu = "none: the GPU overlay is left out, since the runtime's container does not start with it on this host until a reboot (N03, F6). No timing is a criterion of this ticket"
+
+[models]
+answering = "ollama/qwen3:8b (no_thinking), 100% CPU, context 20596, 8.6 GB"
+embedding = "ollama/bge-m3 (processor)"
+reranking = "BAAI/bge-reranker-v2-m3 (processor), relevance limit 0.0006"
+checking = "MoritzLaurer/mDeBERTa-v3-base-xnli-multilingual-nli-2mil7 (processor), checking limit 0.1543"
+runtime_image = "ollama/ollama:0.40.24"
+settings = "sentences_given=10, neighbours_each_side=2; a person's daily tokens 20,000,000 (block 5)"
+
+[browsers]
+chrome = "Google Chrome 159.0.8154.112, installed on the host (/usr/bin/google-chrome-stable)"
+edge = "Microsoft Edge 159.0.4402.72, the stable Linux build installed by `playwright install msedge` into mcr.microsoft.com/playwright:v1.65.1-noble (WIKI_E2E_EDGE=container)"
+firefox = "Firefox 159.0, Playwright 1.65.1's build, in the same container"
+axe = "axe-core 4.14.1"
+command = "WIKI_E2E_EMAIL=admin@kestrava.example WIKI_E2E_PASSWORD=<secrets/eval_admin_password> WIKI_E2E_EDGE=container WIKI_E2E_REPORT_DIR=<this folder>/browsers npm run test:browsers --prefix frontend"
+
+[data]
+hub = "Kestrava office: pages Office guide, Visitor badges; member n04.member@kestrava.example (editor); made by evaluation/verification/nfr_n04.py setup (setup.json, not committed: it holds the member's password)"

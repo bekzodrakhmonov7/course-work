@@ -1,0 +1,20 @@
+run = "N03-faults"
+commit = "0d5d83e"          # the harness at the end (folder named by d0981de, the ticket's first harness commit; faults 1 to 7 ran on d0981de plus the working tree that became 0d5d83e); the wiki's code is that of e6a5330
+date = "2026-12-20"
+recipe = "evaluation/verification/nfr-environment.md, block 0 (env.sh of this folder); the installation N02 left, not rebuilt"
+build = "normal build (content scan on, no setting for tests)"
+compose = "env PROXY_SUBNET=192.168.255.240/29 WIKI_PROVIDERS_FILE=./evaluation/verification/nfr-providers.toml docker compose -p wikiverify --env-file production.env -f compose.production.yaml -f compose.gpu-runtime.yaml -f compose.demo.yaml"
+compose_after_fault_6 = "the same without -f compose.gpu-runtime.yaml, for `up --detach --no-deps ollama` only: with the GPU overlay the runtime's container no longer starts on this host"
+script = ".venv/bin/python evaluation/verification/nfr04_faults.py --out <this folder> --ca-file var/wikiverify-root.crt <setup | pages | fault K | browser K | check N>"
+
+[models]
+answering = "ollama/qwen3:8b (no_thinking), 100% GPU, context 20596, 6.6 GB for faults 1 to 7; 100% CPU, 8.6 GB after fault 6"
+embedding = "ollama/bge-m3 (processor)"
+reranking = "BAAI/bge-reranker-v2-m3 (processor), relevance limit 0.0006"
+checking = "MoritzLaurer/mDeBERTa-v3-base-xnli-multilingual-nli-2mil7 (processor), checking limit 0.1543"
+runtime_image = "ollama/ollama:0.40.24"
+settings = "sentences_given=10, neighbours_each_side=2; answer_first_token_wait_seconds=120, answer_between_tokens_wait_seconds=60 (defaults)"
+
+[volume]
+load = "evaluation/runs/D7_31bea97_2026-12-19"
+hub = "N03 faults hub (87e96fea-2957-4b5c-911b-2f72f7e6add8), made by `setup`: hub.json"

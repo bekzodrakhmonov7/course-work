@@ -1,0 +1,32 @@
+run = "N02-indexing-capacity"
+commit = "31bea97"          # the harness as measured with (folder named by 6af2c22, the first harness commit of the ticket); the wiki's code is that of e6a5330
+date = "2026-12-19 to 2026-12-20"
+recipe = "evaluation/verification/nfr-environment.md (blocks 0, 2, 3, 4b with WIKI_TEST_CONTENT_SCAN_OFF=true, 5, 6; after the load: $C up --detach --wait, block 5)"
+compose = "env PROXY_SUBNET=192.168.255.240/29 WIKI_PROVIDERS_FILE=./evaluation/verification/nfr-providers.toml docker compose -p wikiverify --env-file production.env -f compose.production.yaml -f compose.gpu-runtime.yaml -f compose.demo.yaml"
+compose_test_build = "the same, then -f compose.test.yaml"
+
+[seeds]
+volume = 7                    # none is named for D7 in evaluation/harness/seeds.json
+retrieval_questions = 3770966943   # seeds.json, seed_a
+sessions_questions = 956188670     # seeds.json, seed_b
+
+[builds]
+volume_load = "test build, WIKI_TEST_CONTENT_SCAN_OFF=true (content scan off)"
+pdf_scan_off = "test build, WIKI_TEST_CONTENT_SCAN_OFF=true"
+pdf_scan_on = "normal build (content scan on, the installation's default)"
+retrieval = "normal build (content scan on; no version was indexed meanwhile)"
+ten_sessions = "normal build (content scan on; no version was indexed meanwhile)"
+
+[models]
+answering = "ollama/qwen3:8b (no_thinking), 100% GPU, context 20596, 6.6 GB"
+embedding = "ollama/bge-m3 (processor)"
+reranking = "BAAI/bge-reranker-v2-m3 (processor), relevance limit 0.0006"
+checking = "MoritzLaurer/mDeBERTa-v3-base-xnli-multilingual-nli-2mil7 (processor), checking limit 0.1543"
+runtime_image = "ollama/ollama:0.40.24"
+settings = "sentences_given=10, neighbours_each_side=2 (var/nfr-in-force.json)"
+
+[runs]
+volume = "evaluation/runs/D7_31bea97_2026-12-19"
+volume_aborted_scan_on = "evaluation/runs/D7aborted-scan-on_6af2c22_2026-12-19"
+retrieval = "evaluation/runs/D7retrieval_31bea97_2026-12-20"
+ten_sessions = "evaluation/runs/D7sessions_31bea97_2026-12-20"

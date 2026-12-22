@@ -3,12 +3,17 @@ sender address, set by a system administrator (GLOSSARY "Wiki-wide setting").
 
 The password is kept encrypted with the data keys and read back only as set or not. The settings are read for each
 request that may send mail, so a change holds from the next mail sent.
+
+An installation sends no mail in the clear (ADR-0029): anywhere but in development the TLS mode none is refused, when
+it is set and again when a mail is to be sent, so neither a setting from before the rule nor today's values send one.
+The one exception is the demonstration's mail catcher (`MAIL_CATCHER`).
 """
 
 from dataclasses import dataclass
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from course_work.config import Settings
 from course_work.data_keys import DataKeys
 from course_work.models import MailTls
 from course_work.security_events import EventType
@@ -28,6 +33,21 @@ USERNAME_LENGTH_AT_MOST = 254
 PASSWORD_LENGTH_AT_MOST = 500
 TIMEOUT_SECONDS_AT_LEAST, TIMEOUT_SECONDS_AT_MOST = 1, 300
 SENDER_LENGTH_AT_MOST = 320
+
+# The one mail server an installation may send to in the clear: the mail catcher of the demonstration, by its name
+# and port inside the project (compose.demo.yaml), which speaks no TLS and delivers nothing; and only where the
+# installation says it is the demonstration (WIKI_MAIL_CATCHER, set by that file alone).
+MAIL_CATCHER = ("mailpit", 1025)
+IN_THE_CLEAR_REFUSED = "An installation sends no mail in the clear: set the TLS mode to starttls or tls."
+
+
+def in_the_clear_is_refused(host: str, port: int, tls: MailTls, settings: Settings) -> bool:
+    """Whether mail to this server would go unencrypted where it may not: the TLS mode is none, the wiki is not in
+    development, and the server is not the mail catcher of a demonstration."""
+    if tls is not MailTls.none or settings.environment == "development":
+        return False
+    return not (settings.mail_catcher and (host, port) == MAIL_CATCHER)
+
 
 MAIL_SETTINGS = WikiWideSetting(
     "mail_settings",

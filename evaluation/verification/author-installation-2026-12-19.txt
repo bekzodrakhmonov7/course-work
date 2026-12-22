@@ -1,0 +1,41 @@
+# The author's installation (Compose project wiki) as N01 of the NFR verification found it, before stopping it.
+# Recorded 2026-12-19T13:00:06Z (UTC).
+#
+# docker compose ls --all (project wiki):
+#   NAME                STATUS                      CONFIG FILES
+#   wiki                restarting(1), running(8)   /home/beka/Work/thesis/compose.production.yaml,/home/beka/Work/thesis/compose.gpu-runtime.yaml,/home/beka/Work/thesis/compose.demo.yaml,/home/beka/Work/thesis/.scratch/complex-questions/notes/02-gpu/overlay-gpu-runtime.yaml
+#
+# Containers of project wiki: name, service, state, status, image, image id, created
+wiki-api-1	api	running	Up 3 minutes (healthy)	wiki-backend	sha256:eb327e980fa2f9414c70797f2a4ed0317a9f730a92c0b283d416b9bd1527490e	2026-12-18T07:37:40.097410707Z
+wiki-checking-1	checking	running	Up 3 minutes	ghcr.io/huggingface/text-embeddings-inference:cpu-1.10.1	sha256:65757d88b73e0a897d63716e4069116e90789b3dd7524dab420133f175e3718f	2026-12-13T09:32:31.688182772Z
+wiki-mailpit-1	mailpit	running	Up 3 minutes (healthy)	axllent/mailpit:v1.34.1	sha256:1c0beb8db617aa61841cfcbb166529a6c246f606059038e3b0bf08d609fbfb3d	2026-12-13T09:41:35.266066371Z
+wiki-ollama-1	ollama	running	Up 3 minutes	ollama/ollama:0.40.21	sha256:8079c3b9ed3c128e1eb2f5f59157f5ad895b7050eb8a9fcd4c06f496b282c3fd	2026-12-13T09:41:35.182635334Z
+wiki-postgres-1	postgres	running	Up 3 minutes (healthy)	pgvector/pgvector:0.8.7-pg18	sha256:38681dc6eaf55308e2a4c6de392d131652dcfac70e1263e35cd9b5ea3fe39782	2026-12-13T09:41:06.022226425Z
+wiki-proxy-1	proxy	restarting	Restarting (1) 39 seconds ago	caddy:2.11.9	sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36dbae790d12a5dfbbde1b4ab7	2026-12-13T09:41:35.693425873Z
+wiki-reranking-1	reranking	running	Up 3 minutes	ghcr.io/huggingface/text-embeddings-inference:cpu-1.10.1	sha256:65757d88b73e0a897d63716e4069116e90789b3dd7524dab420133f175e3718f	2026-12-13T09:41:35.214737441Z
+wiki-web-1	web	running	Up 3 minutes	wiki-web	sha256:789c66475ca93d71f7ff62cb2a9c1183702c018f4ca79fedaebf945222d611a0	2026-12-18T06:46:13.446289412Z
+wiki-worker-1	worker	running	Up 3 minutes	wiki-backend	sha256:eb327e980fa2f9414c70797f2a4ed0317a9f730a92c0b283d416b9bd1527490e	2026-12-18T07:37:40.109942652Z
+#
+# Compose labels of wiki-api-1 (config files, working dir, env file):
+#   com.docker.compose.project.config_files=/home/beka/Work/thesis/compose.production.yaml,/home/beka/Work/thesis/compose.gpu-runtime.yaml,/home/beka/Work/thesis/compose.demo.yaml
+#   com.docker.compose.project.environment_file=/home/beka/Work/thesis/production.env
+#   com.docker.compose.project.working_dir=/home/beka/Work/thesis
+#
+# Volumes of project wiki (kept, untouched):
+#   wiki_attachments
+#   wiki_caddy-config
+#   wiki_caddy-data
+#   wiki_ollama-models
+#   wiki_postgres-data
+#   wiki_tei-models
+# Networks of project wiki:
+#   wiki_demo
+#   wiki_internal
+#   wiki_outside
+#   wiki_proxy-api
+#
+# Found running (all containers up for 3 minutes, so started again by something other than a ticket since the SR
+# verification; its proxy restarting: the working tree's Caddyfile needs /run/secrets/internal_ca, which those
+# containers lack). Stopped 2026-12-19 ~13:01 UTC with, from the repository's root (stop only, no volume removed):
+#   docker compose -p wiki --env-file production.env -f compose.production.yaml -f compose.gpu-runtime.yaml -f compose.demo.yaml -f .scratch/complex-questions/notes/02-gpu/overlay-gpu-runtime.yaml stop
+# After it every container of the project is Exited; it is not started again by any ticket of the NFR verification.

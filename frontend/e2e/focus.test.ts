@@ -42,4 +42,10 @@ describe("the focus indicator", () => {
     expect(indicatorDiffers(none, none)).toBe(false);
     expect(indicatorDiffers({ ...none, outlineStyle: "solid", outlineColor: "rgb(255, 0, 0)" }, none)).toBe(false);
   });
+
+  it("differs when the indicator appears on a container of the focused element, as the question box's ring does", () => {
+    const ring = { ...none, boxShadow: "rgba(37, 99, 235, 0.15) 0px 0px 0px 3px" };
+    expect(indicatorDiffers([none, ring], [none, none])).toBe(true);
+    expect(indicatorDiffers([none, none, ring], [none, none, ring])).toBe(false);
+  });
 });

@@ -26,7 +26,6 @@ from course_work.services.pages import Pages
 from course_work.services.password_resets import PasswordResets
 from course_work.services.search_index import SearchIndex
 from course_work.services.sessions import COOKIE_NAME, Sessions
-from course_work.services.storage import get_storage_service
 from course_work.services.two_step_sign_in import SetUpDue, TwoStepSignIn
 from course_work.settings_for_tests import SettingsForTests
 
@@ -58,9 +57,10 @@ def get_model_asker() -> ModelAsker:
     return ModelAsker()
 
 
-def get_storage() -> Storage:
-    """The attachment storage; tests override this."""
-    return get_storage_service()
+def get_storage(request: Request) -> Storage:
+    """The attachment storage the application started with, behind the malware scan (docs/adr/0031); tests override
+    this."""
+    return request.app.state.storage
 
 
 def get_data_keys(request: Request) -> DataKeys:
